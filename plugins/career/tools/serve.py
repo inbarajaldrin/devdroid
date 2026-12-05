@@ -556,6 +556,7 @@ class Handler(BaseHTTPRequestHandler):
                          root / 'batch.json', root / 'notifications.json', root / 'ota/notification.json',
                          root / 'ota/info.json', root / 'ota/Career.ipa', workspace / '.private/ota_token',
                          workspace / 'profile.yml', workspace / 'settings.json', workspace / 'writing.md', workspace / 'rulings.md', *list((workspace / 'answers').rglob('*'))]
+                files.append(workspace / '.private/chat-read.json')
                 def fingerprint(paths):
                     values = []
                     for path in sorted(paths):
@@ -620,10 +621,11 @@ class Handler(BaseHTTPRequestHandler):
                     since = int((qs.get('since') or ['0'])[0])
                 except ValueError:
                     return self._error(400, 'since must be a message number')
+                if len(parts) == 2:
+                    return self._json(200, self.store.workflow().chat_page(since=since, known=(qs.get('known') or [None])[0]))
                 messages = self.store.workflow().messages()
                 rows = [message for message in messages if message['n'] > since]
-                return self._json(200, dict(messages=rows, last=max((m['n'] for m in messages), default=0))
-                                  if len(parts) == 2 else rows)
+                return self._json(200, rows)
             if len(parts) == 3 and parts[0] == "postings" and parts[2] == "review":
                 self.store.read(parts[1])
                 from presentation import review
@@ -858,6 +860,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, result)
             except Refused as error:
                 return self._json(409, {"code":error.code, "error":str(error)})
+            except (ValueError, UnicodeDecodeError) as error:
+                return self._error(400, str(error))
+        if parts == ['chat', 'read']:
+            try:
+                body = self._read_body()
+                if not isinstance(body, dict):
+                    return self._error(400, 'Supply a displayed chat read target.')
+                return self._json(200, self.store.workflow().dispatch('chat-read',
+                    through=body.get('through'), seen=body.get('seen'), by=body.get('by', 'web')))
+            except Refused as error:
+                return self._json(409, dict(code=error.code, error=str(error)))
             except (ValueError, UnicodeDecodeError) as error:
                 return self._error(400, str(error))
         if parts == ["chat"] or (len(parts) == 3 and parts[0] == "postings" and parts[2] == "review"):

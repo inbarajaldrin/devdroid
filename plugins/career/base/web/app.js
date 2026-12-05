@@ -3009,18 +3009,50 @@
   // ---------- chat: the round button at the bottom right ----------
   // One ongoing thread with the coordinating agent session (tools/career.py chat, GET/POST /chat). A message is stored on
   // the server, posted to the session and copied to the selected WhatsApp destination when notifications are enabled; replies come back here on the next poll.
-  // Unread = agent messages newer than the highest one this browser has shown with the panel open.
-  const CHAT_SEEN_KEY = 'careerapp.chat.seen';
+  // The workspace owns the read cursor, shared by every paired web/phone client.
   const CHAT_POLL_OPEN = 4000, CHAT_POLL_CLOSED = 30000;
-  const C = { messages: [], last: 0, loaded: false, open: false, sending: false, error: null, timer: null, seen: readSeen() };
-
-  function readSeen() { try { return parseInt(localStorage.getItem(CHAT_SEEN_KEY + ':' + S.token.slice(-12)) || '0', 10) || 0; } catch { return 0; } }
-  function saveSeen(n) { C.seen = n; try { localStorage.setItem(CHAT_SEEN_KEY + ':' + S.token.slice(-12), String(n)); } catch { /* storage blocked */ } }
+  const C = { messages: [], last: 0, loaded: false, open: false, sending: false, error: null, timer: null,
+    seen: 0, readRevision: 0, readTarget: null, threadToken: null, polling: false, reading: false, generation: 0 };
   const chatReady = () => {
-    if (C.context !== S.token) { C.context = S.token;C.messages = [];C.last = 0;C.loaded = false;C.seen = readSeen();C.notifications = null; }
+    if (C.context !== S.token) {
+      C.context = S.token; C.generation++; C.messages = []; C.last = 0; C.loaded = false;
+      C.seen = 0; C.readRevision = 0; C.readTarget = null; C.threadToken = null;
+      C.polling = false; C.reading = false; C.notifications = null;
+    }
     return !!S.token && !S.authRefused;
   };
+  const chatCurrent = (context, generation) => C.context === context && S.token === context && C.generation === generation;
   const chatUnread = () => C.messages.filter((m) => m.from === 'agent' && m.n > C.seen).length;
+
+  function chatReadState(value, reset = false) {
+    if (!Number.isSafeInteger(value?.read_through) || value.read_through < 0 ||
+        !Number.isSafeInteger(value.read_revision) || value.read_revision < 0) throw new Error('Reload the conversation to read its shared unread state.');
+    if (value.read_revision > C.readRevision || value.read_revision === C.readRevision && (reset || value.read_through >= C.seen)) {
+      C.seen = value.read_through; C.readRevision = value.read_revision;
+    }
+  }
+
+  async function chatMarkRead() {
+    const target = C.readTarget;
+    if (!C.open || !C.loaded || C.error || document.visibilityState !== 'visible' || C.reading ||
+        !target || target.through <= C.seen || !C.messages.some(m => m.from === 'agent' && m.n === target.through)) return;
+    const context = C.context, generation = C.generation;
+    C.reading = true;
+    let accepted = false;
+    try {
+      const receipt = await api('/chat/read', {method: 'POST', body: {...target, by: BY}});
+      if (!chatCurrent(context, generation)) return;
+      if (C.readTarget?.through === target.through && C.readTarget?.seen === target.seen) chatReadState(receipt);
+      accepted = true;
+    } catch (error) {
+      if (chatCurrent(context, generation)) C.error = error.message;
+    } finally {
+      if (chatCurrent(context, generation)) {
+        C.reading = false; chatChrome();
+        if (accepted && C.readTarget !== target) chatMarkRead();
+      }
+    }
+  }
 
   function chatBuild() {
     const fab = h('button', { type: 'button', class: 'chat-fab', id: 'chat-fab', 'aria-label': 'Ask your agent', title: 'Ask your agent',
@@ -3134,19 +3166,37 @@
   }
 
   async function chatPoll() {
-    if (!chatReady() || S.blockedUntil > Date.now()) return;
+    if (!chatReady() || C.polling || S.blockedUntil > Date.now()) return;
+    const context = C.context, generation = C.generation;
+    C.polling = true;
     try {
-      const r = await api('/chat' + (C.last ? `?since=${C.last}` : ''));
-      const added = chatMerge(Array.isArray(r) ? r : r && r.messages);
+      const r = await api('/chat/page?since=' + C.last + (C.threadToken ? '&known=' + encodeURIComponent(C.threadToken) : ''));
+      if (!chatCurrent(context, generation)) return;
+      if (!r || !Array.isArray(r.messages) || !Number.isSafeInteger(r.last) || r.last < 0 ||
+          typeof r.reset !== 'boolean' || !/^[a-f0-9]{64}$/.test(r.thread_token || '') ||
+          !Number.isSafeInteger(r.read_target?.through) || r.read_target.through < 0 || r.read_target.through > r.last ||
+          !Number.isSafeInteger(r.read_through) || r.read_through < 0 || r.read_through > r.read_target.through ||
+          !/^[a-f0-9]{64}$/.test(r.read_target?.seen || '')) throw new Error('Reload the conversation to read its shared unread state.');
+      if (r.reset) C.messages = [];
+      const added = chatMerge(r.messages);
+      chatReadState(r, r.reset);
+      C.threadToken = r.thread_token; C.readTarget = r.read_target;
       C.loaded = true;
       C.error = null;
-      try { C.notifications = await api('/notifications'); } catch { /* additional notification diagnostics. */ }
-      if (added || C.open) chatRender(added);
+      try {
+        const notifications = await api('/notifications');
+        if (chatCurrent(context, generation)) C.notifications = notifications;
+      } catch { /* additional notification diagnostics. */ }
+      if (!chatCurrent(context, generation)) return;
+      if (added || r.reset || C.open) chatRender(added || r.reset);
     } catch (e) {
+      if (!chatCurrent(context, generation)) return;
       C.error = e.message;
       if (C.open) chatRender(false);
+    } finally {
+      if (chatCurrent(context, generation)) C.polling = false;
     }
-    chatChrome();
+    if (chatCurrent(context, generation)) chatChrome();
   }
 
   async function chatSend() {
@@ -3200,8 +3250,7 @@
     if (C.error) kids.push(h('div', { class: 'warn-line small' }, icon('alert'), C.error));
     body.replaceChildren(...kids);
     if (scroll || nearEnd) body.scrollTop = body.scrollHeight;
-    const top = C.messages.filter((m) => m.from === 'agent').reduce((a, m) => Math.max(a, m.n), 0);
-    if (top > C.seen) saveSeen(top);
+    chatMarkRead();
   }
 
   // ---------- guided setup ----------

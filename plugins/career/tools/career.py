@@ -122,6 +122,12 @@ def main(argv=None, *, action_dispatcher=None):
     command.add_argument("--posting-id")
     commands.add_parser("models",help="List the installed CLIs’ model choices without an agent turn")
     commands.add_parser("messages")
+    command = commands.add_parser('chat-page')
+    command.add_argument('--since', type=int, default=0)
+    command.add_argument('--known')
+    command = commands.add_parser('chat-read')
+    command.add_argument('--through', type=int, required=True)
+    command.add_argument('--seen', required=True)
     commands.add_parser("events")
     commands.add_parser("tracker")
     command = commands.add_parser("resolve-uncertain")
@@ -247,6 +253,8 @@ def main(argv=None, *, action_dispatcher=None):
         result = workflow.deliveries()
     elif action == "messages":
         result = workflow.messages()
+    elif action == 'chat-page':
+        result = workflow.chat_page(**args)
     elif action == "save":
         try:
             result = workflow.dispatch(action, **args)
@@ -267,6 +275,8 @@ def main(argv=None, *, action_dispatcher=None):
             args["by"] = "terminal-person"
         elif action == "chat":
             args["by"] = "agent" if args.get("reply") else "terminal-person"
+        elif action == 'chat-read':
+            args['by'] = 'terminal-person'
         result = workflow.dispatch(action, pid, **args)
     print(json.dumps(result, indent=2, ensure_ascii=False))
     return 0

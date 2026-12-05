@@ -352,6 +352,9 @@ class Workflow:
                 self.deliver_chat(message)
             self.receipt(("You: " if message["from"] == "user" else "Your agent: ")+message["text"],kind="chat")
             return message
+        if action == 'chat-read':
+            from chat_read import mark
+            return mark(self, **body)
         application_action = action in ("fill", "prepare-materials", "park", "resume-approved", "search-choice", "entry", "dismiss", "prompt-option", "prompt-commit", "apply-edits", "submit", "confirm", "release", "recipe")
         application_lock = self.root / '.application' / slug(pid) if pid else self.root / '.application'
         lock_root = application_lock if application_action else self.root
@@ -2435,6 +2438,10 @@ class Workflow:
             except (ValueError, TypeError, KeyError) as error:
                 raise Refused('WORKSPACE_RECORD', 'Unreadable or incomplete chat thread; repair the saved copy before writing.') from error
         return read_json(self.root / "data/chat.json", [])
+
+    def chat_page(self, *, since=0, known=None):
+        from chat_read import page
+        return page(self, since=since, known=known)
 
     def save_messages(self, messages):
         if self.harness:

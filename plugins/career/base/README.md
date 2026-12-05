@@ -87,6 +87,10 @@ updating the base. Each file is limited to 256 KB and each extension list to
 
 ## Current user actions
 
+Chat unread state is shared by the server across paired clients. Opening a
+visible conversation acknowledges only its rendered replies; polling or fetching
+messages leaves them unread. See [the chat read-state contract](../docs/chat-read-state.md).
+
 Today reads `GET /today?ids=...` and sends `POST /today/apply` with
 `{ids: [...], seen, by: "web"|"phone"}`. Mode comes from saved settings,
 defaulting to `two_tap`. Daily review reads `GET /daily?ids=...`, displays
