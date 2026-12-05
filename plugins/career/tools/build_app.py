@@ -1,12 +1,14 @@
-"""Archive, export and publish the workspace iPhone app. Invoked by app/ota.sh."""
+"""Archive the plugin's stable native shell only when its source changes."""
 import os
 import plistlib
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 
 import ota
 from runtime import HOME, Refused, locked, read_json, write_text
+from screens import SHELL, shell_hash
 
 
 def build(root=HOME, *, run=subprocess.run):
@@ -23,14 +25,24 @@ def build(root=HOME, *, run=subprocess.run):
     with locked(root / ".phone-build", blocking=False), tempfile.TemporaryDirectory(prefix="career-build-") as scratch:
         work = Path(scratch)
         directory = root / "data/ota"
+        source_hash = shell_hash()
+        previous = ota.info(directory)
+        if previous and previous.get('shell_hash') == source_hash and previous.get('bundle_id') == prefix + '.careerapp':
+            token = ota.load_or_create_token(root / '.private/ota_token')
+            return {'build': previous, 'url': ota.base_url(token, base), 'changed': False}
+        # Generated projects and build products never touch the installed plugin or user workspace.
+        app_source = work / 'app'
+        shutil.copytree(SHELL, app_source)
         directory.mkdir(parents=True, exist_ok=True)
-        number = directory / "build_number"
-        build_number = max(int(number.read_text()) if number.exists() else 0,
+        number = root / '.private/phone/build-number'
+        legacy_number = directory / 'build_number'
+        build_number = max(int(number.read_text()) if number.exists() else (
+                              int(legacy_number.read_text()) if legacy_number.exists() else 0),
                            int((ota.info(directory) or {}).get("build", 0))) + 1
         # Reserve before building; failed builds never reuse a number.
         write_text(number, str(build_number) + "\n")
         def command(argv):
-            run(argv, cwd=root / "app", env=env, check=True)
+            run(argv, cwd=app_source, env=env, check=True)
         command(["xcodegen", "generate", "--spec", "project.yml"])
         archive = work / "Career.xcarchive"
         command(["xcodebuild", "-project", "Career.xcodeproj", "-scheme", "Career",
@@ -52,9 +64,9 @@ def build(root=HOME, *, run=subprocess.run):
             raise Refused("BUNDLE_ID", "Archive bundle differs from workspace settings.")
         with locked(root / ".phone-deploy", blocking=False):
             info = ota.publish(ipas[0], metadata["CFBundleShortVersionString"], str(build_number),
-                               metadata["CFBundleIdentifier"], directory)
+                               metadata["CFBundleIdentifier"], directory, shell_hash=source_hash)
         token = ota.load_or_create_token(root / ".private/ota_token")
-        return {"build": info, "url": ota.base_url(token, base)}
+        return {"build": info, "url": ota.base_url(token, base), 'changed': True}
 
 
 if __name__ == "__main__":

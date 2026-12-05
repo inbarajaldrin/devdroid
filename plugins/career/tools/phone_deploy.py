@@ -22,6 +22,11 @@ RETRY_MINUTES = 30
 QUERY_TIMEOUT, INSTALL_TIMEOUT = 25, 180
 
 
+def state_path(ota_dir):
+    """ota_dir is the workspace's data/ota artifact directory."""
+    return Path(ota_dir).parent.parent / '.private/phone/deploy-state.json'
+
+
 def as_build(v) -> int | None:
     try:
         return int(str(v).strip())
@@ -137,9 +142,12 @@ def run_once(ota_dir: Path = ota.OTA_DIR, device: str | None = None, dry_run: bo
     if not asked:
         return Outcome("idle", "phone stopped answering")
     if have is not None and have >= build:
+        if have == build and inf.get('shell_hash') and not dry_run:
+            write_json(state_path(ota_dir), {'installed_build': build,
+                'installed_shell_hash': inf['shell_hash'], 'installed_at': now.isoformat()})
         return Outcome("idle", f"phone already has build {have}")
-    state_path = ota_dir / STATE_NAME
-    state = read_state(state_path)
+    receipt = state_path(ota_dir)
+    state = read_state(receipt if receipt.exists() else ota_dir / STATE_NAME)
     if in_backoff(state, build, now):
         return Outcome("idle", f"build {build} failed recently; waiting")
     if dry_run:
@@ -148,9 +156,10 @@ def run_once(ota_dir: Path = ota.OTA_DIR, device: str | None = None, dry_run: bo
     stamp = now.replace(microsecond=0).isoformat().replace("+00:00", "Z")
     if not ok:
         first = state.get("failed_build") != build
-        write_json(state_path, {"failed_build": build, "failed_at": stamp})
+        write_json(receipt, {"failed_build": build, "failed_at": stamp})
         return Outcome("failed", f"build {build}: {why}" + ("" if first else " (again)"))
-    write_json(state_path, {"installed_build": build, "installed_at": stamp})
+    write_json(receipt, {"installed_build": build, "installed_at": stamp,
+                            "installed_shell_hash": inf.get('shell_hash')})
     notice = {"message": f"App updated to build {build}", "state": "pending", "at":stamp}
     write_json(ota_dir / "notification.json", notice)
     try:
@@ -191,7 +200,7 @@ def readiness(root=HOME, settings=None, *, run=subprocess.run):
     rows.append(dict(name="signing identity", ok=ok, detail="Configure this Apple team in Xcode; register and pair the phone yourself"))
     inf = ota.info(root / "data/ota")
     rows.append(dict(name="published app", ok=bool(inf) and inf.get("bundle_id") == str(settings.get("bundle_id_prefix", "")) + ".careerapp",
-                     detail="Run app/ota.sh in your workspace after signing setup; no build or deployment runs during check"))
+                     detail="Run tools/build_app.py from the plugin after signing setup; checks never build or deploy"))
     try:
         ota.base_url("readiness", settings.get("ota_base") or ota.FUNNEL_BASE)
         ok = True

@@ -115,10 +115,14 @@ border-radius:12px;font-size:18px}}ol{{color:#3a3a3c;padding-left:20px}}li{{marg
 </head><body>{body}</body></html>""".encode("utf-8")
 
 
-def publish(ipa: Path, version: str, build: str, bundle_id: str, ota_dir: Path = OTA_DIR) -> dict:
+def publish(ipa: Path, version: str, build: str, bundle_id: str, ota_dir: Path = OTA_DIR, *, shell_hash=None) -> dict:
     assert_writable(ota_dir)
     if not all(isinstance(v, str) and v.strip() for v in (version, build, bundle_id)):
         raise ValueError("version, build and bundle_id are required")
+    if shell_hash is not None:
+        import re
+        if not isinstance(shell_hash, str) or not re.fullmatch(r'[a-f0-9]{64}', shell_hash):
+            raise ValueError('shell_hash must be a SHA-256 digest')
     ota_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     tmp = ota_dir / (IPA_NAME + ".tmp")
     shutil.copyfile(ipa, tmp)
@@ -126,6 +130,8 @@ def publish(ipa: Path, version: str, build: str, bundle_id: str, ota_dir: Path =
     inf = {"version": version, "build": build, "bundle_id": bundle_id,
            "built_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
            "size": (ota_dir / IPA_NAME).stat().st_size}
+    if shell_hash is not None:
+        inf['shell_hash'] = shell_hash
     write_json(ota_dir / "info.json", inf)
     return inf
 

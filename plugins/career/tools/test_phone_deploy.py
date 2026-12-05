@@ -52,7 +52,7 @@ class Phone:
 def ota_dir(tmp_path, monkeypatch):
     ipa = tmp_path / "x.ipa"
     ipa.write_bytes(b"PK")
-    d = tmp_path / "ota"
+    d = tmp_path / "data/ota"
     O.publish(ipa, "0.1.0", "11", BUNDLE, d)
     wa = []
     def send(self,message,*,group=None):
@@ -75,7 +75,7 @@ def test_older_build_installs_and_notifies_through_text(ota_dir, monkeypatch):
     out = run(monkeypatch, p, ota_dir)
     assert out.action == "installed" and out.why == "build 11" and p.installed
     assert D._wa == ["App updated to build 11"]
-    assert json.loads((ota_dir / D.STATE_NAME).read_text())["installed_build"] == 11
+    assert json.loads(D.state_path(ota_dir).read_text())["installed_build"] == 11
 
 
 @pytest.mark.parametrize('settings',[{}, {'notifications':'Disabled'}, {'notifications':'Enabled'}])
@@ -127,7 +127,7 @@ def test_nothing_happens_and_nothing_is_said(ota_dir, monkeypatch, phone, why):
     phone.calls = []
     out = run(monkeypatch, phone, ota_dir)
     assert out.action == "idle" and why in out.why and not phone.installed and D._wa == []
-    assert not (ota_dir / D.STATE_NAME).exists()
+    assert not D.state_path(ota_dir).exists()
 
 
 def test_an_absent_phone_costs_one_table_read(ota_dir, monkeypatch):
