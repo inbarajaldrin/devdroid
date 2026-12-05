@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest, yaml
 import questions, integrations, runtime, workflow as wf
 from runtime import Refused, read_json, write_json
-from test_workflow import system, seed, ready, Browser, Agents, Text, MATERIAL, png
+from test_workflow import system, seed, ready, Browser, Agents, Text, MATERIAL, png, current_request
 from test_browser import OpenCLI, browser
 from test_steps import Steps, picked, approve
 from workflow import Workflow
@@ -70,7 +70,7 @@ def test_crash_fuzz_steps(tmp_path,monkeypatch,drop_tab):
         for box in w.review('job-one')['boxes']:
             if box['state']!='approved': w.dispatch('box','job-one',name=box['name'],decision='approve',by='phone')
         w.dispatch('approve-submit','job-one',by='phone', fill_digest=w.review('job-one').get("fill_digest"))
-        w.dispatch('submit','job-one')
+        w.dispatch('submit','job-one',current_request_id=current_request(w))
         return w,b
     monkeypatch.setattr(runtime.os,'replace',lambda a,b:(base.tick('rep '+Path(b).name),real_replace(a,b))[1])
     w,b=happy(base,workspace(tmp_path/'base'))
@@ -88,7 +88,7 @@ def test_crash_fuzz_steps(tmp_path,monkeypatch,drop_tab):
             for box in wfl.review('job-one')['boxes']:
                 if box['state']!='approved': wfl.dispatch('box','job-one',name=box['name'],decision='approve',by='phone')
             wfl.dispatch('approve-submit','job-one',by='phone', fill_digest=wfl.review('job-one').get("fill_digest"))
-            wfl.dispatch('submit','job-one')
+            wfl.dispatch('submit','job-one',current_request_id=current_request(wfl))
         except Crash as e: crashed=str(e)
         except Refused as e: crashed='refused '+e.code
         c.at=None
