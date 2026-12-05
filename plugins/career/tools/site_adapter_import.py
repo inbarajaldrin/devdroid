@@ -27,6 +27,7 @@ from site_binding_proofs import binding_contract,apply_catalog,binding_operable
 from site_material_bindings import render_material_bindings
 from site_entry_bindings import render_entry_bindings
 from site_stored_files import render_stored_files
+from site_dismiss_bindings import render_dismiss_controls
 
 ARROW = re.compile(r'^\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>')
 
@@ -204,11 +205,12 @@ def _page_program(source, module, rules=None):
             'return {platform:'+json.dumps(site)+',state,fields:'+field_call+',rules:'+json.dumps(rules or [])+'};})')
 
 
-def _extension(observation):
-    return '''(async (hashFiles=true, catalog={}, core={}) => {
-      const observation = await (OBSERVATION)();
-      return __CAREER_NORMALIZE_SITE_STATE__(core, observation);
-    })'''.replace('OBSERVATION', observation)
+def _extension(observation, reader_extension=None):
+    return '''(async (hashFiles=true, catalog={}, core={}, helpers={}) => {
+      const observation = await (__SITE_OBSERVATION__)();
+      const page = await __CAREER_NORMALIZE_SITE_STATE__(core, observation);
+      return (__SITE_READER_EXTENSION__)(page, observation, helpers);
+    })'''.replace('__SITE_OBSERVATION__', observation).replace('__SITE_READER_EXTENSION__',reader_extension or '((page)=>page)')
 
 
 def _domain(source, module):
@@ -286,7 +288,7 @@ def convert(source_tools, destination_clis, *, domains=None, binding_catalog=Non
         raise Refused('ADAPTER_DOMAIN', 'Supply verified site hostnames without schemes, ports or paths.')
     plan = plan_import(root)
     source = Source(root,{row['path']:row['sha256'] for row in plan['files']+plan['dependencies']})
-    output, sites, pending, replacements, bindings, rewrites, ports = {}, {}, [], {}, [], {}, []
+    output, sites, pending, replacements, bindings, rewrites, ports, reader_ports = {}, {}, [], {}, [], {}, [], []
     helper_trees={}
 
     def put(site, relative, text):
@@ -428,11 +430,24 @@ def convert(source_tools, destination_clis, *, domains=None, binding_catalog=Non
             pending.append(dict(site=site, source=row['path'], reason='Python helpers require a port onto the shared career engine', definitions=unresolved))
         if module.endswith('_page'):
             program = _page_program(source, module, state.get('field_rules'))
+            dismiss=render_dismiss_controls(source,site)
+            if dismiss['pending']:
+                symbols={name for item in dismiss['pending'] for name in item.get('definitions',[])}
+                pending=[dict(item,definitions=[name for name in item['definitions'] if name not in symbols])
+                    if item.get('source')==row['path'] and 'definitions' in item else item for item in pending]
+                pending=[item for item in pending if item.get('definitions')!=[]]
+                pending.extend(dismiss['pending'])
             domain = domains.get(site)
             if program:
-                extension=_extension(program)+'\n'
+                extension=_extension(program,dismiss['reader_extension'])+'\n'
                 put(site,'page-reader.js',extension)
                 state['reader']=dict(path='page-reader.js',sha256=digest(extension.encode()),normalizer='site-state-v1')
+                if dismiss['reader_extension']:
+                    for name,text in dismiss['files'].items():put(site,name,text)
+                    state.setdefault('extra_notes',[]).extend(dismiss['files'])
+                    state.setdefault('capabilities',{})['cookie_dismiss']=dict(status='partial',policy=dismiss['policy'],native='button-type-button-only')
+                    reader_ports.append(dict(site=site,variant='cookie-action-data',source_modules=dismiss['source_modules'],
+                        reader=state['reader'],proof=dismiss['proof'],replacements={},pending=dismiss['pending'],policy=dismiss['policy']))
             if program and domain:
                 if not isinstance(domain, str) or not re.fullmatch(r'[a-z0-9]+(?:[.-][a-z0-9]+)*\.[a-z0-9]+', domain):
                     raise Refused('ADAPTER_DOMAIN', 'Supply a verified site hostname without a scheme, port or path.')
@@ -546,7 +561,7 @@ def convert(source_tools, destination_clis, *, domains=None, binding_catalog=Non
             notes += '\nAuthenticated search reads use sign-in’s protected same-origin GET request. The request token remains inside sign-in; filters and pagination stay in the site command.\n'
         put(site, 'NOTES.md', notes)
         put(site, 'career.json', json.dumps(dict(version=1, opencli=OPENCLI_VERSION, site=site,
-            platform=dict(version=1, commands=state['commands'], notes=['NOTES.md'],capabilities=state.get('capabilities',{}),
+            platform=dict(version=1, commands=state['commands'], notes=['NOTES.md',*state.get('extra_notes',[])],capabilities=state.get('capabilities',{}),
                 **{key:state[key] for key in ('field_resolver','entry_resolver','observer_descriptor') if state.get(key)},
                 **({'field_rules':'field-rules.json'} if state.get('field_rules') else {}), **({'reader': state['reader']} if 'reader' in state else {})), companies=state.get('companies',{}), applications={}), indent=2) + '\n')
         put(site, 'package.json', '{"type":"module","private":true}\n')
@@ -565,7 +580,7 @@ def convert(source_tools, destination_clis, *, domains=None, binding_catalog=Non
                [site for site, state in sites.items() if row['path'] in state['sources'] or row['path'] in state.get('dependencies',[])]] for row in plan['files']+plan['dependencies']}
     return dict(version=1, opencli=OPENCLI_VERSION, source=plan, sites=sites, mapping=mapping, core_replacements=replacements,
                 binding_templates=[dict(site=site,**state['binding_template']) for site,state in sites.items() if state.get('binding_template')],
-                binding_checks=bindings, rewrites=rewrites, ports=ports,pending=pending,
+                binding_checks=bindings, rewrites=rewrites, ports=ports,reader_ports=reader_ports,pending=pending,
                 code_complete=not pending and not any(check['status']=='requires-automation-proof' for check in bindings),
                 complete=not pending and all(binding_operable(check) for check in bindings),
                 files={relative: digest(text.encode()) for relative, text in sorted(output.items())})
