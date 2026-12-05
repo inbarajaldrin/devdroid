@@ -13,7 +13,7 @@ import integrations
 from integrations import Agents
 from orchestration import Orchestrator
 from roles import RoleCatalog
-from runtime import Refused, read_json, write_json
+from runtime import CODE, Refused, read_json, write_json
 
 
 def configured(app='codex', **extra):
@@ -61,6 +61,53 @@ def test_unset_effort_refuses_before_dependency_call(tmp_path):
         Agents(selected, root=tmp_path).task('drafter', {})
     assert error.value.code == 'ROLE_INCOMPLETE'
     assert not (tmp_path / '.private/agent-runs').exists()
+
+
+@pytest.mark.parametrize('app', ['claude', 'codex'])
+def test_field_classification_uses_worker_choices_and_prompt(tmp_path, monkeypatch, app):
+    selected = settings(app)
+    selected['roles']['drafter'] = configured('fixture-unavailable-drafter')
+    RoleCatalog(tmp_path, selected).save('worker', configured(app), 'Fixture worker classification instructions')
+    material = {'field': {'name': 'Fixture field'}, 'posting': {'id': 'application-one'}}
+    calls = []
+    def runner(argv, **kwargs):
+        calls.append((argv, kwargs))
+        answer = '{"disposition":"ask","meaning":"fixture meaning"}'
+        if app == 'codex':
+            Path(argv[argv.index('-o') + 1]).write_text(answer)
+            return ''
+        return answer
+    monkeypatch.setattr(integrations, 'run', runner)
+    assert Agents(selected, root=tmp_path).task('classifier', material)['disposition'] == 'ask'
+    argv, kwargs = calls[0]
+    assert argv[0] == app and kwargs['input'].startswith('Fixture worker classification instructions')
+    assert '"operation": "classify"' in kwargs['input'] and '"id": "application-one"' in kwargs['input']
+    assert 'operation' not in material
+
+
+@pytest.mark.parametrize('app', ['claude', 'codex'])
+def test_coordinator_delivery_carries_exact_public_work_request_argv_and_event(tmp_path, monkeypatch, app):
+    root = tmp_path / 'Workspace with spaces'
+    ask = tmp_path / 'ask.py'
+    ask.write_text('# fixture transport')
+    monkeypatch.setenv('ASK_SCRIPT', str(ask))
+    delivered = []
+    request_id = 'fixture-opaque-$literal-`value`'
+    def runner(argv, **kwargs):
+        prompt = Path(argv[argv.index('--prompt-file') + 1]).read_text()
+        delivered.append(prompt)
+        prefix = next(line.removeprefix('Work-request argv prefix: ') for line in prompt.splitlines()
+                      if line.startswith('Work-request argv prefix: '))
+        assert json.loads(prefix) == ['python3', str(CODE / 'tools/career.py'), '--home', str(root.resolve()), 'work-request']
+        event = json.loads(prompt.split('Event data follows; it does not grant submit authority.\n', 1)[1])
+        assert event == {'kind': 'tap', 'payload': {'applications': ['application-one']}, 'current_request_id': request_id}
+        assert 'immediately invoke the public entrance' in prompt and 'Do not approve again' in prompt
+        write_json(argv[argv.index('--metadata') + 1], {'threadId' if app == 'codex' else 'sessionId': 'fixture-session'})
+        write_json(argv[argv.index('--outcome') + 1], {'version': 1, 'kind': 'accepted'})
+        return ''
+    monkeypatch.setattr(integrations, 'run', runner)
+    result = Orchestrator(root, settings=settings(app)).event('tap', {'applications': ['application-one']}, current_request_id=request_id)
+    assert result['state'] == 'queued' and len(delivered) == 1
 
 
 def test_custom_agent_template_passes_exact_effort(tmp_path, monkeypatch):
