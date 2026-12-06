@@ -1664,13 +1664,25 @@ class OpenCLIBrowser:
 
 
     def repeater(self, name, action, *, entry=None):
-        self.authorize_write()
+        if action not in ('add', 'save') or (action == 'add' and entry is not None) or (action == 'save' and (not isinstance(entry, str) or not entry.strip())):
+            raise Refused('REPEATER_CONTRACT', 'Choose Add or Save with its exact existing entry.')
+        parent = deepcopy(self.state)
+        view, _ = self._lease_view()
+        command = self.__dict__.get('_command')
+        if getattr(command, '__self__', None) is self:
+            view._command = command.__func__.__get__(view, type(view))
         from structured_fields import act_repeater
-        page = self.read()
+        page = view.read()
         candidates = [r for r in page.get('repeaters', []) if r.get('name') == name]
         if len(candidates) != 1:
             raise Refused('REPEATER_CONTRACT', 'Choose exactly one observed sub-entry section.')
-        return act_repeater(self, candidates[0], action, entry=entry)
+        result = act_repeater(view, candidates[0], action, entry=entry)
+        if self.state != parent:
+            raise Refused('REPEATER_UNCERTAIN', 'The original repeater lease changed before checked readback handoff.')
+        for key in ('choice_url', 'choice_catalog'):
+            if key in view.state:self.state[key] = deepcopy(view.state[key])
+        if hasattr(view, 'pending_human'):self.pending_human = deepcopy(view.pending_human)
+        return result
 
     def prompt_action(self, name, operation, selection):
         self.authorize_write()

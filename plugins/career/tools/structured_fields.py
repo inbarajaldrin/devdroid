@@ -116,47 +116,78 @@ def act_repeater(browser, repeater, action, *, entry=None):
             control.get('enabled') is not True or not control.get('selector') or
             control.get('tag') not in ('button', 'input') or control.get('type') != 'button'):
         raise Refused('REPEATER_CONTRACT', 'A bounded action needs explicit non-submission evidence and a native button.')
+    if ('form' not in control or control['form'] is not None and
+            (not isinstance(control['form'], str) or not control['form'].strip())):
+        raise Refused('REPEATER_CONTRACT', 'The control needs its observed form locator or explicit null.')
     from field_policy import personal_control
     if personal_control(control) or control.get('final') is True or control.get('submitting') is True:
         raise Refused('SENSITIVE_FIELD', 'Authentication, reserved and final controls require their own entrance.')
-    # This read-only check binds a learned contract to one currently visible DOM entry.
-    payload = json.dumps({'scope': observed['selector'], 'entry': entry, 'control': control['selector'],
+    # Validate and invoke in the same page task. A prior boolean reply never
+    # authorizes a separate stock click on a subsequently changed control.
+    payload = json.dumps({'action': action, 'scope': observed['selector'], 'entry': entry, 'control': control['selector'],
+                          'form': control['form'], 'autocomplete': control.get('autocomplete') or '',
                           'tag': control['tag'], 'name': control.get('visible_name'),
                           'accessible': control.get('accessible_name', control.get('visible_name')),
                           'fields': (selected or {}).get('field_selectors', [])})
-    bounded = browser._command('eval', '''(p => {
+    expression = '''(p => {
       const one=s=>{const nodes=document.querySelectorAll(s);return nodes.length===1?nodes[0]:null;};
       const scope=one(p.scope),entry=p.entry?one(p.entry):scope,control=one(p.control);
-      if(!scope || !entry || !control || p.entry && scope===entry || scope.matches('form,body,html') || entry.matches('form,body,html') || !scope.contains(entry) || !entry.contains(control))return false;
-      const visible=el=>{for(let n=el;n;n=n.parentElement){const s=getComputedStyle(n);if(s.display==='none' || s.visibility==='hidden' || Number(s.opacity)===0)return false;}return !!el.getClientRects().length;};
+      const form=p.form===null?null:one(p.form);
+      const valid=()=>{
+      if(!scope || !entry || !control || p.form!==null && (!form || !form.matches('form')) ||
+        scope.ownerDocument!==document || entry.ownerDocument!==document || control.ownerDocument!==document ||
+        p.entry && scope===entry || scope.matches('form,body,html') || entry.matches('form,body,html') ||
+        !scope.contains(entry) || !entry.contains(control) || scope.closest('form')!==form ||
+        entry.closest('form')!==form || control.closest('form')!==form || control.form!==form || control.hasAttribute('formaction'))return false;
+      const visible=el=>{for(let n=el;n;n=n.parentElement){const s=getComputedStyle(n);if(n.disabled || n.hidden || n.inert ||
+        n.getAttribute('aria-hidden')==='true' || n.getAttribute('aria-disabled')==='true' ||
+        s.display==='none' || s.visibility==='hidden' || Number(s.opacity)===0)return false;}return !!el.getClientRects().length;};
       const text=(control.innerText || control.textContent || '').replace(/\\s+/g,' ').trim();
       if(control.tagName.toLowerCase()!==p.tag || text!==p.name || (control.getAttribute('aria-label') || text)!==p.accessible)return false;
       return control.matches('button[type=button],input[type=button]') && !control.matches(':disabled') && control.getAttribute('aria-disabled')!=='true' && visible(control) &&
-        p.fields.every(s=>{const f=one(s);return f && entry.contains(f);});
-    })(''' + payload + ')')
-    if bounded is not True:
-        raise Refused('REPEATER_CONTRACT', 'The button is not uniquely bounded to its observed entry.')
-    browser._command('click', control['selector'])
-    after = browser.wait_settled()
-    browser._safe(after)
-    if after.get('url') != before.get('url') or after.get('step') != before.get('step') or after.get('confirmation'):
-        raise Refused('REPEATER_CONTRACT', 'The bounded action left the observed application step.')
-    outside = _outside_fields(after, selected)
-    if any(outside.get(key) != value for key, value in _outside_fields(before, selected).items()):
-        raise Refused('REPEATER_CONTRACT', 'The bounded action changed a field outside its entry.')
-    matches = [r for r in after.get('repeaters', []) if r.get('selector') == observed['selector'] and r.get('name') == observed.get('name')]
-    if len(matches) != 1:
-        raise Refused('REPEATER_CONTRACT', 'The repeater disappeared after its action.')
-    current = matches[0].get('entries', [])
-    untouched = [e for e in entries if e is not selected]
-    if any(e not in current for e in untouched):
-        raise Refused('REPEATER_CONTRACT', 'The action changed another observed entry.')
-    if action == 'add':
-        new = [e for e in current if e.get('selector') not in selectors]
-        if len(current) != len(entries) + 1 or len(new) != 1:
-            raise Refused('REPEATER_CONTRACT', 'Add did not produce exactly one new bounded entry; no click was retried.')
-    else:
-        saved = [e for e in current if e.get('selector') == entry]
-        if len(current) != len(entries) or len(saved) != 1 or (saved[0].get('save_control') or {}).get('enabled'):
-            raise Refused('REPEATER_CONTRACT', 'The entry Save has no settled completion observation; no click was retried.')
-    return after
+        (control.getAttribute('autocomplete') || '')===p.autocomplete &&
+        p.fields.every(s=>{const f=one(s);return f && f.ownerDocument===document && entry.contains(f) && f.closest('form')===form;});
+      };
+      const receipt={version:1,kind:'repeater',action:p.action,scope:p.scope,entry:p.entry,control:p.control};
+      if(!valid())return {...receipt,invoked:false,code:'REPEATER_CONTRACT'};
+      HTMLElement.prototype.click.call(control);
+      return {...receipt,invoked:true};
+    })(''' + payload + ')'
+    browser.authorize_write()
+    try:
+        invoked = browser._command('eval', expression)
+    except Exception as error:
+        raise Refused('REPEATER_UNCERTAIN', 'The entry action has no verified invocation receipt; no action was retried.') from error
+    expected = dict(version=1, kind='repeater', action=action, scope=observed['selector'], entry=entry, control=control['selector'])
+    common = (isinstance(invoked, dict) and type(invoked.get('version')) is int and
+              all(invoked.get(key) == value for key, value in expected.items()))
+    if common and set(invoked) == set(expected) | {'invoked', 'code'} and invoked.get('invoked') is False and invoked.get('code') == 'REPEATER_CONTRACT':
+        raise Refused('REPEATER_CONTRACT', 'The current native control refused the action before invocation.')
+    if not (common and set(invoked) == set(expected) | {'invoked'} and invoked.get('invoked') is True):
+        raise Refused('REPEATER_UNCERTAIN', 'The entry action returned no exact invocation receipt; no action was retried.')
+    try:
+        after = browser.wait_settled()
+        browser._safe(after)
+        if after.get('url') != before.get('url') or after.get('step') != before.get('step') or after.get('confirmation'):
+            raise Refused('REPEATER_CONTRACT', 'The bounded action left the observed application step.')
+        outside = _outside_fields(after, selected)
+        if any(outside.get(key) != value for key, value in _outside_fields(before, selected).items()):
+            raise Refused('REPEATER_CONTRACT', 'The bounded action changed a field outside its entry.')
+        matches = [r for r in after.get('repeaters', []) if r.get('selector') == observed['selector'] and r.get('name') == observed.get('name')]
+        if len(matches) != 1:
+            raise Refused('REPEATER_CONTRACT', 'The repeater disappeared after its action.')
+        current = matches[0].get('entries', [])
+        untouched = [e for e in entries if e is not selected]
+        if any(e not in current for e in untouched):
+            raise Refused('REPEATER_CONTRACT', 'The action changed another observed entry.')
+        if action == 'add':
+            new = [e for e in current if e.get('selector') not in selectors]
+            if len(current) != len(entries) + 1 or len(new) != 1:
+                raise Refused('REPEATER_CONTRACT', 'Add did not produce exactly one new bounded entry; no click was retried.')
+        else:
+            saved = [e for e in current if e.get('selector') == entry]
+            if len(current) != len(entries) or len(saved) != 1 or (saved[0].get('save_control') or {}).get('enabled'):
+                raise Refused('REPEATER_CONTRACT', 'The entry Save has no settled completion observation; no click was retried.')
+        return after
+    except Exception as error:
+        raise Refused('REPEATER_UNCERTAIN', 'The invoked entry action has no verified completion; no action was retried.') from error
