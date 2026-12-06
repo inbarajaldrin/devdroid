@@ -55,6 +55,7 @@ _RUNTIME = r'''
 import json, sys, re, math, hashlib
 from pathlib import PurePosixPath
 from types import SimpleNamespace
+PLAN=None
 
 class ContextRequired(Exception):
     pass
@@ -185,6 +186,8 @@ class MemoryPath:
     def __truediv__(self,other):return MemoryPath(self.path/(other.path if isinstance(other,MemoryPath) else other))
     @property
     def name(self):return self.path.name
+    @property
+    def parent(self):return MemoryPath(self.path.parent)
     @classmethod
     def cwd(cls):return cls(FS.roots['cwd'])
     def is_absolute(self):return self.path.is_absolute()
@@ -194,8 +197,12 @@ class MemoryPath:
         if value.startswith('~'):need('The referenced user home was not explicitly observed')
         return self
     def absolute(self):return self.path if self.path.is_absolute() else FS.roots['cwd']/self.path
-    def is_file(self):return FS.row(self.absolute(),'is_file') is not None
+    def is_file(self):
+        if PLAN is None:return FS.row(self.absolute(),'is_file') is not None
+        kind=PLAN.kind(self);FS.record('is_file',self.absolute(),'predicted' if str(self.absolute()) in PLAN.overlay else 'observed',kind=kind)
+        return kind=='file'
     def resolve(self):
+        if PLAN is not None:return PLAN.resolve(self)
         row=FS.row(self.absolute(),'resolve')
         if row is None:need('Canonical resolution requires an explicitly observed file')
         return MemoryPath(row['canonical'])
@@ -204,6 +211,13 @@ class MemoryPath:
         if row is None:need('File mtime was not observed')
         return SimpleNamespace(st_mtime=row['mtime'])
     def rglob(self,pattern):return FS.glob(self.absolute(),pattern)
+    def read_bytes(self):
+        if PLAN is None:need('Byte tokens belong only to the declared stage prediction helper')
+        return PLAN.content(self)
+    def mkdir(self,parents=False,exist_ok=False):
+        if PLAN is None:need('Directory predictions belong only to the declared stage helper')
+        return PLAN.mkdir(self,parents,exist_ok)
+    def relative_to(self,other):return MemoryPath(self.path.relative_to(MemoryPath(other).path))
 
 Path=MemoryPath
 '''
@@ -224,7 +238,11 @@ class _RecordReads(dict):
         return value
 
 def run(payload):
-    global FS, CAREER, HARNESS, FLAVORS
+    global FS, CAREER, HARNESS, FLAVORS, PLAN
+    if payload.get('helper')=='plan-material':
+        if not STAGE_AVAILABLE:need('ADAPTER_MATERIAL_STAGE_UNSUPPORTED: the full source stage closure is not recognized')
+        return stage_run(payload)
+    PLAN=None
     if payload.get('helper','select-material')!='select-material':need('Use the declared select-material helper')
     context=json.loads(payload.get('context','{}'));args=json.loads(payload.get('input','{}'))
     if not isinstance(context,dict) or set(context)!={'filesystem'}:need('Supply the explicit filesystem context only')
@@ -270,16 +288,19 @@ if __name__=='__main__':
         result=run(json.load(sys.stdin))
         print(json.dumps(dict(data=result),allow_nan=False))
     except Exception as error:
-        code='ADAPTER_MATERIAL_POLICY_UNSUPPORTED' if str(error).startswith('ADAPTER_MATERIAL_POLICY_UNSUPPORTED:') else 'ADAPTER_CONTEXT_REQUIRED'
+        code=('ADAPTER_MATERIAL_STAGE_UNSUPPORTED' if str(error).startswith('ADAPTER_MATERIAL_STAGE_UNSUPPORTED:') else
+              'ADAPTER_MATERIAL_POLICY_UNSUPPORTED' if str(error).startswith('ADAPTER_MATERIAL_POLICY_UNSUPPORTED:') else 'ADAPTER_CONTEXT_REQUIRED')
         print(json.dumps(dict(error=dict(code=code,message=str(error)))))
         sys.exit(1)
 '''
 
 
-def _helper_bindings(tree):
+def _helper_bindings(tree,*,helpers=None,extra_globals=()):
     """The virtual path replacement requires the original static global bindings."""
     globals_={'re','Path','HERE','HARNESS','CAREER','FLAVORS','SUBMIT_PERSON','SUBMIT_KINDS'}
-    controlled=globals_|set(_HASHES)
+    globals_=globals_|set(extra_globals)
+    helpers=set(_HASHES) if helpers is None else helpers
+    controlled=globals_|helpers
     class Bindings(ast.NodeVisitor):
         def __init__(self):self.counts={name:0 for name in controlled}
         def bind(self,name):
@@ -291,6 +312,14 @@ def _helper_bindings(tree):
                     node.func.id in ('globals','locals','vars') and not node.args and not node.keywords)
         def visit_Name(self,node):
             if isinstance(node.ctx,(ast.Store,ast.Del)):self.bind(node.id)
+            elif extra_globals and node.id in ('shutil','datetime'):
+                # Imported stage primitives are never read at module scope by
+                # the recognized closure. Alias capture can mutate the same
+                # imported object without rebinding its original name.
+                self.bind(node.id)
+        def visit_Assign(self,node):
+            if extra_globals and isinstance(node.value,ast.Name):self.bind(node.value.id)
+            self.generic_visit(node)
         def visit_Import(self,node):
             for name in node.names:self.bind(name.asname or name.name.split('.')[0])
         def visit_ImportFrom(self,node):
@@ -329,7 +358,12 @@ def _helper_bindings(tree):
         any(isinstance(node,ast.Import) and any(name.name=='re' and name.asname is None for name in node.names) for node in tree.body) and
         any(isinstance(node,ast.ImportFrom) and node.module=='pathlib' and not node.level and
             any(name.name=='Path' and name.asname is None for name in node.names) for node in tree.body))
-    return {name for name in _HASHES if globals_match and bindings.counts[name]==1}
+    if 'shutil' in globals_:
+        globals_match=globals_match and any(isinstance(node,ast.Import) and any(name.name=='shutil' and name.asname is None for name in node.names) for node in tree.body)
+    if 'datetime' in globals_:
+        globals_match=globals_match and any(isinstance(node,ast.ImportFrom) and node.module=='datetime' and not node.level and
+            any(name.name=='datetime' and name.asname is None for name in node.names) for node in tree.body)
+    return {name for name in helpers if globals_match and bindings.counts[name]==1}
 
 
 def render_material_policy(source, site='application-routing'):
@@ -371,9 +405,16 @@ def render_material_policy(source, site='application-routing'):
             'record.materials.resume_pdf','record.materials.resume_source'],literal_files=[],glob_queries=[])
     readset_text=json.dumps(readset,sort_keys=True,separators=(',',':'))+'\n'
     readset_sha=hashlib.sha256(readset_text.encode()).hexdigest()
+    from site_material_stage import capability,HASHES as STAGE_HASHES,RUNTIME as STAGE_RUNTIME
+    stage=capability(source,tree,nodes,values,recognized,_helper_bindings,_FS_V2)
+    if stage:selected|=set(STAGE_HASHES)
     program='from __future__ import annotations\n'+_RUNTIME+'\n'
     program+='SUBMIT_PERSON = '+repr(person)+'\nSUBMIT_KINDS = '+repr(kinds)+'\nOPERATIONS = '+repr(operations)+'\nSOURCES = '+repr(sources)+'\nREADSET_SHA = '+repr(readset_sha)+'\n'
-    program+='\n\n'.join(ast.unparse(nodes[name]) for name in sorted(selected))+'\n'+_DISPATCH
+    program+='STAGE_AVAILABLE = '+repr(stage is not None)+'\n'
+    dispatch,main=_DISPATCH.split("\nif __name__=='__main__':",1)
+    program+='\n\n'.join(ast.unparse(nodes[name]) for name in sorted(selected))+'\n'+dispatch
+    if stage:program+='\n'+STAGE_RUNTIME
+    program+="\nif __name__=='__main__':"+main
     metadata=dict(site=site,name='material-policy',browser=False,access='read',description=_DESCRIPTION)
     js="import {cli} from '@jackwener/opencli/registry';\nimport {spawnSync} from 'node:child_process';\nimport {fileURLToPath} from 'node:url';\n"
     js+='cli({...'+json.dumps(metadata)+",args:[{name:'helper',default:'select-material'},{name:'input',default:'{}'},{name:'context',default:'{}'}],func:async(args)=>{\n"
@@ -387,11 +428,19 @@ def render_material_policy(source, site='application-routing'):
         'The parent must bind fresh source inventory and staging/native bytes. Source stage_for_submission, pick_submission_resume and Workday delegates remain pending. '
         'Unknown user homes, unobserved path resolutions and absent glob coverage hold with ADAPTER_CONTEXT_REQUIRED.\n')
     proof=[dict(source='apply.py',symbol=name,source_sha256=hashlib.sha256(ast.unparse(nodes[name]).encode()).hexdigest(),
-        status='verified',scope='material-selection-policy',subset='explicit-inventory-data-only',
-        proof=['test_site_material_policy.py']) for name in sorted(selected)]
-    return dict(files={'material-policy.py':program,'material-policy.js':js,'MATERIAL_POLICY.md':notes,'material-readset.json':readset_text},
+        status='verified',scope='material-stage-effect-plan' if name in STAGE_HASHES else 'material-selection-policy',
+        subset='predicted-stage-effects-only' if name in STAGE_HASHES else 'explicit-inventory-data-only',
+        proof=['test_site_material_stage_plan.py' if name in STAGE_HASHES else 'test_site_material_policy.py']) for name in sorted(selected)]
+    files={'material-policy.py':program,'material-policy.js':js,'MATERIAL_POLICY.md':notes,'material-readset.json':readset_text}
+    stage_ref=None
+    if stage:
+        text=json.dumps(stage,sort_keys=True,separators=(',',':'))+'\n';files['material-stage-plan.json']=text
+        stage_ref=dict(path='material-stage-plan.json',sha256=hashlib.sha256(text.encode()).hexdigest())
+        files['MATERIAL_POLICY.md']+='plan-material predicts only ordered mkdir/copy2 effects and raw source results; no host copy, metadata preservation or ready-file proof occurs. Stage/refresh helpers remain unretired.\n'
+    return dict(files=files,
         command=dict(name='material-policy',site=site,browser=False,access='read',transport='public',help=_DESCRIPTION),
         material_readset=dict(path='material-readset.json',sha256=readset_sha),
+        material_stage_plan=stage_ref,
         material_resolver=dict(version=1,enabled=True,adapter=site,company='material-policy',arguments=['--helper','select-material'],
             operations=operations,context_schema=_CONTEXT_SCHEMA),
         source_modules=['apply.py'],proof=proof,replacements={},pending=pending,context_schema=_CONTEXT_SCHEMA)

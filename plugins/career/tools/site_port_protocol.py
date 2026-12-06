@@ -174,6 +174,31 @@ def _prepare_port(source,site,variant,rendered,*,browser=False):
                 material_readset.get('path') not in hashes or
                 material_readset.get('sha256')!=hashes[material_readset['path']]):
             raise Refused('ADAPTER_PORT_FORMAT','The material readset must reference an exact emitted artifact.')
+    stage_plan=rendered.get('material_stage_plan')
+    if stage_plan is not None:
+        if (material is None or not isinstance(stage_plan,dict) or set(stage_plan)!={'path','sha256'} or
+                not isinstance(stage_plan.get('path'),str) or stage_plan['path'] not in hashes or
+                stage_plan.get('sha256')!=hashes[stage_plan['path']]):
+            raise Refused('ADAPTER_PORT_FORMAT','The stage prediction capability needs its exact emitted artifact.')
+        try:stage=json.loads(files[stage_plan['path']])
+        except (ValueError,TypeError):raise Refused('ADAPTER_PORT_FORMAT','The stage capability must be JSON data.')
+        if (not isinstance(stage,dict) or set(stage)!={'version','helper','arguments','operations','scope','input_schema','context_schema','sources'} or
+                type(stage['version']) is not int or stage['version']!=1 or stage['helper']!='plan-material' or
+                stage['arguments']!=['--helper','plan-material'] or stage['scope']!='material-stage-effect-plan' or
+                stage['operations']!=['stage_for_submission','pick_submission_resume'] or
+                not isinstance(stage['input_schema'],dict) or not isinstance(stage['context_schema'],dict) or
+                not isinstance(stage['sources'],list) or not stage['sources']):
+            raise Refused('ADAPTER_PORT_FORMAT','Stage capabilities describe pure data predictions, never host authority.')
+        expected_stage={'stage_for_submission','pick_submission_resume','app_dir','slug','rel_career','resolve_path','pick_resume','submission_name'}
+        if (len(stage['sources'])!=len(expected_stage) or any(not isinstance(symbol,dict) or
+                set(symbol)!={'source','symbol','source_sha256'} or
+                any(not isinstance(symbol[key],str) for key in ('source','symbol','source_sha256')) for symbol in stage['sources']) or
+                {(symbol['source'],symbol['symbol']) for symbol in stage['sources']}!={('apply.py',name) for name in expected_stage}):
+            raise Refused('ADAPTER_PORT_PROOF','Stage prediction metadata needs its full source closure.')
+        for symbol in stage['sources']:
+            if not any(all(proof.get(key)==symbol.get(key) for key in ('source','symbol','source_sha256'))
+                    for proof in proofs if isinstance(proof,dict)):
+                raise Refused('ADAPTER_PORT_PROOF','Stage capabilities need their exact scoped source fingerprints.')
     observer=rendered.get('observer_descriptor')
     observer_spec=None
     if observer is not None:
@@ -190,7 +215,7 @@ def _prepare_port(source,site,variant,rendered,*,browser=False):
         raise Refused('ADAPTER_PORT_FORMAT','Saved-file role data belongs to an observed browser port.')
     return dict(site=site,variant=variant,files=files,file_hashes=hashes,command=dict(command) if command else None,commands=commands,notes=notes,
         dependencies=rendered.get('dependencies',[]),context_schema=rendered.get('context_schema'),
-        field_resolver=rendered.get('field_resolver'),schema_resolver=rendered.get('schema_resolver'),material_resolver=material,material_readset=material_readset,source_files=source_files,proof=proofs,
+        field_resolver=rendered.get('field_resolver'),schema_resolver=rendered.get('schema_resolver'),material_resolver=material,material_readset=material_readset,material_stage_plan=stage_plan,source_files=source_files,proof=proofs,
         entry_resolver=rendered.get('entry_resolver'),entry_rules=rendered.get('entry_rules',[]),normalizations=rendered.get('normalizations',[]),
         observer_descriptor=observer,observer_spec=observer_spec,stored_file_binding=binding,
         field_rules=rendered.get('field_rules',[]),replacements=replacements,pending=pending)
