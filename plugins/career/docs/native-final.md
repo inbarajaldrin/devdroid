@@ -1,7 +1,7 @@
 # Native final capability boundary
 
 `native_final.resolve_final(browser, context, dry_run=...)` resolves the built-in
-`ApplicationFinalCapability`. Only a contextless dry run returns `None`. Unknown
+`ApplicationFinalCapability` or `AssessmentFinalCapability`. Only a contextless dry run returns `None`. Unknown
 explicit `kind` values refuse with `FINAL_KIND` before constructing an application
 owner. Legacy application context bytes are unchanged; extra application metadata
 is not stripped to manufacture a matching context.
@@ -26,10 +26,10 @@ The capability does not issue a request, claim it, create intent, click, confirm
 submission or finish a request. `Workflow.submit` retains claim, intent and
 confirmation; `CurrentRequests` retains its application-specific ledger.
 
-There is no assessment implementation in this extraction. A future assessment
-capability must be explicitly added by the engine and validate a real typed
-assessment target and its own exact current request. It must use this same native
-guard, without fabricating a posting or registering another DOM final path.
+[Native assessments](assessment-native.md) use typed source-bound targets and the
+existing Followups request journal. Their capability uses this same native guard,
+without fabricating a posting or registering another DOM final path. BrowserOwner
+routing and complete browser assessment execution remain separate integration work.
 
 `test_native_final.py` exercises real saved workflow evidence and CurrentRequests
 with fixture browser identity, including request states, intent, stale comparisons,

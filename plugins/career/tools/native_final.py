@@ -1,19 +1,44 @@
-"""Engine-owned application authority for the shared native submission guard.
+"""Closed engine-owned authority for the shared native submission guard.
 
 This module validates existing authority and consumes its last native boundary.
 It cannot issue a request, claim work, create intent, click or confirm submission.
 """
+import re
 from runtime import Refused, read_json
+
+
+def validate_final_context(context):
+    """Closed structural routing only; a valid shape is never execution authority."""
+    if not isinstance(context, dict):
+        raise Refused('CURRENT_REQUEST_REQUIRED', 'Submit requires the engine’s current request, exact digests and owned browser context.')
+    kind = context.get('kind', 'application')
+    if kind not in ('application', 'assessment'):
+        raise Refused('FINAL_KIND', 'This native final target kind has no engine-owned capability.')
+    sha = lambda value: isinstance(value, str) and bool(re.fullmatch('[a-f0-9]{64}', value))
+    identifier = lambda value: isinstance(value, str) and bool(re.fullmatch('[a-f0-9]{32}', value))
+    valid = (identifier(context.get('current_request_id')) and isinstance(context.get('browser'), dict)
+             and all(isinstance(context['browser'].get(k), str) and context['browser'][k]
+                     for k in ('handle', 'tab', 'account', 'site', 'context')))
+    if kind == 'assessment':
+        valid = valid and (set(context) == {'kind', 'assessment_id', 'current_request_id',
+            'binding_digest', 'snapshot_digest', 'browser'} and identifier(context.get('assessment_id'))
+            and sha(context.get('binding_digest')) and sha(context.get('snapshot_digest')))
+    else:
+        valid = valid and isinstance(context.get('posting_id'), str) and bool(context['posting_id'].strip()) and all(
+            sha(context.get(k)) for k in ('fill_digest', 'review_digest', 'material_digest'))
+    if not valid:
+        raise Refused('CURRENT_REQUEST_REQUIRED', 'Submit requires the engine’s current request, exact digests and owned browser context.')
+    return kind
 
 
 def resolve_final(browser, context, *, dry_run):
     """Resolve only built-in authority; caller data cannot install an authorizer."""
     if context is None and dry_run:
         return None
-    if not isinstance(context, dict):
-        raise Refused('CURRENT_REQUEST_REQUIRED', 'Only the current exact application request can submit.')
-    if 'kind' in context and context['kind'] != 'application':
-        raise Refused('FINAL_KIND', 'This native final target kind has no engine-owned capability.')
+    kind = validate_final_context(context)
+    if kind == 'assessment':
+        from assessment_native import AssessmentFinalCapability
+        return AssessmentFinalCapability(browser, context, dry_run=dry_run)
     return ApplicationFinalCapability(browser, context, dry_run=dry_run)
 
 

@@ -48,7 +48,7 @@ def test_only_contextless_dry_run_has_no_capability(tmp_path):
     assert error.value.code == 'CURRENT_REQUEST_REQUIRED'
 
 
-@pytest.mark.parametrize('kind', ['assessment', 'future', None, False, {}, ''])
+@pytest.mark.parametrize('kind', ['future', None, False, {}, ''])
 def test_unknown_explicit_kind_never_falls_through_to_application(owned, kind):
     _, browser, _, _, context = owned
     with pytest.raises(Refused) as error:

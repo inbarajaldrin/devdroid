@@ -339,17 +339,10 @@ class SiteAdapters:
                        argv=['run', 'jobs', '--site', knowledge['login'], '--', namespace, selected['name'], *arguments],
                        knowledge=knowledge)
         if command == 'submit':
-            valid = (isinstance(context, dict) and
-                     isinstance(context.get('current_request_id'), str) and
-                     re.fullmatch(r'[0-9a-f]{32}', context['current_request_id']) and
-                     isinstance(context.get('posting_id'), str) and bool(context['posting_id'].strip()) and
-                     all(isinstance(context.get(key), str) and re.fullmatch(r'[0-9a-f]{64}', context[key])
-                         for key in ('fill_digest', 'review_digest', 'material_digest')) and
-                     isinstance(context.get('browser'), dict) and
-                     all(isinstance(context['browser'].get(key), str) and context['browser'][key]
-                         for key in ('handle', 'tab', 'account', 'site', 'context')))
-            if execute is None or not valid:
+            from native_final import validate_final_context
+            if execute is None:
                 raise Refused('CURRENT_REQUEST_REQUIRED', 'Submit requires the engine’s current request, exact digests and owned browser context.')
+            validate_final_context(context)
         if execute is not None:
             result = execute(request, context=context)
         else:

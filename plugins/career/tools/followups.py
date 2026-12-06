@@ -49,6 +49,13 @@ def _json(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False)
 
 
+def _assessment_input(request, by, context):
+    _require(by in PERSON_BY and _text(request), 'CURRENT_REQUEST_REQUIRED')
+    _require(isinstance(context, dict))
+    _require(not any(context.get(key) for key in ('challenge', 'captcha', 'authentication', 'password', 'verification_code')),
+             'HUMAN_ONLY', 'The person handles authentication, codes and CAPTCHAs.')
+
+
 def calendar_preference(preference):
     """Validate one saved choice without reading state or authorizing a dispatch."""
     _require(isinstance(preference, dict) and preference.get('mode') in ('offer','create','off'), 'FOLLOWUP_PREFERENCE')
@@ -219,17 +226,11 @@ class Followups:
         The calling tool broker owns guarded browser execution. This data does not
         authorize a final external answer submission or authenticate an account.
         """
-        _require(by in PERSON_BY and _text(request), 'CURRENT_REQUEST_REQUIRED')
-        _require(isinstance(context, dict))
-        _require(not any(context.get(key) for key in ('challenge', 'captcha', 'authentication', 'password', 'verification_code')),
-                 'HUMAN_ONLY', 'The person handles authentication, codes and CAPTCHAs.')
-        source, facts = self._source(observation), self.known_facts()
-        record = {'version': 1, 'id': uuid.uuid4().hex, 'by': by, 'requested_at': now(),
-                  'request': request, 'source': source, 'assessment': deepcopy(context),
-                  'facts_digest': digest(facts), 'kind': 'assessment-assistance'}
-        record['digest'] = digest(record)
-        with locked(self._path()):
-            write_json(self._path('assessments', record['id'] + '.json'), record)
+        _assessment_input(request, by, context)
+        facts = self.known_facts()
+        record = self._record_assessment(observation, request=request, by=by, context=context,
+                                         facts_digest=digest(facts), kind='assessment-assistance')
+        source = record['source']
         handoff = {'version': 1, 'kind': 'assessment-assistance', 'request_id': record['id'],
                    'request_digest': record['digest'], 'source_version': source['source_version'],
                    'guarded_browser_tools': True, 'final_submission_requires_current_request': True}
@@ -238,15 +239,41 @@ class Followups:
             'mail': source, 'known_facts': facts, 'assessment': deepcopy(context), 'tool_handoff': handoff})
         return {**result, 'tool_handoff': handoff}
 
+    def record_assessment(self, observation, *, request, by, context):
+        """Record a requested source for native binding without starting a model."""
+        return self._record_assessment(observation, request=request, by=by, context=context)
+
+    def _record_assessment(self, observation, *, request, by, context, facts_digest=None,
+                           kind='native-assessment-assistance'):
+        _assessment_input(request, by, context)
+        source = self._source(observation)
+        record = {'version': 1, 'id': uuid.uuid4().hex, 'by': by, 'requested_at': now(),
+                  'request': request, 'source': source, 'assessment': deepcopy(context), 'kind': kind}
+        if facts_digest is not None:
+            record['facts_digest'] = facts_digest
+        record['digest'] = digest(record)
+        with locked(self._path()):
+            write_json(self._path('assessments', record['id'] + '.json'), record)
+        return record
+
     def assessment_request(self, request_id):
         """Validate data for the parent tool broker, without issuing any browser grant."""
+        record = self.read_assessment_source(request_id)
+        if record['kind'] == 'assessment-assistance':
+            _require(record.get('facts_digest') == digest(self.known_facts()), 'FOLLOWUP_STALE')
+        return record
+
+    def read_assessment_source(self, request_id):
+        """Native fill authority follows the requested source, not initial profile facts."""
         _require(isinstance(request_id, str) and re.fullmatch('[a-f0-9]{32}', request_id), 'CURRENT_REQUEST_REQUIRED')
         record = read_json(self._path('assessments', request_id + '.json'))
-        _require(isinstance(record, dict) and record.get('id') == request_id and record.get('by') in PERSON_BY
+        _require(isinstance(record, dict) and type(record.get('version')) is int and record['version'] == 1 and record.get('id') == request_id
+                 and record.get('kind') in ('assessment-assistance', 'native-assessment-assistance')
+                 and record.get('by') in PERSON_BY
                  and record.get('digest') == digest({k: v for k, v in record.items() if k != 'digest'}),
                  'CURRENT_REQUEST_REQUIRED')
-        self._source(record['source'])
-        _require(record['facts_digest'] == digest(self.known_facts()), 'FOLLOWUP_STALE')
+        _assessment_input(record.get('request'), record['by'], record.get('assessment'))
+        self._source(record.get('source'))
         return record
 
     def _save_plan(self, *, action, source, display, command, attachments=None):
@@ -259,6 +286,10 @@ class Followups:
                            'thread_id': source['thread_id']}
         if action == 'create-calendar-event':
             value['target']['calendar_id'] = display['calendar_id']
+        return self._persist_plan(value)
+
+    def _persist_plan(self, value):
+        value = deepcopy(value)
         value['digest'] = digest(value)
         value['id'] = value['digest']
         with locked(self._path()):
@@ -268,6 +299,17 @@ class Followups:
             if existing is None:
                 write_json(path, value)
         return deepcopy(value)
+
+    def native_plan(self, action, *, target, source, display, evidence=None):
+        _require(action in ('fill-assessment', 'submit-assessment'), 'FOLLOWUP_PLAN')
+        from assessment_native import NativeAssessments
+        owner = NativeAssessments(self.root)
+        binding = owner.read(target.get('assessment_id'))
+        _require(target == owner.target(binding, action), 'FOLLOWUP_STALE')
+        record = self.read_assessment_source(binding['id'])
+        _require(source == record['source'], 'FOLLOWUP_STALE')
+        return self._persist_plan({'version': 1, 'action': action, 'target': target,
+            'source': source, 'display': display, 'evidence': evidence})
 
     def preview_reply(self, observation, *, sender, recipients, subject, content, attachments=()):
         source = self._source(observation)
@@ -341,6 +383,10 @@ class Followups:
         return value
 
     def _validate(self, plan):
+        if plan.get('action') in ('fill-assessment', 'submit-assessment'):
+            from assessment_native import NativeAssessments
+            NativeAssessments(self.root).validate_plan(plan)
+            return
         self._source(plan['source'])
         _require(digest(self.known_facts()) == plan['facts_digest'], 'FOLLOWUP_STALE', 'Known facts changed; preview again.')
         for attachment in plan['attachments']:
@@ -385,6 +431,8 @@ class Followups:
         if latest.get(slot):
             prior = self.status(latest[slot])
             _require(prior['state'] in ('pending', 'cancelled') or
+                     prior['state'] == 'held' and plan['action'] in ('fill-assessment', 'submit-assessment')
+                     and not prior.get('execution_started_at') and authority['kind'] == 'current-user-request' or
                      prior['state'] == 'completed'
                      and authority['kind'] == 'current-user-request', 'FOLLOWUP_ALREADY_ATTEMPTED',
                      'This followup was attempted. Inspect its outcome; do not send it again.')
@@ -433,6 +481,9 @@ class Followups:
             return value
 
     def execute(self, request_id):
+        selected = self.status(request_id)
+        if self.plan(selected['plan_id'])['action'] in ('fill-assessment', 'submit-assessment'):
+            raise Refused('ASSESSMENT_NATIVE_EXECUTOR_REQUIRED', 'Use the owned assessment broker; native requests never enter the Google executor.')
         # Resolve the dependency before consuming. After durable dispatch, every failure
         # is uncertain, including process death (the dispatching receipt remains).
         integrations.script('SIGN_IN_SCRIPT', 'scripts/sign-in.mjs', '.devdroid/browser/runtime/scripts/sign-in.mjs')
@@ -472,3 +523,41 @@ class Followups:
             record.update(state='completed', finished_at=now(), receipt=outcome)
             write_json(self._request_path(request_id), record)
         return deepcopy(record)
+
+    def claim_native(self, request_id, assessment_id, *, browser_lease):
+        from assessment_native import NativeAssessments
+        with locked(self._path()):
+            owner = NativeAssessments(self.root)
+            record = owner.pending(request_id, assessment_id, action='submit')
+            snapshot = owner.snapshot(assessment_id)
+            _require(snapshot['browser'] == browser_lease, 'ASSESSMENT_BROWSER_CHANGED')
+            record.update(state='claimed', claimed_at=now(), execution=snapshot,
+                          intent={'request_id': request_id, 'attempted_at': now()})
+            write_json(self._request_path(request_id), record)
+            return record
+
+    def begin_native(self, request_id, assessment_id, *, browser_lease):
+        from assessment_native import NativeAssessments
+        with locked(self._path()):
+            owner = NativeAssessments(self.root)
+            record = owner.pending(request_id, assessment_id, action='submit', state='claimed')
+            _require(record['execution']['browser'] == browser_lease and not record.get('execution_started_at'),
+                     'CURRENT_REQUEST_REQUIRED')
+            record.update(state='dispatching', execution_started_at=now())
+            write_json(self._request_path(request_id), record)
+            return record
+
+    def finish_native(self, request_id, assessment_id, *, state, receipt):
+        _require(state in ('completed', 'held', 'cancelled', 'uncertain'), 'FOLLOWUP_STATE')
+        with locked(self._path()):
+            record = self.status(request_id)
+            _require(record.get('target', {}).get('assessment_id') == assessment_id and
+                     record['target']['action'] in ('fill-assessment', 'submit-assessment'), 'CURRENT_REQUEST_REQUIRED')
+            if record['state'] == state and record.get('receipt') == receipt:
+                return record
+            _require(record['state'] in ('pending', 'claimed', 'dispatching'), 'CURRENT_REQUEST_REQUIRED')
+            if record.get('execution_started_at'):
+                _require(state in ('completed', 'uncertain'), 'FOLLOWUP_OUTCOME_UNCERTAIN')
+            record.update(state=state, receipt=deepcopy(receipt), finished_at=now())
+            write_json(self._request_path(request_id), record)
+            return record
