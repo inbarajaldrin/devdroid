@@ -66,6 +66,9 @@ native label verbatim after source matching.
 
 Eligibility checks complete parsed-module AST shapes, covering original imports,
 globals, constants, defaults, decorators, aliases, captures and initialization.
+Local standard-library shadows also withhold the helper: source, sourceless
+bytecode and native-extension module/package paths are checked using the running
+interpreter's importable suffixes. Candidates are never loaded or executed.
 Unknown shapes withhold the optional choice helper. Ordinary answer resolution
 retains its existing dependency/purity checks. The complete decorated matcher
 and its driver-error wrapper are recognized before emitting the pure string-only

@@ -3,11 +3,15 @@ import environment
 import ast
 from copy import deepcopy
 import hashlib
+import importlib.machinery
+import importlib.util
 import json
+import marshal
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import struct
 import sys
 import pytest
 from runtime import Refused
@@ -237,6 +241,23 @@ def test_stdlib_shadow_cannot_supply_a_new_matcher(source):
     (source/'re.py').write_text('def compile(*a,**k): return None\ndef sub(*a,**k): return "wrong"\n')
     from site_answer_bindings import _choice_binding
     assert _choice_binding(Source(source)) is None
+
+
+@pytest.mark.parametrize('relative', ['re.pyc','re/__init__.pyc',
+    're'+importlib.machinery.EXTENSION_SUFFIXES[-1], 're/__init__'+importlib.machinery.EXTENSION_SUFFIXES[-1]])
+def test_all_importable_stdlib_shadows_withhold_without_loading(source,relative):
+    target=source/relative
+    target.parent.mkdir(parents=True,exist_ok=True)
+    if relative.endswith('.pyc'):
+        text='raise AssertionError("SYNTHETIC_SHADOW_MUST_NOT_EXECUTE")\n'
+        code=compile(text,'synthetic-shadow.py','exec')
+        target.write_bytes(importlib.util.MAGIC_NUMBER+struct.pack('<III',0,0,len(text.encode()))+marshal.dumps(code))
+    else:
+        target.write_bytes(b'This synthetic extension must never be loaded')
+    spec=importlib.machinery.PathFinder.find_spec('re',[str(source)])
+    assert spec is not None and Path(spec.origin)==target
+    assert isinstance(spec.loader,(importlib.machinery.SourcelessFileLoader,importlib.machinery.ExtensionFileLoader))
+    assert 'choice_resolver' not in render_answer_bindings(Source(source),'linkedin')['field_resolver']
 
 
 def test_disabled_resolver_never_forces_the_optional_helper(rendered,tmp_path):

@@ -36,23 +36,26 @@ _CHOICE_MODULES = {
 
 def _choice_binding(source):
     from site_schema_reads import _fingerprint
+    from importlib.machinery import all_suffixes
     import sys
-    evidence = []
+    evidence, imports = [], set()
     for module, accepted in _CHOICE_MODULES.items():
         path = Path(source.root) / (module + '.py')
         if not path.is_file() or _fingerprint(source.module(module)['tree']) not in accepted:
             return None
-        # The shared compiler resolves local modules before stdlib imports.
-        # An added re.py (or captured decorator dependency) cannot silently
-        # replace the recognized matcher/import environment.
+        # The original import environment includes source, sourceless and
+        # extension candidates. Check names without loading any candidate.
         for node in ast.walk(source.module(module)['tree']):
             names = ([item.name for item in node.names] if isinstance(node,ast.Import) else
                      [node.module] if isinstance(node,ast.ImportFrom) and not node.level and node.module else [])
             for name in names:
                 top = name.split('.')[0]
-                if top in sys.stdlib_module_names and ((Path(source.root)/(top+'.py')).exists() or
-                        (Path(source.root)/top/'__init__.py').exists()):
-                    return None
+                if top in sys.stdlib_module_names and top not in imports:
+                    imports.add(top)
+                    for suffix in all_suffixes():
+                        for candidate in (Path(source.root)/(top+suffix), Path(source.root)/top/('__init__'+suffix)):
+                            if candidate.exists() or candidate.is_symlink():
+                                return None
         evidence.append(dict(source=module + '.py', source_module_sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
                              syntax_sha256=_fingerprint(source.module(module)['tree'])))
     return evidence
