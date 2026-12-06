@@ -47,7 +47,7 @@ class WorkRequestStore:
         key = 'assessment-' + native[0] + '-' + native[1] if native else request_id
         return self.root / '.private/work-requests' / key
 
-    def _native(self, request_id, *, browser=None):
+    def _native_membership(self, request_id, *, browser=None):
         from assessment_native import NativeAssessments
         parsed = _native_id(request_id)
         if parsed is None:
@@ -57,13 +57,20 @@ class WorkRequestStore:
         request = owner.followups.status(raw)
         plan = owner.followups.plan(request['plan_id'])
         aid = plan.get('target', {}).get('assessment_id')
-        record = owner.read(aid)
+        record = owner.ownership(aid)
         if (request.get('by') not in PERSON_BY or request.get('authority') != {'kind': 'current-user-request'}
                 or request.get('plan_digest') != plan['digest'] or request.get('target') != plan['target']
                 or plan['action'] != action + '-assessment' or plan['target'] != owner.target(record, plan['action'])
-                or plan['source'] != owner.followups.read_assessment_source(aid)['source']):
+                or plan['source'] != owner.followups.read_assessment_record(aid)['source']):
             raise Refused('CURRENT_REQUEST_REQUIRED', 'This assessment request does not match its exact source, binding and action.')
         return action, raw, owner, request, record
+
+    def _native(self, request_id, *, browser=None):
+        selected = self._native_membership(request_id, browser=browser)
+        action, raw, owner, request, record = selected
+        if owner.read(record['id']) != record:
+            raise Refused('CURRENT_REQUEST_REQUIRED', 'The current assessment binding changed during validation.')
+        return selected
 
     def read(self, request_id):
         if not _native_id(request_id):
@@ -95,7 +102,7 @@ class WorkRequestStore:
 
     def owned(self, request_id, pid, action):
         if _native_id(request_id):
-            selected, raw, owner, request, record = self._native(request_id)
+            selected, raw, owner, request, record = self._native_membership(request_id)
             if selected != action or record['id'] != pid:
                 raise Refused('CURRENT_REQUEST_REQUIRED', 'This request does not name the assessment action.')
             binding = record['binding']

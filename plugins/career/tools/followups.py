@@ -144,8 +144,9 @@ class Followups:
         except (ValueError, KeyError, TypeError, AttributeError) as error:
             raise Refused('FOLLOWUP_PROTOCOL', 'Sign-in returned no confirmed Google payload.') from error
 
-    def record_message(self, account, message):
-        """Save an explicitly supplied full Gmail observation; external text is data."""
+    @staticmethod
+    def _message_record(account, message):
+        """Validate and derive one full observation without reading or writing state."""
         _require(_identifier(account) and isinstance(message, dict))
         _require(_identifier(message.get('id')) and _identifier(message.get('threadId')))
         payload = message.get('payload')
@@ -177,6 +178,11 @@ class Followups:
         value = {'account': account, 'message_id': message['id'], 'thread_id': message['threadId'],
                  'headers': headers, 'bodies': bodies, 'message': deepcopy(message), 'untrusted': True}
         value['source_version'] = digest(value)
+        return value
+
+    def record_message(self, account, message):
+        """Save an explicitly supplied full Gmail observation; external text is data."""
+        value = self._message_record(account, message)
         key = digest([account, message['id']])
         with locked(self._path()):
             write_json(self._path('observations', key + '.json'), value)
@@ -190,13 +196,21 @@ class Followups:
         _require(value.get('id') == message_id, 'FOLLOWUP_MESSAGE')
         return self.record_message(account, value)
 
-    def _source(self, observation):
+    def _saved_source(self, observation):
+        """Validate the embedded observation itself, never its current-cache status."""
         _require(isinstance(observation, dict))
         account, mid = observation.get('account'), observation.get('message_id')
         _require(_identifier(account) and _identifier(mid))
+        _require(observation.get('source_version') == digest({k: v for k, v in observation.items() if k != 'source_version'})
+                 and observation == self._message_record(account, observation.get('message')), 'FOLLOWUP_STALE',
+                 'The saved mail observation does not match its exact source record.')
+        return deepcopy(observation)
+
+    def _source(self, observation):
+        saved = self._saved_source(observation)
+        account, mid = saved['account'], saved['message_id']
         current = read_json(self._path('observations', digest([account, mid]) + '.json'))
-        _require(current == observation and isinstance(current, dict)
-                 and current.get('source_version') == digest({k: v for k, v in current.items() if k != 'source_version'}),
+        _require(current == saved,
                  'FOLLOWUP_STALE', 'The mail observation changed; preview the current message again.')
         return deepcopy(current)
 
@@ -263,17 +277,24 @@ class Followups:
             _require(record.get('facts_digest') == digest(self.known_facts()), 'FOLLOWUP_STALE')
         return record
 
-    def read_assessment_source(self, request_id):
-        """Native fill authority follows the requested source, not initial profile facts."""
+    def read_assessment_record(self, request_id):
+        """Read validated historical identity; this does not authorize current work."""
         _require(isinstance(request_id, str) and re.fullmatch('[a-f0-9]{32}', request_id), 'CURRENT_REQUEST_REQUIRED')
         record = read_json(self._path('assessments', request_id + '.json'))
         _require(isinstance(record, dict) and type(record.get('version')) is int and record['version'] == 1 and record.get('id') == request_id
                  and record.get('kind') in ('assessment-assistance', 'native-assessment-assistance')
                  and record.get('by') in PERSON_BY
+                 and _text(record.get('requested_at'))
                  and record.get('digest') == digest({k: v for k, v in record.items() if k != 'digest'}),
                  'CURRENT_REQUEST_REQUIRED')
         _assessment_input(record.get('request'), record['by'], record.get('assessment'))
-        self._source(record.get('source'))
+        self._saved_source(record.get('source'))
+        return record
+
+    def read_assessment_source(self, request_id):
+        """Native fill authority follows the current requested source."""
+        record = self.read_assessment_record(request_id)
+        self._source(record['source'])
         return record
 
     def _save_plan(self, *, action, source, display, command, attachments=None):

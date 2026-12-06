@@ -70,6 +70,8 @@ class CompanyWork:
         with company_gate(self.root,owned['company_key']):
             if self.owned(current_request_id,application['id'],action)!=owned:
                 raise Refused('COMPANY_SCOPE_STALE','Company ownership changed before dispatch.')
+            if self.requests.kind(current_request_id) == 'assessment':
+                self.requests.selection(current_request_id, application['id'], intent=action)
             return self.workers.dispatch(application,current_request_id=current_request_id,action=action)
 
     def _attempt(self, dispatch_id, nonce):

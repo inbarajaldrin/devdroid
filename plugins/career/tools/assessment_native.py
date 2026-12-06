@@ -86,16 +86,23 @@ class NativeAssessments:
             write_json(path, value)
         return deepcopy(value)
 
-    def read(self, assessment_id):
+    def _bound_record(self, assessment_id, source):
         value = read_json(self._path(assessment_id, 'binding'))
-        require(isinstance(value, dict) and value.get('version') == 1 and value.get('id') == assessment_id
+        require(isinstance(value, dict) and type(value.get('version')) is int and value['version'] == 1 and value.get('id') == assessment_id
                 and value.get('by') in PERSON_BY and value.get('binding_digest') ==
                 digest({k: v for k, v in value.items() if k != 'binding_digest'}), 'ASSESSMENT_BINDING')
-        source = self._source(assessment_id)
+        require(source['kind'] == 'native-assessment-assistance', 'ASSESSMENT_NATIVE_SOURCE_REQUIRED')
         require(value['assistance_digest'] == source['digest'] and
                 value['source_version'] == source['source']['source_version'], 'ASSESSMENT_SOURCE_CHANGED')
         self._binding(source, value['binding'])
         return value
+
+    def ownership(self, assessment_id):
+        """Read exact historical membership, without asserting current source authority."""
+        return self._bound_record(assessment_id, self.followups.read_assessment_record(assessment_id))
+
+    def read(self, assessment_id):
+        return self._bound_record(assessment_id, self._source(assessment_id))
 
     @staticmethod
     def target(record, action):

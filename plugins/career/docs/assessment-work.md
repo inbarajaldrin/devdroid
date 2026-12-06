@@ -8,6 +8,31 @@ from the actual plan action. It does not issue or consume a request. Call
 work. Followups remains the sole assessment request authority; the execution
 receipt is a projection, not another request journal.
 
+## Historical membership and current source
+
+`Followups.read_assessment_record(aid)` validates the immutable saved assessment
+envelope and its embedded Gmail observation, including the observation's own
+digest and correspondence with its full raw message. It reads no latest-cache
+authority and changes no stamps. `NativeAssessments.ownership(aid)` shares the
+binding validator, checking the exact saved assistance, context and source
+version plus the current explicit company identity of any owned application.
+`WorkRequestStore.owned` uses that exact request/plan/binding membership view.
+
+These methods report historical identity only. Label/history changes, or even
+a changed message body, do not rewrite the saved source or its company. Existing
+`read_assessment_source`, `NativeAssessments.read`, `_native`, selection, new
+engine work and final authority still require the current cached source. Native
+`CompanyWork.dispatch` checks current selection before a new Ask. Historical
+membership supplies no new-work permission, source normalization, rebind, legacy
+migration or ready-state claim.
+
+An actual filled attempt followed by source-cache drift still holds at ordinary
+result verification, preserving its old evidence and active reservation. This
+identity view does not implement native recovery or person cancellation. A
+verified result completed before delayed Ask readback can still reconcile its
+saved session; the transport journal already checks its persisted actor/epoch
+directly rather than the current mail cache.
+
 The company broker derives company identity, revision and Q18 adapter site from
 the exact native binding. The target ID is an assessment ID, never a fabricated
 posting. The existing WorkerQueue acquires admission; the broker reserves its
@@ -110,6 +135,8 @@ ownership, answer DATA validation, exact private lease checks and existing
 Questions without Chrome. `test_assessment_mutation.py` runs the actual shared
 writer/parser/lease and broker paths against emulated process replies and typed
 component reads; it proves mutation certainty and no replay without a DOM claim.
+`test_assessment_ownership.py` covers immutable membership, tampering, current
+source holds, no-Ask stale dispatch and successful delayed-session controls.
 `test_assessment_journey.py` uses the real queue,
 company broker, Agents Ask argv/stock metadata contract, engine-owned browser,
 reader, writer and final guard against a disposable TLS loopback fixture. The
@@ -125,7 +152,7 @@ Run the isolated checks from the repository root (use a Python environment outsi
 the real Career home):
 
 ```sh
-python -m pytest -q plugins/career/tools/test_assessment_work.py plugins/career/tools/test_assessment_mutation.py
+python -m pytest -q plugins/career/tools/test_assessment_work.py plugins/career/tools/test_assessment_mutation.py plugins/career/tools/test_assessment_ownership.py
 CAREER_TEST_OPENCLI=/path/to/pinned/@jackwener/opencli python -m pytest -q plugins/career/tools/test_assessment_journey.py
 ```
 
