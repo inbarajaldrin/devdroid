@@ -227,7 +227,9 @@ def write_root_field(browser, field, value, kind=None, *, expected_value=_EXPECT
     try:
         receipt = browser._command('eval', expression)
     except Refused as error:
-        raise Refused(error.code, 'OpenCLI refused the native field action; no action was retried.') from None
+        # A transport exception cannot certify the conditional action's zero-setter ACK.
+        code = 'ROOT_ACTION_FAILED' if expected_value is not _EXPECTED_VALUE_UNSET and error.code == 'FIELD_NOT_EMPTY' else error.code
+        raise Refused(code, 'OpenCLI refused the native field action; no action was retried.') from None
     except Exception:
         # Dependency exception messages can contain argv, including file bytes.
         raise Refused('ROOT_ACTION_FAILED', 'OpenCLI returned no verified native field action; no action was retried.') from None

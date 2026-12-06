@@ -134,6 +134,23 @@ def test_negative_precondition_ack_is_accepted_only_with_expected_value(tmp_path
     assert 'expected_value' in browser.evals[0]['payload'] and 'expected_value' not in browser.evals[1]['payload']
 
 
+@pytest.mark.parametrize('conditional,code',[(True,'ROOT_ACTION_FAILED'),(False,'FIELD_NOT_EMPTY')])
+def test_structured_transport_exception_after_setter_is_not_a_conditional_ack(tmp_path,conditional,code):
+    browser=ComponentBrowser(tmp_path,field(selector={'roots':['#host'],'selector':'#field'}))
+    actual=browser._command
+    def lost_ack(verb,*args):
+        receipt=actual(verb,*args)
+        assert receipt['verified'] is True and browser.results[-1]['setters']==1
+        raise Refused('FIELD_NOT_EMPTY','Synthetic transport failure after the actual setter')
+    browser._command=lost_ack
+    with pytest.raises(Refused) as error:
+        browser.fill('Given name','Next','text',only_if_empty=conditional)
+    assert error.value.code==code
+    assert browser.results[0]['value']=='Next' and browser.results[0]['setters']==1
+    assert browser.results[0]['events']==['input','change','blur']
+    assert len(browser.evals)==1 and not browser.stock
+
+
 def test_omitted_and_false_defaults_keep_stock_css_and_unconditional_root_paths(tmp_path):
     for explicit in (False,True):
         browser=ComponentBrowser(tmp_path,field(value='existing'))

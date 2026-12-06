@@ -35,6 +35,12 @@ have changed the field and are never retried here. A setter exception carrying
 that uncertainty. No TTL, automatic retry, clearing or stock-fill fallback is
 introduced. These predicates neither create write permission nor final authority.
 
+Only a parsed negative native-action receipt establishes `FIELD_NOT_EMPTY` for
+a dispatched conditional write. A transport exception carrying that code cannot
+certify zero effects and becomes `ROOT_ACTION_FAILED`; the setter may already
+have run before its structured reply was lost. Default unconditional transport
+error handling is unchanged.
+
 Omitted or explicit `only_if_empty=False` keeps the existing adapter and writer
 paths. Direct private `write_root_field(..., expected_value=raw_string)` supports
 an exact text CAS; omitting the argument retains its original behavior. Passing
