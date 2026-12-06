@@ -292,7 +292,7 @@ def test_recovery_verifies_exact_confirmed_submission_without_using_current_mate
     request,did=dispatch(company,workflow,'submit')
     original_submit=type(workflow.browser).submit
     def consumed(browser,name,approved=None,context=None):
-        broker.requests.begin_action(workflow,request,'job-one',browser=context['browser'])
+        CurrentRequests(workflow.root).begin_action(workflow,request,'job-one',browser=context['browser'])
         return original_submit(browser,name,approved=approved,context=context)
     monkeypatch.setattr(type(workflow.browser),'submit',consumed)
     actual=broker.engine(did);assert actual['state']=='submitted',json.dumps(actual['work_receipt'])
