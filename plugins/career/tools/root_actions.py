@@ -267,8 +267,11 @@ def write_root_field(browser, field, value, kind=None, *, expected_value=_EXPECT
     except Exception:
         # Dependency exception messages can contain argv, including file bytes.
         raise Refused('ROOT_ACTION_FAILED', 'OpenCLI returned no verified native field action; no action was retried.') from None
-    if not isinstance(receipt, dict) or receipt.get('verified') is not True:
-        code = receipt.get('code') if isinstance(receipt, dict) else None
+    if not isinstance(receipt, dict) or receipt.get('verified') is not True or 'code' in receipt:
+        if (not isinstance(receipt,dict) or set(receipt)!={'verified','code'} or
+                receipt['verified'] is not False or not isinstance(receipt['code'],str)):
+            raise Refused('ROOT_ACTION_FAILED','OpenCLI returned no closed negative native action receipt; no action was retried.')
+        code = receipt['code']
         allowed = {'SENSITIVE_FIELD','FIELD_CONTRACT','FIELD_UNAVAILABLE','ROOT_ACTION_UNSUPPORTED','ROOT_LOCATOR',
                    'ROOT_AMBIGUOUS','ROOT_INACCESSIBLE','OPTION_MISMATCH','READBACK_MISMATCH','UPLOAD_RECEIPT'}
         if expected_value is not _EXPECTED_VALUE_UNSET:allowed.add('FIELD_NOT_EMPTY')

@@ -31,6 +31,14 @@ extra keys and malformed nested values are not omission. `TEXT_LIMIT_CHANGED`
 is a negative pre-setter receipt only for this requested precondition. A raised
 transport exception carrying that code cannot certify zero effects. A lost ACK,
 post-setter error or changed readback remains uncertain and is never retried.
+Every negative Root ACK must have exactly `{verified:false, code:STRING}` with
+an actual boolean false. A missing/invalid verified member or extra fields cannot
+certify a precondition refusal, even when its code names one. Such malformed
+replies become `ROOT_ACTION_FAILED`; the setter may already have run. The same
+closed negative format applies to the existing Root code family.
+Code-bearing replies are negative-envelope candidates; a contradictory
+`verified:true` reply carrying a code is malformed too. Genuine positive Root
+receipts have no code member and retain their existing verification path.
 
 The component proof cases are fixed before production changes:
 
