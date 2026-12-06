@@ -39,6 +39,20 @@ _INFORMATION_POLICY_MODULES = {
                      '4a8b6ba7c2b640595bc70fc67dbce0c7bec0401f5e7733609cf55e0c15cbdfa5'},
     'apply': _CHOICE_MODULES['apply'],
 }
+_WRITE_POLICY_MODULES = {
+    'answers_index': _CHOICE_MODULES['answers_index'],
+    'apply': _CHOICE_MODULES['apply'],
+    'apply_linkedin': {'0d032ac2c94efd3adef8d61f1ad22e22c89b318c5a5861dc37b5c345bec71bf7',
+                       'b91e79cbbd003143457ce2a82985e38b386431b335e522961aa95d9f542c4239'},
+    'apply_workday': _CHOICE_MODULES['apply_workday'],
+    'custom_apply': _CHOICE_MODULES['custom_apply'],
+    # Full FP module recognition includes BASE's ordered += MAXLEN initializer,
+    # its T helper and FIELDS; recognizing only fit/plan would lose that evidence.
+    'form_page': {'e8578bfe1a2ab6df379f88a855fe7127fc8075a1734353787ea2bd129ab4be1a',
+                  'fbc10926a6248ed6d8ace34cdc334a1c234803a71d8e76b7d4ce217e7f5f029f'},
+    'linkedin_page': _CHOICE_MODULES['linkedin_page'],
+    'workday_page': _CHOICE_MODULES['workday_page'],
+}
 
 
 def _module_binding(source, admitted, *, ast_views=None):
@@ -70,6 +84,14 @@ def _module_binding(source, admitted, *, ast_views=None):
 def _choice_binding(source):
     return _module_binding(source, _CHOICE_MODULES)
 
+
+def _write_policy_binding(source):
+    evidence = _module_binding(source, _WRITE_POLICY_MODULES)
+    if evidence and any(item['source_module_sha256'] != hashlib.sha256(
+            source.module(item['source'].removesuffix('.py'))['text'].encode()).hexdigest() for item in evidence):
+        return None
+    return evidence
+
 CONTEXT_SOURCE = '''
 SNAPSHOT = {}
 def required(name, kind):
@@ -89,6 +111,71 @@ COVERAGE_SCHEMA = dict(version=1,required=['fields','step_fields'],
     authority='Current observation data only; no answer computation, browser or submission authority.',
     properties=dict(fields='complete current native field inventory with exact selectors and observed IDs',
                     step_fields='present current source observation array; [] means observed no source fields',state='optional observed state'))
+WRITE_POLICY_CONTEXT_SCHEMA = dict(version=1, authority='data-only source prediction; no native counter proof or write authority',
+    required=['profile','answers','reuse_answers','fields','state','rules','step_fields','step_labels',
+              'channel','company','posting_text','found_on'],
+    properties=deepcopy(CONTEXT_SCHEMA['properties']),
+    source_observation='The uniquely owned returned source row retains widget and literal maxlen key presence; no native inference.')
+
+WRITE_POLICY_RUNNER = '''
+def resolve_write_policy(snapshot, arguments):
+    if set(arguments) != {'field'}:
+        raise ContextError('Write-policy input is exactly the current native field')
+    shapes = {'profile':dict,'answers':dict,'reuse_answers':list,'fields':list,'state':dict,
+              'rules':list,'step_fields':list,'step_labels':list,'channel':(str,type(None)),
+              'company':(str,type(None)),'posting_text':str,'found_on':(str,type(None))}
+    for key, kind in shapes.items():
+        required(key, kind)
+    if any(not isinstance(label,str) for label in snapshot['step_labels']):
+        raise ContextError('step_labels must be actual observed strings')
+    try:
+        json.dumps(snapshot,allow_nan=False)
+        json.dumps(arguments,allow_nan=False)
+    except (TypeError,ValueError):
+        raise ContextError('Write-policy context must be finite JSON data')
+    field = arguments['field']
+    source_field = _native_fid(snapshot,field)
+    current = next(item for item in snapshot['fields'] if _same_locator(item.get('selector'),field['selector']))
+    if json.dumps(field,sort_keys=True) != json.dumps(current,sort_keys=True):
+        raise ContextError('Write-policy input must equal its complete current native observation')
+    if source_field is None:
+        return dict(version=1,matched=False)
+    if (any(not isinstance(source_field.get(key),str) or not source_field[key] for key in ('fid','label','widget')) or
+            type(source_field.get('required')) is not bool or 'value' not in source_field):
+        raise ContextError('The owned source field must retain fid, label, widget, required and value')
+    if (any(not isinstance(row.get('fid'),str) or not row['fid'] for row in snapshot['step_fields']) or
+            len({row['fid'] for row in snapshot['step_fields']}) != len(snapshot['step_fields'])):
+        raise ContextError('Source field IDs must be unique in the current observation')
+    observation = dict(source_widget=source_field['widget'],present='maxlen' in source_field)
+    if observation['present']:
+        limit = source_field['maxlen']
+        if limit is not None and (type(limit) not in (int,float) or limit < 0):
+            raise ContextError('Observed maxlen must be null or a finite nonnegative number, never bool')
+        observation['value'] = limit
+    raw = OPERATIONS['decide'](CoreContext({key:value for key,value in snapshot.items() if key != 'reuse'}),source_field)
+    if not isinstance(raw,dict):
+        raise ContextError('Source decide must return its complete dictionary')
+    fitted = BINDINGS['write_fit'](source_field,raw)
+    result = dict(version=1,matched=True,raw_decision=raw,fitted_decision=fitted,maxlen_observation=observation)
+    if 'needs' in fitted:
+        if not isinstance(fitted['needs'],str) or not fitted['needs']:
+            raise ContextError('Source needs must be an explicit reason')
+        result['missing'] = fitted['needs']
+    elif 'value' not in fitted or fitted['value'] is None:
+        result['missing'] = 'The source has no fitted value'
+    else:
+        if type(fitted['value']) not in (str,int,float,bool):
+            raise ContextError('A fitted answer must be a JSON scalar')
+        ok, note = BINDINGS['write_plan'](source_field,fitted)
+        if type(ok) is not bool or not isinstance(note,str):
+            raise ContextError('Source plan must return its boolean/string prediction')
+        result.update(value=fitted['value'],source_plan=dict(ok=ok,note=note))
+    try:
+        json.dumps(result,allow_nan=False)
+    except (TypeError,ValueError):
+        raise ContextError('Source write-policy prediction must be finite JSON data')
+    return result
+'''
 
 
 class _Reads(ast.NodeTransformer):
@@ -635,12 +722,12 @@ if __name__ == '__main__':
 '''
 
 
-def _command(site, operations):
+def _command(site, operations, *, write_policy=False):
     config = dict(site=site, name='bound-answers', browser=False, access='read',
         description='Resolve site answers using an explicit career data snapshot; grants no browser or submit authority.',
         args=[dict(name='operation', type='string', default=operations[0]), dict(name='helper', type='string'),
               dict(name='context', type='string'), dict(name='input', type='string', default='{}')])
-    return ("import {cli} from '@jackwener/opencli/registry';\nimport {spawnSync} from 'node:child_process';\n"
+    code = ("import {cli} from '@jackwener/opencli/registry';\nimport {spawnSync} from 'node:child_process';\n"
             "import {fileURLToPath} from 'node:url';\ncli({..." + json.dumps(config) + ",func:async(args)=>{\n"
             "let context,input;try{context=JSON.parse(args.context);input=JSON.parse(args.input||'{}');}catch{throw Object.assign(Error('Explicit core snapshot JSON is required'),{code:'ADAPTER_CONTEXT_REQUIRED'});}\n"
             "if(input&&input.context&&input.arguments){context=input.context;input=input.arguments;}\n"
@@ -649,6 +736,11 @@ def _command(site, operations):
             "let result;try{result=JSON.parse(reply.stdout);}catch{throw Object.assign(Error('Bound answer protocol failed'),{code:'ADAPTER_ANSWER_FAILED'});}\n"
             "if(reply.error||reply.status!==0||result.ok!==true)throw Object.assign(Error(result.error||'Bound answer failed'),{code:result.code||'ADAPTER_ANSWER_FAILED'});\n"
             "return result.data;}});\n")
+    if write_policy:
+        marker = 'if(input&&input.context&&input.arguments)'
+        code = code.replace(marker,
+            "if((args.helper||args.operation)==='resolve-write-policy'&&(!input||Array.isArray(input)||typeof input!=='object'||Object.keys(input).length!==1||!Object.hasOwn(input,'field')))throw Object.assign(Error('Write-policy input is exactly the current native field'),{code:'ADAPTER_CONTEXT_REQUIRED'});\n" + marker)
+    return code
 
 
 def render_answer_bindings(source, site):
@@ -666,7 +758,8 @@ def render_answer_bindings(source, site):
             return dict(files={},command=None,source_modules=[root+'.py'],proof=[],replacements={},
                 pending=[dict(source=root+'.py',symbol='decide',reason='LinkedIn decide requires recognized full source AST')],context_schema=deepcopy(CONTEXT_SCHEMA))
     choice_evidence = _choice_binding(source) if site == 'linkedin' else None
-    bound = _BoundSource(source, choice=bool(choice_evidence))
+    write_evidence = _write_policy_binding(source) if site == 'linkedin' else None
+    bound = _BoundSource(source, choice=bool(choice_evidence or write_evidence))
     expansion = _Answers(bound, root)
     for operation in operations:
         expansion.reference(root, operation)
@@ -676,6 +769,9 @@ def render_answer_bindings(source, site):
         bindings.update(choice_exact=ast.unparse(expansion.reference('form_page','exact_index')),
                         choice_norm=ast.unparse(expansion.reference('apply','norm')),
                         choice_norm_option=ast.unparse(expansion.reference('apply','norm_option')))
+    if write_evidence:
+        bindings.update(write_fit=ast.unparse(expansion.reference(root,'fit')),
+                        write_plan=ast.unparse(expansion.reference(root,'plan')))
     if site in ('bamboohr', 'smartrecruiters', 'linkedin'):
         bindings['mask_company'] = ast.unparse(expansion.reference('answers_index', 'mask_company'))
     field_rules = []
@@ -732,7 +828,11 @@ def render_answer_bindings(source, site):
         code += snapshot + ' = {}\n'
     code += 'OPERATIONS = {' + ', '.join(repr(op) + ': ' + op for op in operations) + '}\n'
     code += 'BINDINGS = {' + ', '.join(repr(key) + ': ' + value for key,value in bindings.items()) + '}\nSITE = ' + repr(site) + '\n'
-    code += RUNNER.replace('__SNAPSHOT_NAME__', snapshot).replace('__DEFAULT__', repr(operations[0]))
+    runner = RUNNER
+    if write_evidence:
+        code += WRITE_POLICY_RUNNER
+        runner = runner.replace("    if operation == 'resolve-choice':", "    if operation == 'resolve-write-policy':\n        return resolve_write_policy(snapshot,arguments)\n    if operation == 'resolve-choice':")
+    code += runner.replace('__SNAPSHOT_NAME__', snapshot).replace('__DEFAULT__', repr(operations[0]))
     tests = ['test_site_answer_bindings.py::test_bound_answers_through_public_opencli',
              'test_site_answer_bindings.py::test_fallbacks_preserve_rules_reuse_and_sensitive_branches']
     if site == 'linkedin':
@@ -755,6 +855,16 @@ def render_answer_bindings(source, site):
                 status='verified', subset='data-only source route and option matcher provenance; no writer effects',
                 proof=['test_source_choice_data.py::test_source_choice_matrix_through_public_opencli'],
                 source_module_sha256=next(item['source_module_sha256'] for item in choice_evidence if item['source']==module+'.py')))
+    if write_evidence:
+        modules = sorted(set(modules) | {item['source'] for item in write_evidence})
+        for symbol in ('fit','plan'):
+            original = next(node for node in source.module(root)['tree'].body if isinstance(node,ast.FunctionDef) and node.name==symbol)
+            proof.append(dict(source=root+'.py',symbol=symbol,
+                source_sha256=hashlib.sha256(ast.unparse(original).encode()).hexdigest(),status='verified',
+                source_module_sha256=next(item['source_module_sha256'] for item in write_evidence if item['source']==root+'.py'),
+                subset='source fit and plan prediction DATA only; no native length proof or writer effects',
+                proof=['test_source_write_policy_data.py::test_actual_cached_source_through_public_write_policy',
+                       'test_source_write_policy_data.py::test_policy_packet_preserves_source_fit_and_prediction']))
     if policy_evidence:
         from site_schema_reads import _fingerprint
         modules = sorted(set(modules) | {item['source'] for item in policy_evidence})
@@ -769,7 +879,7 @@ def render_answer_bindings(source, site):
                 status='verified', subset='write-policy-metadata', scope='write-policy-metadata',
                 proof=['test_source_information_policy.py::test_policy_through_public_opencli',
                        'test_source_information_policy.py::test_cached_source_policy_through_public_opencli']))
-    result = dict(files={'bound-answers.py': code, 'bound-answers.js': _command(site, operations)},
+    result = dict(files={'bound-answers.py': code, 'bound-answers.js': _command(site, operations,write_policy=bool(write_evidence))},
         command=dict(name='bound-answers', site=site, browser=False, transport='public',
             help='Resolve answers from an explicit career data snapshot: ' + ', '.join(operations)),
         source_modules=modules, proof=proof, replacements={root + '.py': list(operations)}, pending=[],
@@ -779,6 +889,11 @@ def render_answer_bindings(source, site):
     if choice_evidence:
         result['field_resolver']['choice_resolver'] = dict(version=1, arguments=['--helper','resolve-choice'])
         result['choice_provenance'] = choice_evidence
+    if write_evidence:
+        result['field_resolver']['write_policy_resolver'] = dict(version=1,arguments=['--helper','resolve-write-policy'])
+        result['write_prediction_provenance'] = write_evidence
+        for schema in (result['context_schema'],result['field_resolver']['context_schema']):
+            schema['operations']={'resolve-write-policy':deepcopy(WRITE_POLICY_CONTEXT_SCHEMA)}
     if policy_evidence:
         result['write_policy_provenance'] = policy_evidence
         result['notes'] = ['WRITE_POLICY.md']
@@ -868,4 +983,25 @@ separate integration work and the ordinary helper remains backward compatible.
             result['field_resolver']['context_defaults']={'channel':'linkedin'}
             result['field_resolver']['context_defaults_evidence']=dict(source=root+'.py',symbol='run',subset='UI channel literal only',
                 source_sha256=hashlib.sha256(ast.unparse(function).encode()).hexdigest())
+    if write_evidence:
+        result.setdefault('notes',[]).append('WRITE_PREDICTION.md')
+        result['files']['WRITE_PREDICTION.md'] = '''# Source write prediction DATA
+
+The optional field_resolver.write_policy_resolver invokes the same bound-answers
+command with --helper resolve-write-policy, --input '{"field": CURRENT_NATIVE}'
+and the complete explicit operation snapshot. It recomputes decide, fit and plan
+using the one source row returned by the existing exact ownership matcher.
+The closed packet retains raw_decision, fitted_decision and maxlen_observation
+(source_widget, literal key presence and optional null/number value). Missing
+source facts have no top-level value or source_plan. Present scalar values,
+including false/0/empty strings, retain the exact source_plan {ok,note} prediction.
+
+This is source observation and prediction, never native counter ownership or
+write permission. Select/radio strict predictions can differ from actual writer
+matching; group plan can be false while a different group writer exists.
+No default consumer activation, writer, navigation, retry history, plain-query
+fallback, polling, close or group effects are provided. Complete source module
+and FP BASE/MAXLEN/FIELDS provenance is gated without executing that JavaScript.
+Only decide remains in replacements; this subset retires no additional helper.
+'''
     return result

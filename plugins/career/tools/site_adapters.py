@@ -70,6 +70,12 @@ def resolver_descriptor(directory,descriptor,*,kind=None,reader=None):
                 type(choice.get('version')) is not int or choice['version'] != 1 or
                 choice.get('arguments') != ['--helper','resolve-choice']):
             raise Refused('ADAPTER_RESOLVER_FORMAT','Source choice resolution requires the closed version 1 data-only helper.')
+    if 'write_policy_resolver' in descriptor:
+        policy=descriptor['write_policy_resolver']
+        if (kind!='field_resolver' or not isinstance(policy,dict) or set(policy)!={'version','arguments'} or
+                type(policy.get('version')) is not int or policy['version']!=1 or
+                policy.get('arguments')!=['--helper','resolve-write-policy']):
+            raise Refused('ADAPTER_RESOLVER_FORMAT','Source write prediction requires the closed version 1 data-only helper.')
     if 'input_defaults' in descriptor:
         defaults=descriptor['input_defaults']
         if (kind!='schema_resolver' or not isinstance(defaults,dict) or set(defaults)-{'board'} or

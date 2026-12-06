@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "snapshot_sha256": "e4137aecdeb151e8e2d65024356514c2d7ea924d5daf48957b9fd932aa9cc0aa",
+  "scope": "Inert AST-only data fixture; original initialization/browser functions never execute.",
+  "files": {
+    "answers_index.py": {
+      "sha256": "690846c88a425ab9b2482c3f4f98c8103d7816c6184bcaeca6ebdcfe490f144d",
+      "syntax_sha256": "5efd58ab4825a826cfeee5ab0b11a84b1b2a6bd9d80c7ae1b2c5dd3c2fdad026"
+    },
+    "apply.py": {
+      "sha256": "6429fccbefe61e72917aa8163a2489543be25df27d4ceb7d939197fbf131f189",
+      "syntax_sha256": "5d772edb316bf5801f8620970aafe7ddb95d988bc1aac623b435f88bb6a0d3f0"
+    },
+    "apply_linkedin.py": {
+      "sha256": "950eb03eaf3088094d8e5c229527627e8c2453c4e02e293eefbbac076f0ff9ae",
+      "syntax_sha256": "b91e79cbbd003143457ce2a82985e38b386431b335e522961aa95d9f542c4239"
+    },
+    "apply_workday.py": {
+      "sha256": "b64a51043242250e6116ecb710eb615aa7033508a1bb2096267c46baa93296e4",
+      "syntax_sha256": "c78e97ffd277cdc03658b5c6917f8258c6064ac140cb49638e2a82637cca73dc"
+    },
+    "custom_apply.py": {
+      "sha256": "dc08e13ae8e0a4dc3340860300d35318b47ab43ab47f88ac60bc6c37dc57e4e9",
+      "syntax_sha256": "51d48a902e868afc8bd83c9d5ee21d7df0825593db67491b4c1050b9841a0233"
+    },
+    "form_page.py": {
+      "sha256": "7451303fcc6d6232da7b12c03c001a35e47afde05a56793b0268efd025ed8488",
+      "syntax_sha256": "fbc10926a6248ed6d8ace34cdc334a1c234803a71d8e76b7d4ce217e7f5f029f"
+    },
+    "linkedin_page.py": {
+      "sha256": "610198f11dd6487407975f47d623a93c4045644277891600bcdc4fcba8f56f49",
+      "syntax_sha256": "91aa039b398f8e197cf9c5e0618ccafa9b8eaba5eeb5e2cfa3d25ba90e067037"
+    },
+    "workday_page.py": {
+      "sha256": "ebaede9d9024b2c73afe9fd4d77ec74138ec7da2762e393bedf0330ec4b966e6",
+      "syntax_sha256": "c67dcfd57efd10108d992dfbd41825073c558654e6c0b423798d344691d9e9e1"
+    }
+  }
+}
