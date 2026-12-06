@@ -123,6 +123,90 @@ def test_original_intake_evidence_is_preserved_and_add_retry_deduplicates(home):
     assert len(list((home['root']/'data/postings').glob('*.json')))==1
 
 
+@pytest.mark.parametrize('repeat',[False,True])
+def test_original_url_survives_changed_redirect_and_repeated_association(home,repeat):
+    workflow=home['workflow'];final='https://platform.example.org/redirect-one'
+    pid=intake.add(workflow,URL,fetcher=lambda url:dict(url=final,status=200))['posting_id']
+    first=capture(home,pid)
+    assert set(first['known_urls'])=={URL,final}
+    intake.associate(workflow,pid,**selection(first),by='web')
+    expected={URL,final,APPLICATION}
+    if repeat:
+        second=capture(home,pid)
+        assert set(second['known_urls'])==expected and second['input_url']==APPLICATION
+        other='https://employer.example.org/jobs/other-selected'
+        write_json(home['payload'],[dict(home['observed'],external_url=other)])
+        second=capture(home,pid)
+        intake.associate(workflow,pid,**selection(second),by='phone')
+        expected.add(other)
+        assert workflow.record(pid)['intake_association']['previous']['application_url']==APPLICATION
+    rec=workflow.record(pid)
+    assert intake.known_urls(rec)==expected
+    assert rec['intake_association']['original_intake_apply_url']==URL
+    assert set(capture(home,pid)['known_urls'])==expected
+    retry=intake.add(workflow,URL,fetcher=lambda url:dict(url='https://platform.example.org/redirect-two',status=200))
+    assert retry['state']=='duplicate' and retry['posting_id']==pid
+    assert len(list((home['root']/'data/postings').glob('*.json')))==1
+    from index import norm_url
+    assert {norm_url(url) for url in expected}<=workflow.application_keys(rec)
+
+
+@pytest.mark.parametrize('change',['changed-url','injected-list','invalid-history','wrong-posting','nonperson','different-originals'])
+def test_malformed_association_never_creates_known_aliases(home,change):
+    workflow=home['workflow'];pid=add(home);shown=capture(home,pid)
+    intake.associate(workflow,pid,**selection(shown),by='web')
+    path=home['root']/'data/postings'/(pid+'.json');rec=read_json(path);association=rec['intake_association']
+    if change=='changed-url':association['original_intake_apply_url']='https://unobserved.example.org/injected'
+    else:
+        if change=='injected-list':association['aliases']=['https://unobserved.example.org/injected']
+        elif change=='invalid-history':association['previous']={'urls':['https://unobserved.example.org/injected']}
+        elif change=='wrong-posting':association['posting_id']='different-record'
+        elif change=='different-originals':
+            previous=deepcopy(association);previous['original_intake_apply_url']='https://unobserved.example.org/injected'
+            previous['digest']=intake._digest({k:v for k,v in previous.items() if k!='digest'})
+            association['previous']=previous
+        else:association['by']='agent'
+        association['digest']=intake._digest({k:v for k,v in association.items() if k!='digest'})
+    write_json(path,rec)
+    with pytest.raises(Refused):intake.known_urls(rec)
+    with pytest.raises(Refused):workflow.application_keys(rec)
+    with pytest.raises(Refused):capture(home,pid)
+
+
+def test_known_aliases_feed_attempt_guard_but_arbitrary_source_urls_do_not(home):
+    workflow=home['workflow'];final='https://platform.example.org/redirect-one'
+    pid=intake.add(workflow,URL,fetcher=lambda url:dict(url=final,status=200))['posting_id']
+    shown=capture(home,pid);intake.associate(workflow,pid,**selection(shown),by='web')
+    path=home['root']/'data/postings'/(pid+'.json');rec=read_json(path)
+    unobserved='https://unobserved.example.org/injected'
+    rec['source_evidence']['urls']=[unobserved];rec['known_urls']=[unobserved]
+    rec['submission']={'attempted_at':'historical fixture attempt'};write_json(path,rec)
+    assert unobserved not in intake.known_urls(rec)
+    assert workflow.duplicate_application(dict(id='another',url=URL))==pid
+    assert workflow.duplicate_application(dict(id='another',url=unobserved)) is None
+
+
+def test_closed_legacy_association_leaf_remains_valid_across_new_capture(home):
+    workflow=home['workflow'];final='https://platform.example.org/redirect-one'
+    pid=intake.add(workflow,URL,fetcher=lambda url:dict(url=final,status=200))['posting_id']
+    shown=capture(home,pid);intake.associate(workflow,pid,**selection(shown),by='web')
+    path=home['root']/'data/postings'/(pid+'.json');rec=read_json(path);legacy=rec['intake_association']
+    legacy.pop('posting_id');legacy.pop('previous')
+    legacy['digest']=intake._digest({k:v for k,v in legacy.items() if k!='digest'});write_json(path,rec)
+    next_capture=capture(home,pid)
+    assert set(next_capture['known_urls'])=={URL,final,APPLICATION}
+    intake.associate(workflow,pid,**selection(next_capture),by='phone')
+    assert intake.known_urls(workflow.record(pid))=={URL,final,APPLICATION}
+
+
+def test_old_capture_without_alias_snapshot_requires_refresh_instead_of_fallback(home):
+    workflow=home['workflow'];pid=add(home);shown=capture(home,pid)
+    path=intake._capture_path(home['root'],shown['id']);old=read_json(path);old.pop('known_urls')
+    old['seen']=intake._digest({k:v for k,v in old.items() if k!='seen'});write_json(path,old)
+    with pytest.raises(Refused) as error:intake.associate(workflow,pid,**selection(old),by='web')
+    assert error.value.code=='INTAKE_DETAIL_STALE' and workflow.record(pid)['company']=='Unknown company'
+
+
 def test_existing_signin_login_spelling_is_not_changed_to_an_adapter_namespace(home):
     row=dict(COMPANY,login='Employer.login_v2')
     home['workflow'].dispatch('save',target={'setup_object':'targets','replace':True},value=json.dumps({'companies':[row]}))

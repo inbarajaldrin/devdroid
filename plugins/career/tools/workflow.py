@@ -2381,7 +2381,10 @@ class Workflow:
     @staticmethod
     def application_keys(rec):
         from index import norm_url
-        keys = {norm_url(url) for url in (rec.get('url'), (rec.get('posting') or {}).get('apply_url'),rec.get('variant_of')) if url}
+        from intake import known_urls
+        keys = {norm_url(url) for url in known_urls(rec)}
+        if rec.get('variant_of'):
+            keys.add(norm_url(rec['variant_of']))
         if rec.get('job_key'):
             keys.add('job:'+str(rec['job_key']))
         return keys

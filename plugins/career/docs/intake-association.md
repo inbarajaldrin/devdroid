@@ -73,6 +73,22 @@ intake/apply URLs, explicitly chosen application URL field and personal surface.
 The chosen URL becomes `posting.apply_url`. The record is `enriched` source data,
 with no approval or prepared-file claim.
 
+`intake.known_urls(record)` supplies the same recorded URL projection to detail
+argument validation and the existing application-key/deduplication machinery.
+It includes the current record/application URLs and only the fixed original
+intake URLs and selected application URL from sealed association history.
+Each new capture carries that complete derived alias data in its `seen` digest.
+Reassociation retains the first original URLs and the prior validated association,
+so `U → F1 → application A → application B` still recognizes `U` when a later
+liveness check redirects it to `F2`. The add operation and its deduplication
+algorithm are unchanged.
+
+Association nodes have a closed schema and digest; new nodes also bind their
+posting ID and prior node. The original closed association schema remains a valid
+leaf. Malformed or changed evidence holds instead of supplying aliases. An extra
+alias list, arbitrary source URL field, matching hostname or equal hash cannot
+establish an alias. These are recorded identity data, never fill/submit authority.
+
 ## Public entrances
 
 ```sh

@@ -143,6 +143,49 @@ def _digest(value):
     return hashlib.sha256(raw).hexdigest()
 
 
+def known_urls(rec):
+    """Project recorded intake/selected URLs as data, never request authority.
+
+    Historical aliases come from closed, sealed association nodes. A caller's
+    alias list or another arbitrary source field does not establish identity.
+    """
+    urls={url for url in (rec.get('url'),(rec.get('posting') or {}).get('apply_url')) if url}
+    node=rec.get('intake_association')
+    fields={'detail_id','seen','company_key','company','site','application_url_field','application_url',
+        'discovery_adapter','observed_company','original_intake_url','original_intake_apply_url','by','confirmed_at','digest'}
+    from workspace import company_identity
+    originals=None
+    while node is not None:
+        if (not isinstance(node,dict) or set(node) not in (fields,fields|{'posting_id','previous'}) or
+                node.get('by') not in PERSON_BY or
+                any(not isinstance(node.get(key),str) or not node[key] for key in
+                    ('detail_id','seen','company_key','site','application_url_field','discovery_adapter','confirmed_at')) or
+                not re.fullmatch('[a-f0-9]{32}',node['detail_id']) or not re.fullmatch('[a-f0-9]{64}',node['seen']) or
+                not isinstance(node.get('company'),dict) or node.get('site')!=node['company'].get('login') or
+                company_identity({'company':node['company'].get('name')},node['company'])!=node.get('company_key') or
+                'posting_id' in node and (not isinstance(node['posting_id'],str) or node['posting_id']!=rec.get('id'))):
+            raise Refused('INTAKE_ALIAS_EVIDENCE','Preserve and inspect malformed intake association URL evidence.')
+        try:
+            valid=_digest({key:value for key,value in node.items() if key!='digest'})==node['digest']
+            pair=(node['original_intake_url'],node['original_intake_apply_url'])
+            if originals is None:
+                originals=pair
+                if 'posting_id' not in node and (rec.get('url')!=pair[0] or
+                        (rec.get('posting') or {}).get('apply_url')!=node['application_url']):valid=False
+            elif pair!=originals:valid=False
+            for key in ('original_intake_url','original_intake_apply_url','application_url'):
+                value=node[key]
+                if value is None and key=='original_intake_apply_url':continue
+                if not isinstance(value,str) or safe_url(value)!=value:valid=False
+                else:urls.add(value)
+        except Refused as error:
+            raise Refused('INTAKE_ALIAS_EVIDENCE','Preserve and inspect changed intake association URL evidence.') from error
+        if not valid:
+            raise Refused('INTAKE_ALIAS_EVIDENCE','Preserve and inspect changed intake association URL evidence.')
+        node=node.get('previous')
+    return urls
+
+
 def _adapters():
     from site_adapters import SiteAdapters
     return SiteAdapters()
@@ -214,7 +257,7 @@ def detail(workflow,pid,*,adapter,arguments,adapter_company=None):
         raise Refused('INTAKE_DETAIL_ARGS','Pass the selected source command arguments as strings.')
     with locked(workflow.root,blocking=False), locked(workflow.root/'.application'/slug(pid),blocking=False):
         rec=workflow.record(pid);_eligible(workflow,rec)
-        urls={rec.get('url'),(rec.get('posting') or {}).get('apply_url')}-{None}
+        urls=known_urls(rec)
         if not any(arg in urls or arg.split('=',1)[-1] in urls for arg in arguments):
             raise Refused('INTAKE_DETAIL_ARGS','Pass this record’s current intake URL explicitly to the detail command.')
         before=_digest(rec);companies=deepcopy(_companies(workflow.root))
@@ -230,7 +273,8 @@ def detail(workflow,pid,*,adapter,arguments,adapter_company=None):
         if _digest(current)!=before or _companies(workflow.root)!=companies:
             raise Refused('INTAKE_DETAIL_STALE','The intake record or company choices changed during the source read.')
         capture=dict(version=1,id=uuid4().hex,root=str(workflow.root.resolve()),posting_id=pid,
-            record_digest=before,url=rec['url'],input_url=(rec.get('posting') or {}).get('apply_url'),created_at=now(),adapter=adapter,
+            record_digest=before,url=rec['url'],input_url=(rec.get('posting') or {}).get('apply_url'),
+            known_urls=sorted(urls),created_at=now(),adapter=adapter,
             adapter_company=adapter_company,arguments=deepcopy(arguments),receipt=deepcopy(receipt),
             observed=observed,companies=companies)
         capture['seen']=_digest(capture)
@@ -271,6 +315,7 @@ def associate(workflow,pid,*,detail_id,seen,company_key,site,application_url_fie
         rec=workflow.record(pid);_eligible(workflow,rec)
         if (company_identity(rec,company(workflow.root,rec))!=old_key or
                 _digest(rec)!=capture['record_digest'] or rec.get('url')!=capture['url'] or
+                sorted(known_urls(rec))!=capture.get('known_urls') or
                 _company(_companies(workflow.root),company_key)!=chosen or
                 _adapters().describe(capture['adapter'],company=capture['adapter_company'])!=capture['receipt']['knowledge']):
             raise Refused('INTAKE_DETAIL_STALE','Record, source knowledge or chosen company changed; inspect a new capture.')
@@ -287,10 +332,13 @@ def associate(workflow,pid,*,detail_id,seen,company_key,site,application_url_fie
             if isinstance(value,str):rec[key]=value
         rec['posting']={**rec.get('posting',{}),**deepcopy(capture['observed']), 'apply_url':application_url}
         rec.setdefault('source_evidence',dict(adapter=capture['adapter'],posting=deepcopy(capture['observed'])))
+        previous=deepcopy(rec.get('intake_association'))
         rec['intake_association']=dict(detail_id=detail_id,seen=seen,company_key=company_key,company=deepcopy(chosen),
             site=site,application_url_field=application_url_field,application_url=application_url,
             discovery_adapter=capture['adapter'],observed_company=capture['observed'].get('company'),
-            original_intake_url=capture['url'],original_intake_apply_url=capture['input_url'],by=by,confirmed_at=now())
+            original_intake_url=previous['original_intake_url'] if previous else capture['url'],
+            original_intake_apply_url=previous['original_intake_apply_url'] if previous else capture['input_url'],
+            by=by,confirmed_at=now(),posting_id=pid,previous=previous)
         rec['intake_association']['digest']=_digest(rec['intake_association'])
         write_json(workflow.root/'data/postings'/(pid+'.json'),rec)
         return dict(posting_id=pid,record=rec,association=deepcopy(rec['intake_association']))
