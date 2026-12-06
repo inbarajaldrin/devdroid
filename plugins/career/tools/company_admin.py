@@ -21,11 +21,8 @@ class CompanyAdmin:
                for row in company_reservations(self.root)):
             raise Refused('COMPANY_TRANSITION_ACTIVE','Reconcile the company’s actual work and reservation before transitioning.')
         requests=self.broker.requests
-        for pid,request_id in read_json(requests.directory/'latest.json',{}).items():
-            request=requests.read(request_id)
-            if request['applications'].get(pid,{}).get('state') not in ('pending','claimed','uncertain'):
-                continue
-            if self.broker.owned(request_id,pid,request['intent'])['company_key']==key:
+        for request_id,pid,action in requests.unsettled():
+            if self.broker.owned(request_id,pid,action)['company_key']==key:
                 raise Refused('COMPANY_TRANSITION_ACTIVE','Resolve the company’s unsettled current request before transitioning.')
 
     def transition_preview(self, company_key, *, choice):

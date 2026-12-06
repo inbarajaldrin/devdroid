@@ -47,6 +47,27 @@ class WorkRequestStore:
         key = 'assessment-' + native[0] + '-' + native[1] if native else request_id
         return self.root / '.private/work-requests' / key
 
+    def unsettled(self):
+        """Read current unsettled membership across the two owned journals."""
+        states = {'pending', 'claimed', 'dispatching', 'uncertain'}
+        for pid, request_id in read_json(self.directory / 'latest.json', {}).items():
+            request = self.applications.read(request_id)
+            if request['applications'].get(pid, {}).get('state') in states:
+                yield request_id, pid, request['intent']
+        from followups import Followups
+        followups = Followups(self.root)
+        for slot, raw in read_json(followups._path('latest.json'), {}).items():
+            request = followups.status(raw)
+            plan = followups.plan(request['plan_id'])
+            action = {'fill-assessment': 'fill', 'submit-assessment': 'submit'}.get(plan['action'])
+            if action is None or request['state'] not in states:
+                continue
+            if slot != followups._request_slot(plan):
+                raise Refused('CURRENT_REQUEST_REQUIRED', 'The current assessment resource slot changed.')
+            routed = 'assessment-' + action + ':' + raw
+            _, _, _, _, record = self._native_membership(routed)
+            yield routed, record['id'], action
+
     def _native_membership(self, request_id, *, browser=None):
         from assessment_native import NativeAssessments
         parsed = _native_id(request_id)

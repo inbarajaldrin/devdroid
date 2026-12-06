@@ -7,6 +7,7 @@ Callers must authenticate the person before passing PERSON_BY to request().
 from __future__ import annotations
 
 import base64
+from contextlib import ExitStack
 from copy import deepcopy
 from datetime import datetime
 from email.message import EmailMessage
@@ -433,8 +434,15 @@ class Followups:
                  and request_nonce.isprintable(), 'FOLLOWUP_NONCE')
         nonce_digest = digest(['current-user-request', request_nonce])
         request_id = nonce_digest[:32]
-        with locked(self._path()):
-            plan = self.plan(plan_id)
+        plan = self.plan(plan_id)
+        with ExitStack() as gates:
+            if plan['action'] in ('fill-assessment', 'submit-assessment'):
+                from workspace import company_gate
+                gates.enter_context(company_gate(self.root, plan['target'].get('company_key')))
+            gates.enter_context(locked(self._path()))
+            # A company transition and a native request cannot both pass their
+            # idle checks. The company gate always precedes the journal lock.
+            _require(self.plan(plan_id) == plan, 'FOLLOWUP_STALE')
             _require(displayed_digest == plan['digest'], 'FOLLOWUP_STALE')
             prior = read_json(self._request_path(request_id))
             if prior is not None:

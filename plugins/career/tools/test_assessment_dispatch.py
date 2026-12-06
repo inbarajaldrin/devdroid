@@ -52,18 +52,28 @@ def test_dispatch_publication_refresh_denies_new_ask_at_last_current_check(histo
     assert error.value.code=='FOLLOWUP_STALE' and not cli.calls
 
 
-@pytest.mark.parametrize('change',['cancel','supersede'])
-def test_dispatch_publication_person_request_change_denies_new_ask(history,monkeypatch,change):
+def test_dispatch_publication_person_cancellation_denies_new_ask(history,monkeypatch):
     h=history
     def changed():
-        if change=='cancel':h.followups.cancel(h.request['id'],by='phone')
-        else:
-            plan=h.followups.plan(h.request['plan_id'])
-            h.followups.request(plan['id'],by='phone',displayed_digest=plan['digest'],request_nonce='fresh-person-request')
+        h.followups.cancel(h.request['id'],by='phone')
     broker,record,cli,events=dispatch_boundary(h,monkeypatch,changed)
     assert not cli.calls and record['error']['code']=='CURRENT_REQUEST_REQUIRED'
     assert events.count('dispatch')==1 and company_reservations(h.root)[0]['state']=='active'
     assert h.writes==[]
+
+
+def test_dispatch_company_gate_refuses_a_new_person_request_during_publication(history,monkeypatch):
+    h=history
+    def changed():
+        plan=h.followups.plan(h.request['plan_id'])
+        with pytest.raises(Refused) as error:
+            h.followups.request(plan['id'],by='phone',displayed_digest=plan['digest'],request_nonce='fresh-person-request')
+        assert error.value.code=='BUSY'
+        # The failed issuance cannot supersede the already admitted person request.
+        assert h.owner.native.pending(h.request['id'],h.record['id'],action='fill')['id']==h.request['id']
+    broker,record,cli,events=dispatch_boundary(h,monkeypatch,changed)
+    assert record['state']=='queued' and len(cli.calls)==1 and events.count('dispatch')==1
+    assert company_reservations(h.root)[0]['state']=='active' and h.writes==[]
 
 
 def test_valid_current_permission_after_publication_dispatches_once(history,monkeypatch):

@@ -33,10 +33,15 @@ without another confirmation or agent launch.
 
 Personal transition, new dispatch and new current-request issuance share one
 company gate. Different companies retain separate gates. The parent checks for
-active durable reservations and pending, claimed or uncertain latest requests
-before adopting preferences. Resolve their actual outcomes first. It does not
-hold the CurrentRequests file lock while taking the sidecar company lock, and
-does not claim a transaction across arbitrary external data edits.
+active durable reservations and pending, claimed, dispatching or uncertain latest
+requests in both CurrentRequests and native Followups before adopting preferences.
+Historical native membership remains unsettled when the source mailbox changes;
+that identity check grants no new work. Resolve actual outcomes first. Native
+request issuance acquires the company gate before the Followups journal lock,
+so a new person request cannot cross a transition confirmation or dispatch for
+that company. Other companies retain separate gates. No journal lock is held
+while acquiring a company gate or the sidecar company lock. This does not claim
+a transaction across arbitrary external data edits.
 
 ```python
 plan = workers.transition_preview(company_key, choice='reuse')  # or 'replace'
@@ -156,4 +161,8 @@ an actor finishes, and interrupted atomic updates. No Chrome, provider agent,
 account, network or source Career installation is used. `test_company_admin.py`
 also exercises both authenticated listeners, the actual personal terminal CLI,
 same-session next-role dispatch and refusal of new same-company requests during
-confirmation. Broker terminal recovery has its own proof requirements.
+confirmation. `test_company_native_admin.py` adds actual native pending/final
+lifecycle membership, stale-source identity, cancellation, nonce retries and
+issuance during a transition while another company can progress. All use local
+component evidence without browser execution. Broker terminal recovery has its
+own proof requirements.
