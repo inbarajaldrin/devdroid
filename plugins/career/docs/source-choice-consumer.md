@@ -1,0 +1,67 @@
+# Source choices in application fill
+
+An enabled field resolver with `choice_resolver` can resolve a source answer
+against current native options. The Workflow planner retains the full source
+decision and choice receipt on the fill row and review box. The existing full
+fill, review and material digests bind these data to the current request; native
+`choice_identity` is retained exactly as observed.
+
+Explicit person mappings, application replies, personal saved answers, Ask Every
+Time, prior user edits, human-completed controls and chosen documents take
+precedence. A distinct observed value mapping also suppresses source queries.
+Absent or disabled choice metadata keeps ordinary answer resolution unchanged.
+Missing source facts continue through the existing Questions flow.
+
+For an observed searchable native choice, fill uses the existing
+`search_choices` primitive, reads the current page, and asks the same public data
+helper to recompute the source decision and select an exact current label. The
+raw decision must remain identical. The native `fill` selects that label and
+clears the search buffer immediately, before another field can be queried. This
+selection is not repeated by the ordinary write loop.
+
+Before the query and after its fresh read, fill rechecks verified documents,
+current material and the helper's hashed closure. It requires the same owned
+lease, URL, controls, terms and native field inventory. Only the target field's
+search observations and options can change during the query. Selection may also
+change its own selected value and identity; readback must prove the exact value
+with an empty search buffer. Unknown controls, authentication, changed fields or
+terms, duplicate normalized options, missing options, changed source decisions
+and unsupported controls hold rather than inventing personal facts or labels.
+The helper chooses using its ported matcher; Workflow contains no platform or
+country matcher.
+
+A query is an actual native write. A helper-file or material change discovered
+after it can leave one query and zero selections. This is not an atomic overlay
+or rollback. The existing write grants, Q6 observations and final submit guard
+remain the only native authority. Preview never issues final authority.
+
+The supported search contract is a string native locator with
+`write.command: inspect-choice`, `choice.requires_search` and a string
+`choice.search_selector`. Plain text queries, root-bound searches, grouped
+writer effects and missing search contracts remain technical holds. In-memory
+proposal planning cannot perform a native search. The source's complete writer,
+retry, polling, close and fallback behavior remains pending; no whole writer is
+retired by this consumer.
+
+Component proof (no Chrome):
+
+```sh
+python -m pytest -q plugins/career/tools/test_source_choice_consumer.py
+```
+
+After an exclusive fixture browser allocation, native proof uses only the
+existing code-only cache and pinned OpenCLI:
+
+```sh
+CAREER_TEST_OPENCLI=/path/to/existing/pinned/opencli \
+CAREER_CHOICE_CACHE_ROOT=/path/to/existing/code-only-proof \
+  python -m pytest -q plugins/career/tools/test_source_choice_native.py
+```
+
+The native fixture uses the cached source port and original `form_page` field
+references, recorded searchable-control anatomy and synthetic local options.
+Its positive case creates a fresh fixture-person current request and invokes the
+existing request-aware final guard in dry-run mode, leaving the request pending
+and dispatching zero Submit actions. Mutation cases check one query and zero
+selection or Submit. No original Python source is executed, and no employer,
+account, service or nonlocal site is contacted.

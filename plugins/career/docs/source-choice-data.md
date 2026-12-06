@@ -9,7 +9,9 @@ The answer renderer can opt into this closed descriptor under `field_resolver`:
 It uses the same public, browser-free `bound-answers` command and the parent's
 hashed emitted-file closure. `SiteAdapters` validates the closed nested shape.
 Setting the outer resolver's `enabled:false` retains the existing opt-out.
-This is a data API. The default Workflow planner does not consume it yet.
+This is a data API. The [Workflow consumer](source-choice-consumer.md) uses its
+bounded native selection contract while retaining the source's wider effects as
+pending.
 
 ## Input and output
 
@@ -89,10 +91,10 @@ The source writer and retry helper remain pending. This subset does not retire
 - Maxlength fitting, format-error alternative history, row/note mutation or the
   caller's bounded Next/review retry and error-recording loop.
 
-The future parent consumer owns existing `search_choices`, fresh observation,
+The Workflow consumer owns existing `search_choices`, fresh observation,
 exact native selection/readback, person precedence, preview and current-request
 comparison. Data output grants no permission to change those guards. No Chrome
-or native-consumer operability is proved by this slice.
+or native-consumer operability is proved by the data-only tests below.
 
 ## Public data fixture
 

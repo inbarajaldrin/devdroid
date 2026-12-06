@@ -511,11 +511,14 @@ class Workflow:
                 answers.setdefault(name, value)
         return answers
 
-    def adapter_answer(self, rec, field, page, material, saved):
+    def adapter_answer(self, rec, field, page, material, saved, *, choice=False):
         """Resolve an opted-in site's data helper using an explicit workspace snapshot."""
         knowledge = material.get('site_knowledge') or {}
         resolver = knowledge.get('field_resolver')
         if not resolver or resolver.get('enabled') is False:
+            return {'matched': False}
+        command = resolver.get('choice_resolver') if choice else resolver
+        if not command:
             return {'matched': False}
         from site_adapters import SiteAdapters
         snapshot = dict(profile=material['profile'], answers=self.answer_snapshot(rec, [field], saved), reuse_answers=self.earlier_answers(),
@@ -528,7 +531,7 @@ class Workflow:
                         step_labels=[row['label'] for row in observed if isinstance(row, dict) and isinstance(row.get('label'), str)],
                         channel=(resolver.get('context_defaults') or {}).get('channel'))
         receipt = SiteAdapters().invoke(knowledge['site'], 'detail',
-            [*resolver['arguments'], '--input', json.dumps({'field': field}, default=date_scalar),
+            [*command['arguments'], '--input', json.dumps({'field': field}, default=date_scalar),
              '--context', json.dumps(snapshot, default=date_scalar)], company=resolver['company'])
         value = receipt.get('result')
         if isinstance(value, dict) and value.get('ok') is True:
@@ -537,6 +540,16 @@ class Workflow:
                 'missing' in value and not isinstance(value['missing'], (bool, str)) or
                 value['matched'] and not value.get('missing') and 'value' not in value):
             raise Refused('ADAPTER_ANSWER_RECEIPT', 'The site answer helper returned no matched value or explicit missing fact.')
+        if choice and (type(value.get('version')) is not int or value['version'] != 1 or
+                       value['matched'] and not isinstance(value.get('source_decision'), dict)):
+            raise Refused('ADAPTER_CHOICE_RECEIPT', 'The choice helper must recompute its complete source decision from current observations.')
+        if 'choice' in value:
+            data = value['choice']
+            if (not isinstance(data,dict) or type(data.get('version')) is not int or data['version'] != 1 or
+                    data.get('query') is not None and not isinstance(data['query'],str) or
+                    type(data.get('strict')) is not bool or not isinstance(data.get('alternatives'),list) or
+                    not isinstance(data.get('source_decision'),dict)):
+                raise Refused('ADAPTER_CHOICE_RECEIPT', 'Keep the typed query, strict flag, alternatives and full source decision together.')
         return value
 
     def adapter_claims(self,field,page,material):
@@ -1248,6 +1261,33 @@ class Workflow:
         answers = self.question_answers(pid)
         classified_rules=read_json(self.answer_path('labels.json'),{})
         rows = []
+        handled = set()
+        def choice_material():
+            if self.verified_materials(rec) != selected_files or self.material_digest(rec) != current_material:
+                raise Refused('MATERIAL_CHANGED', 'Material or the verified source helper changed during choice planning.')
+        def choice_surface(observation, target, *, selected=False):
+            # Freeze every native field and page control except this field's
+            # observed search results (and its selection after the native fill).
+            native = self.page(observation, url, prefix=prefix, allow_empty=True)
+            if observation.get('errors'):
+                raise Refused('FORM_ERRORS', 'Inspect the observed form errors before choosing an answer.')
+            if self.policy()['posting_flags'] and check(observation.get('text') or '')['flags']:
+                raise Refused('UNTRUSTED_POSTING', 'Inspect changed form text before selecting a source answer.')
+            envelope = {k:v for k,v in observation.items() if k not in ('fields','site_fields','text')}
+            stable = copy.deepcopy(native)
+            if target not in stable:
+                raise Refused('FORM_CHANGED', 'The searchable field disappeared.')
+            item = stable[target]
+            item.pop('options', None)
+            widget = item.get('choice') or {}
+            item['choice'] = {k:v for k,v in widget.items() if k not in
+                              ('search','query','expanded','live','loading','ready','inspected')}
+            if selected:
+                item.pop('value', None)
+                item.pop('choice_identity', None)
+                item['choice'].pop('selected_key', None)
+                item['choice'].pop('selection_known', None)
+            return digest([envelope,stable])
         for name, field in fields.items():
             required=bool(field.get('required') or field.get('schema_required'))
             draft_attempted = False
@@ -1324,6 +1364,76 @@ class Workflow:
                 source, evidence = prior_plan["source"], prior_plan.get("evidence", [])
             if cached and cached.get("personal") and not ask_each_job:
                 value, source, evidence = cached["value"], "reused", []
+            source_choice = None
+            choice_data = resolved.get('choice')
+            resolver = (material.get('site_knowledge') or {}).get('field_resolver') or {}
+            observed_map = isinstance(field.get('value_map'),dict) and bool(field['value_map']) and not classifier_map
+            if (choice_data is not None and resolver.get('enabled', True) and resolver.get('choice_resolver') and
+                    use_adapter and not prior and not observed_map and not (AUTH_FACT.search(name) and not self.country(rec)) and
+                    isinstance(choice_data,dict) and isinstance(choice_data.get('source_decision'),dict) and
+                    choice_data['source_decision'].get('value') not in (None,'') and
+                    not any(k in choice_data['source_decision'] for k in ('needs','blank')) and
+                    not choice_data['source_decision'].get('confirm')):
+                if (not isinstance(choice_data,dict) or type(choice_data.get('version')) is not int or choice_data['version'] != 1 or
+                        not isinstance(choice_data.get('source_decision'),dict)):
+                    raise Refused('ADAPTER_CHOICE_RECEIPT', 'The source choice needs its complete versioned decision.')
+                raw = choice_data['source_decision']
+                native_name = field.get('field_name', name)
+                native = next((f for f in page['fields'] if f['name'] == native_name), None)
+                if (native is None or not isinstance(native.get('selector'),str) or not native['selector'] or
+                        native.get('write',{}).get('command') not in ('inspect-choice','select','check')):
+                    raise Refused('ADAPTER_CHOICE_CONTRACT', 'This source choice needs a supported exact current native selection control.')
+                query = choice_data.get('query')
+                searching = native.get('choice',{}).get('requires_search')
+                choice_material()
+                lease_keys = ('handle','tab','account','site','context','origin','purpose','posting_id')
+                lease = {k:(getattr(self.browser,'state',None) or {}).get(k) for k in lease_keys}
+                if searching:
+                    if (page.get('planning') or not isinstance(self.browser,OpenCLIBrowser) or
+                            native.get('write',{}).get('command') != 'inspect-choice' or
+                            not isinstance(native.get('choice',{}).get('search_selector'),str) or
+                            not isinstance(query,str) or not query.strip()):
+                        raise Refused('ADAPTER_CHOICE_CONTRACT', 'Search requires an owned live native choice and an explicit source query.')
+                    before = choice_surface(page, name)
+                    self.search_choice(rec, native_name, query)
+                    fresh = self.browser.read()
+                    if schema:fresh = schema.observe(fresh)
+                    if choice_surface(fresh, name) != before:
+                        raise Refused('FORM_CHANGED', 'Only this field\'s search results may change during a source query.')
+                    page = fresh
+                    native = next(f for f in page['fields'] if f['name'] == native_name)
+                elif query:
+                    raise Refused('ADAPTER_CHOICE_CONTRACT', 'A source query without an observed searchable control is pending.')
+                if any((getattr(self.browser,'state',None) or {}).get(k) != v for k,v in lease.items()):
+                    raise Refused('IDENTITY_OR_PAGE', 'The owned browser lease changed during the source query.')
+                choice_material()
+                chosen = self.adapter_answer(rec, native, page, material, cache, choice=True)
+                if (not chosen['matched'] or chosen.get('missing') or not isinstance(chosen.get('value'),str) or
+                        chosen['value'] not in native.get('options',[]) or
+                        digest(chosen.get('source_decision')) != digest(raw)):
+                    raise Refused('ADAPTER_CHOICE_REQUIRED', 'The fresh source matcher did not prove one exact current option and the same decision.')
+                choice_material()
+                if any((getattr(self.browser,'state',None) or {}).get(k) != v for k,v in lease.items()):
+                    raise Refused('IDENTITY_OR_PAGE', 'The browser lease changed before native selection.')
+                if searching:
+                    before = choice_surface(page, name, selected=True)
+                    view, _ = self.browser._lease_view()
+                    view.fill(native_name, chosen['value'], native['type'])
+                    fresh = view.read()
+                    if schema:fresh = schema.observe(fresh)
+                    if choice_surface(fresh, name, selected=True) != before:
+                        raise Refused('FORM_CHANGED', 'Other fields or controls changed during the native selection.')
+                    page = fresh
+                    native = next(f for f in page['fields'] if f['name'] == native_name)
+                    if native['value'] != chosen['value'] or native.get('choice',{}).get('search'):
+                        raise Refused('READBACK_MISMATCH', 'The native choice must be selected with its search buffer cleared.')
+                    handled.add(name)
+                field = dict(field, **{k:v for k,v in native.items() if k not in
+                             ('name','field_name','visible_name','scope','meaning','profile_key','disposition','value_map')})
+                fields[name] = field
+                value, key, source = chosen['value'], 'adapter data', 'adapter data'
+                source_choice = dict(version=1, decision=copy.deepcopy(choice_data), result=copy.deepcopy(chosen),
+                                     options=copy.deepcopy(native['options']), material_digest=current_material)
             # Propose, never ask: a motivation answer the last plan left missing is drafted again.
             retry_contract = bool(prior_plan and prior_plan.get('missing') and field.get('disposition') == 'draft')
             if value is None and (prior_plan is None or retry_contract) and key is None and not ask_each_job and field.get('disposition') == 'draft':
@@ -1385,6 +1495,8 @@ class Workflow:
             row.update({key:field[key] for key in ('schema_key','schema_required','schema_binding','schema_advisory') if key in field})
             if 'choice_identity' in field:
                 row['choice_identity'] = copy.deepcopy(field['choice_identity'])
+            if source_choice is not None:
+                row.update(source_decision=copy.deepcopy(choice_data['source_decision']), source_choice=source_choice)
             if draft_attempted:row['draft_contract'] = DRAFT_CONTRACT
             elif prior_plan and prior_plan.get('draft_contract'):row['draft_contract'] = prior_plan['draft_contract']
             row["step_id"] = self.step(page)["id"]
@@ -1397,6 +1509,8 @@ class Workflow:
         if self.verified_materials(rec) != selected_files or input_material != self.material_digest(rec, include_rules=False):
             raise Refused('MATERIAL_CHANGED','Prepared documents changed while planning the field values.')
         for row in rows:
+            if row['name'] in handled:
+                continue
             empty_choice = (row.get('write') or {}).get('command') not in ('toggle-options','inspect-choice') and row.get("options") and row["value"] == "" and not row["required"]
             if not row.get("missing") and not row.get("human_completed") and row.get("source") != "existing optional" and not empty_choice and (not upload_field(row) or row["value"]):
                 if upload_field(row):
