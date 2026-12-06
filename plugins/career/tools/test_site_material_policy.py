@@ -267,7 +267,9 @@ def test_helper_symbol_has_one_recognized_binding_before_any_node_is_emitted(sou
     path.write_text(statements[binding]+'\n'+text if binding=='duplicate-before' else text+'\n'+statements[binding]+'\n')
     rendered=render_material_policy(Source(source.root))
     operations=set(rendered.get('material_resolver',{}).get('operations',[]))
-    assert operations=={'resume','portfolio'}-affected
+    # An eager unknown IO default makes the entire dependency environment
+    # unproved; it is not only a different binding of this helper.
+    assert operations==(set() if binding=='duplicate-before' else {'resume','portfolio'}-affected)
     program=rendered.get('files',{}).get('material-policy.py','')
     assert 'UNOBSERVED_FILE_MUST_NOT_OPEN' not in program
     generated=ast.parse(program)

@@ -5,7 +5,6 @@ No original import, filesystem operation or publication is performed by it.
 """
 import ast
 import hashlib
-import os
 
 from site_schema_reads import _fingerprint
 
@@ -25,14 +24,13 @@ def valid_tracking(value):
 
 def capability(source,tree,nodes,values,recognized,bindings,fs_schema):
     """Gate stage companions independently; selection availability is unchanged."""
+    from site_material_policy import _material_environment_bound
     required={'resolve_path','pick_resume','submission_name'}
-    if any(os.path.lexists(source.root/path) for name in ('re','pathlib','shutil','datetime')
-           for path in (name+'.py',name+'.pyc',name)):
-        return None
     bound=bindings(tree,helpers=set(HASHES)|required,extra_globals={'shutil','datetime','APPLICATIONS'})
     if (not required<=recognized or not required<=bound or not all(name in bound and name in nodes and _fingerprint(nodes[name])==sha for name,sha in HASHES.items()) or
             'APPLICATIONS' not in values or ast.dump(values['APPLICATIONS'])!=ast.dump(ast.parse("CAREER/'applications'",mode='eval').body)):
         return None
+    if not _material_environment_bound(source,tree,[nodes[name] for name in sorted(required|set(HASHES))],stage=True):return None
     source=[dict(source='apply.py',symbol=name,source_sha256=hashlib.sha256(ast.unparse(nodes[name]).encode()).hexdigest()) for name in sorted(required|set(HASHES))]
     path=dict(type='string');ref=dict(type='string',minLength=1);sha=dict(type='string',pattern='^[0-9a-f]{64}$')
     def rows(properties):return dict(type='array',items=dict(type='object',required=list(properties),additionalProperties=False,properties=properties))

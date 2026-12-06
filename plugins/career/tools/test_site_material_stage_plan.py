@@ -237,6 +237,9 @@ def test_stage_plan_unknown_source_or_binding_withholds_capability_but_keeps_sel
     # AST unparse spacing differs only in this captured header.
     if change=='root':text=text.replace("APPLICATIONS=CAREER/'applications'","APPLICATIONS=Path('/unknown')")
     path.write_text(text);changed=Source(source.root);rendered=render_material_policy(changed)
+    if change=='hidden-default':
+        assert not rendered['command'] and not rendered['files']
+        return  # Unknown eager IO cannot establish any unchanged environment.
     assert rendered['command'] and rendered['material_stage_plan'] is None
     code,body=execute(changed,tmp_path,args(),context(changed))
     assert code!=0 and body['error']['code']=='ADAPTER_MATERIAL_STAGE_UNSUPPORTED'
@@ -258,11 +261,16 @@ def test_stage_plan_protocol_refuses_bad_reference_authority_and_forged_retireme
 
 
 @pytest.mark.parametrize('shadow',['re.py','pathlib.py','shutil.py','datetime.py','datetime','shutil.pyc'])
-def test_stage_plan_shadowed_imports_withhold_only_new_capability_without_loading_them(source,shadow):
+def test_importable_source_shadows_withhold_shared_environment_without_loading(source,shadow):
+    baseline=render_material_policy(source)
     (source.root/shadow).write_text("raise AssertionError('SHADOWED_MODULE_MUST_NOT_RUN')")
     rendered=render_material_policy(Source(source.root))
-    assert rendered['command'] and rendered['material_stage_plan'] is None
-    assert 'SHADOWED_MODULE_MUST_NOT_RUN' not in rendered['files']['material-policy.py']
+    if shadow=='datetime':
+        # A bare regular file is not an importable module/package candidate.
+        assert rendered==baseline
+    else:
+        assert not rendered['command'] and not rendered.get('material_stage_plan')
+    assert 'SHADOWED_MODULE_MUST_NOT_RUN' not in rendered['files'].get('material-policy.py','')
 
 
 @pytest.mark.parametrize('extra',[
@@ -271,10 +279,10 @@ def test_stage_plan_shadowed_imports_withhold_only_new_capability_without_loadin
     'stager=stage_for_submission\nstager.__defaults__=None',
     'APPLICATIONS=CAREER/"other"',
 ])
-def test_stage_plan_aliases_and_mutated_stage_globals_refuse_while_selector_remains(source,extra):
+def test_stage_plan_opaque_alias_initializers_withhold_shared_environment(source,extra):
     path=source.root/'apply.py';path.write_text(path.read_text()+'\n'+extra+'\n')
     rendered=render_material_policy(Source(source.root))
-    assert rendered['command'] and rendered['material_stage_plan'] is None
+    assert not rendered['command'] and not rendered['files']
 
 
 def test_stage_plan_missing_resolution_after_mkdir_never_returns_partial_effects(source,tmp_path):
@@ -375,14 +383,14 @@ def test_stage_plan_post_copy_missing_observation_never_exposes_complete_effect_
 def test_stage_plan_annotated_or_container_alias_mutation_withholds_capability(source,alias):
     path=source.root/'apply.py';path.write_text(path.read_text()+'\n'+alias+'\nstager.__defaults__=("portfolio",None,True)\n')
     rendered=render_material_policy(Source(source.root))
-    assert rendered['material_resolver'] and rendered['material_stage_plan'] is None
+    assert not rendered.get('material_resolver') and not rendered.get('material_stage_plan')
 
 
 @pytest.mark.parametrize('helper',['pick_resume','resolve_path','submission_name'])
 def test_stage_plan_shared_helper_captured_alias_is_also_checked(source,helper):
     path=source.root/'apply.py';path.write_text(path.read_text()+f'\naliased: object=[{helper}][0]\naliased.__defaults__=None\n')
     rendered=render_material_policy(Source(source.root))
-    assert set(rendered.get('material_resolver',{}).get('operations',[]))==({'portfolio'} if helper=='pick_resume' else set())
+    assert not rendered.get('material_resolver')
     assert rendered.get('material_stage_plan') is None
 
 

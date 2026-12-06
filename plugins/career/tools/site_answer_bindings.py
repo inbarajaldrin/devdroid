@@ -41,17 +41,29 @@ _INFORMATION_POLICY_MODULES = {
 }
 
 
-def _module_binding(source, admitted):
+def _module_binding(source, admitted, *, ast_views=None):
+    """Admit known syntax; optional trusted views affect only that comparison.
+
+    Import candidates and returned raw/syntax evidence always use the original
+    source tree. Views are compiler-owned AST data, not adapter callbacks.
+    """
     from site_schema_reads import _fingerprint
     from site_helper_port import stdlib_shadowed
+    if ast_views is not None and (type(ast_views) is not dict or
+            any(not isinstance(tree,ast.Module) for tree in ast_views.values())):
+        raise TypeError('Admission views must be compiler-owned module ASTs')
     evidence = []
     for module, accepted in admitted.items():
         path = Path(source.root) / (module + '.py')
-        if not path.is_file() or _fingerprint(source.module(module)['tree']) not in accepted:
+        if not path.is_file():
             return None
-        if stdlib_shadowed(source.root,source.module(module)['tree']):return None
+        tree = source.module(module)['tree']
+        view = tree if ast_views is None else ast_views.get(module, tree)
+        if _fingerprint(view) not in accepted:
+            return None
+        if stdlib_shadowed(source.root,tree):return None
         evidence.append(dict(source=module + '.py', source_module_sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
-                             syntax_sha256=_fingerprint(source.module(module)['tree'])))
+                             syntax_sha256=_fingerprint(tree)))
     return evidence
 
 

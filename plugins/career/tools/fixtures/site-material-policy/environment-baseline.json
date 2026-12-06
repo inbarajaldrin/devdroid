@@ -1,0 +1,80 @@
+{
+  "commit": "edcd0a91b77707fec802831e52937d4e8c4aa700",
+  "snapshot_sha256": "e4137aecdeb151e8e2d65024356514c2d7ea924d5daf48957b9fd932aa9cc0aa",
+  "runtimes": {
+    "3.12": {
+      "greenhouse": {
+        "rendered": "94fc4ff9c54a934ab773f2fefcf842af95c50aaf7502f5270c8df61180109f56",
+        "prepared": "554f85374adb5b905b47521393677a7e8de9af488cb50cea8bb4e7eef06c1dce"
+      },
+      "ashby": {
+        "rendered": "a6fa672c373c944221f272bf7e495e43592df45ce533b2e07aee1206a4541fb6",
+        "prepared": "fb823709a71f4d9a9de3f811742ee87fa939ed3f3949c3a247c16227e4f0973c"
+      },
+      "lever": {
+        "rendered": "f21998972cf9f2297dc1cc405e293ab71cb673e34d2396106596e901fa19eb82",
+        "prepared": "c8658ec3dbcf0e3d9476e847aeca76c7059b20bbd8b4098bb1df58193c3552f7"
+      },
+      "workable": {
+        "rendered": "be34dce40b87851988022459237d7c011ed3570a7c1bc264851aca6ec453fb55",
+        "prepared": "15b4e74c3856549af9a65ae6470fcd0c5e15b4df3427df6178279b6727918473"
+      },
+      "smartrecruiters": {
+        "rendered": "97f706ebbffece4e9abbf8d2d2cbbabc6f8c32c1e1daa64aa74c857a56bf0913",
+        "prepared": "4e0d791555dbb7997b6199a20b0626da67af23d6043b5eb6691aa7718423b26c"
+      },
+      "application-routing": {
+        "rendered": "cf2a25364c03d6a1a6da96f30e314e1f7c114cf35f99eaf96f83c0631da30899",
+        "prepared": "8ec752b18be5012f323a832e35de9fbc91f1de10e24168861e1ed9d715e15b17"
+      }
+    },
+    "3.14": {
+      "greenhouse": {
+        "rendered": "894e30e6d9cf0929b4998785edc8a68847ab327a3e49d2089913f69ea3385866",
+        "prepared": "78b3a05476666ded04cb4d34da6f1847d884ef12d1ec1c58de9927f57aa41f0a"
+      },
+      "ashby": {
+        "rendered": "6b969cec88c4dfd8d0c0238c6345a8b4e449e1ebbaa39ea83929977f46d34170",
+        "prepared": "d648fd6ef3713872f5d22c9bc797ce54b371615f4391604258bc783fa89d2483"
+      },
+      "lever": {
+        "rendered": "f21998972cf9f2297dc1cc405e293ab71cb673e34d2396106596e901fa19eb82",
+        "prepared": "c8658ec3dbcf0e3d9476e847aeca76c7059b20bbd8b4098bb1df58193c3552f7"
+      },
+      "workable": {
+        "rendered": "7958dc49c6b4ec2cf7e2bdfa29659230b5b1ea3cfdd93174e3a759fbaf9124cd",
+        "prepared": "0459a2300ed9a5b3c543280d465cd3845e3915c24a562ffef673374576f081b0"
+      },
+      "smartrecruiters": {
+        "rendered": "97f706ebbffece4e9abbf8d2d2cbbabc6f8c32c1e1daa64aa74c857a56bf0913",
+        "prepared": "4e0d791555dbb7997b6199a20b0626da67af23d6043b5eb6691aa7718423b26c"
+      },
+      "application-routing": {
+        "rendered": "0f71325690a5d0b61613fe1849f101a06380dffc13b354b6afceb1d35496b729",
+        "prepared": "ffa74e26369cc26119545eaa5b580e414d3f41687e2046c1f2f20fa3175255d6"
+      }
+    }
+  },
+  "answer_runtimes": {
+    "3.14": {
+      "linkedin": {
+        "rendered": "bd05eb056c01c91b1f2f651a20c030b5ab539677020198e6db01fcfd249a9526",
+        "prepared": "28aaa78940bddc9795d4085cde86d1315227e091aba4eab9e9ee632146cf4ef0"
+      },
+      "workday": {
+        "rendered": "5369e1c18d744129cda99a09ebd3476eb41b78a816cf4b31f379473c69cff2e2",
+        "prepared": "13b3e9f8dd854e607a306b9602d60a2f06a01db4d41d5dc379eb20568dc62741"
+      }
+    },
+    "3.12": {
+      "linkedin": {
+        "rendered": "3bf046baff16521b2aebc41aae5321052f869bcdf5b68676286371942aabd822",
+        "prepared": "e1f8fc8532f05c66fdcd63b26cfad61324085b4922ae44c73867bdd77e8745ed"
+      },
+      "workday": {
+        "rendered": "1500b837dd085625fa6fb5696a1e8c097dd86abeee7ad2dc862326cfd7dab49d",
+        "prepared": "f84ea5bd66ed05d44f398cf02bebd6cec5cdfdb59dea729ac7dc7b09422ef020"
+      }
+    }
+  }
+}

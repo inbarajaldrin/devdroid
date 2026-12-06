@@ -10,9 +10,15 @@ import ast
 import copy
 import hashlib
 import json
+from pathlib import Path
 
 from site_schema_reads import _fingerprint
 from site_helper_extensions import _MUTATING
+from site_helper_port import canonical_environment_bound, stdlib_shadowed
+from site_answer_bindings import _module_binding
+from site_material_stage import HASHES as _STAGE_HELPERS
+from site_adapters import inside
+from runtime import Refused
 
 
 _HASHES = {
@@ -21,6 +27,13 @@ _HASHES = {
     'submission_name':'475216984024dac7a936cbcf86860bb2ab3ffccbc55d6028a312eca1ca756ff5',
     'portfolio_pdf':'717dd149aaec1eb14d2a58276c3349fa8d416b64bc263e7a63f1d780c3468e32',
 }
+# Full environments cover opaque initializers, without interpreting them. Only
+# the two already validated naming literals have value-neutral admission views.
+_ENVIRONMENTS = {'apply': {
+    'f0c1b8bc91698870fbd8302522fa9b59a6c290ff264f436558005392c380cf08',
+    'd856e8d1dbd5689eea593cce9be5642cdfa54ae71f86db9ca60bdd495ad48315',
+    '3babc3a1dedf7ae4edb7b516eae5fd643e9610a82b9dada97b054919775dd6ab',
+}}
 _DESCRIPTION = 'Select a material from an explicit complete inventory; no filesystem or upload actions.'
 _CONTEXT_SCHEMA = dict(type='object',required=['filesystem'],additionalProperties=False,properties={
     'filesystem':dict(type='object',required=['version','complete','roots','entries'],
@@ -420,6 +433,36 @@ def _empty_material_reads(nodes,selected):
     return result
 
 
+def _naming_data(values):
+    try:
+        person=ast.literal_eval(values['SUBMIT_PERSON']);kinds=ast.literal_eval(values['SUBMIT_KINDS'])
+        valid=(isinstance(person,str) and bool(person) and isinstance(kinds,dict) and
+               {'resume','portfolio','cover_letter'}<=set(kinds) and
+               all(isinstance(k,str) and isinstance(v,str) and v for k,v in kinds.items()))
+        return person,kinds,valid
+    except (KeyError,TypeError,ValueError):return None,None,False
+
+
+def _material_environment_bound(source,tree,selected,*,stage=False):
+    try:raw=inside(Path(source.root),'apply.py').read_bytes()
+    except (OSError,Refused):return False
+    if raw!=source.module('apply')['text'].encode():return False
+    families=('re','pathlib.Path')+(('shutil','datetime.datetime') if stage else ())
+    if stdlib_shadowed(source.root,tree,implicit=tuple(name.split('.')[0] for name in families)):return False
+    # Known helper declarations may carry plain Path type annotations without
+    # executing their bodies. Operation eligibility still gates full nodes.
+    declarations=[node for node in tree.body if isinstance(node,ast.FunctionDef) and node.name in set(_HASHES)|set(_STAGE_HELPERS)]
+    if canonical_environment_bound(tree,[*selected,*declarations],families=families):return True
+    if not _naming_data(source.module('apply')['values'])[2]:return False
+    view=copy.deepcopy(tree)
+    for node in view.body:
+        if isinstance(node,(ast.Assign,ast.AnnAssign)):
+            targets=node.targets if isinstance(node,ast.Assign) else [node.target]
+            if any(isinstance(t,ast.Name) and t.id in ('SUBMIT_PERSON','SUBMIT_KINDS') for t in targets):
+                node.value=ast.Constant(None)
+    return _module_binding(source,_ENVIRONMENTS,ast_views={'apply':view}) is not None
+
+
 def render_material_policy(source, site='application-routing'):
     if site!='application-routing':return dict(files={},command=None,pending=[],replacements={},proof=[])
     tree=source.module('apply')['tree']
@@ -430,13 +473,10 @@ def render_material_policy(source, site='application-routing'):
     layout=all(name in values and ast.dump(values[name])==ast.dump(ast.parse(text,mode='eval').body)
                for name,text in [('HERE','Path(__file__).resolve().parent'),('HARNESS','HERE.parent'),
                                  ('CAREER','HARNESS.parent'),('FLAVORS',"CAREER / 'base' / 'cv' / 'flavors'")])
-    try:
-        person=ast.literal_eval(values['SUBMIT_PERSON']);kinds=ast.literal_eval(values['SUBMIT_KINDS'])
-        constants=(isinstance(person,str) and bool(person) and isinstance(kinds,dict) and
-                   {'resume','portfolio','cover_letter'}<=set(kinds) and all(isinstance(k,str) and isinstance(v,str) and v for k,v in kinds.items()))
-    except (KeyError,TypeError,ValueError):constants=False
+    person,kinds,constants=_naming_data(values)
     operations=[kind for kind,root in [('resume','pick_resume'),('portfolio','portfolio_pdf')]
-                if layout and constants and {'resolve_path','submission_name',root}<=recognized]
+                if layout and constants and {'resolve_path','submission_name',root}<=recognized and
+                _material_environment_bound(source,tree,[nodes[name] for name in ('resolve_path','submission_name',root)])]
     pending=[dict(site=site,source='apply.py',code='ADAPTER_MATERIAL_POLICY_UNSUPPORTED',
         reason='Material selection requires its complete recognized source body, literal data and root layout.',definitions=[root])
         for kind,root in [('resume','pick_resume'),('portfolio','portfolio_pdf')] if root in nodes and kind not in operations]
