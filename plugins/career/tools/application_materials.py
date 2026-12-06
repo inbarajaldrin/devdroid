@@ -820,6 +820,90 @@ def _verify_ready_source(root, role, choice, settings, entry, rec):
         raise Refused('MATERIAL_SOURCE_CHANGED', 'The logical ready source path or bytes changed after preparation.')
 
 
+def _selected_paths(material, config, settings):
+    selected_paths = {role:material.get(role+'_pdf') for role in ROLES}
+    for role in ROLES:
+        choice = config.get(role, {})
+        if not selected_paths[role] and isinstance(choice, dict) and choice.get('mode') == 'ready':
+            selected_paths[role] = choice.get('source')
+    if not selected_paths['resume']:
+        selected_paths['resume'] = settings.get('resume_pdf')
+    return selected_paths
+
+
+def _stage_policy_view(owner,binding,index,rec,selected_paths,policy,projection):
+    """Bind declared policy inputs without changing source selection or records."""
+    from source_materials import _under,_NativeStageFile
+    view=copy.deepcopy(rec);paths=copy.deepcopy(selected_paths);raw={};checks=[]
+    if policy:
+        policy=_object(policy,'Material policy')
+        if type(policy.get('enabled')) is not bool:
+            raise Refused('MATERIAL_POLICY','Explicitly enable or disable the selected source policy.')
+    refs=policy.get('distinct_from',[]) if policy and policy['enabled'] else []
+    if not isinstance(refs,list) or any(ref not in ('resume','resume_pdf','resume_source') for ref in refs):
+        raise Refused('MATERIAL_POLICY','Use explicit material references and excluded filenames.')
+    def observed_path(value):
+        rows=[row for row in projection.before['entries'].values() if value==row['virtual_destination'] or
+              value==(row.get('object') or {}).get('file',{}).get('path')]
+        if rows:
+            if len(rows)!=1:raise Refused('SOURCE_MATERIAL_SCOPE','The declared policy reference has ambiguous owned projections.')
+            row=rows[0]
+            obj,logical,proof,_=_owned_stage_object(owner._root,rec['id'],row['role'],projection.relative,projection.app,row)
+            return dict(entry=dict(path=value,canonical=row['virtual_destination'],logical_path=logical,
+                mtime=proof['mtime_ns']/1e9,size=proof['size'],sha256=proof['sha256']),
+                proof=dict(owned_object=True,logical_path=logical,current=proof))
+        observed=projection.observe(value) if projection.contains(value) else None
+        return observed if observed is not None else owner._lookup(binding,index,value)
+    for ref in refs:
+        value=selected_paths['resume'] if ref=='resume' else (rec.get('materials') or {}).get(ref)
+        raw[ref]=copy.deepcopy(value)
+        if not value or not isinstance(value,str):continue
+        field='materials.'+('resume_pdf' if ref=='resume' else ref)
+        links=[item for row in binding['record_links'] if row['posting_id']==rec.get('id') for item in row['fields']
+               if item['field']==field and item['active_value']==value and
+               (ref!='resume' or (rec.get('materials') or {}).get('resume_pdf')==value)]
+        if links:
+            if len(links)!=1 or links[0]['origin_id'] is None:
+                raise Refused('SOURCE_MATERIAL_SCOPE','The declared policy alias has no proved source origin.')
+            origin=next(item for item in binding['origins'] if item['id']==links[0]['origin_id'])
+            entry,proof,_=owner._origin(binding,origin);expected=(entry,proof)
+            def check_origin(origin=origin,expected=expected):
+                if owner._origin(binding,origin)[:2]!=expected:
+                    raise Refused('SOURCE_STAGE_CHANGED','A bound policy origin changed during verification.')
+            checks.append(check_origin);mapped=str(owner._root.path/entry['logical_path'])
+        elif projection.contains(value) or any(_under(value,row['namespace']) for row in binding['roots'].values()):
+            observed=observed_path(value)
+            logical=(observed.get('entry') or observed.get('proof') or {}).get('logical_path')
+            if not isinstance(logical,str):
+                raise Refused('SOURCE_MATERIAL_SCOPE','The declared virtual policy reference has no admitted path.')
+            def check_path(value=value,observed=observed):
+                if observed_path(value)!=observed:
+                    raise Refused('SOURCE_STAGE_CHANGED','A bound policy reference changed during verification.')
+            checks.append(check_path);mapped=str(owner._root.path/logical)
+        else:
+            # Preserve the existing physical resolver; observe only this
+            # declared reference, including its missing/nonfile predicate.
+            def physical(value=value):
+                try:
+                    path=_source(owner._root.path,value)
+                    try:node=path.stat()
+                    except (FileNotFoundError,NotADirectoryError):node=None
+                    return str(path),_NativeStageFile._stable(node) if node is not None else None
+                except (OSError,RuntimeError) as error:
+                    raise Refused('SOURCE_MATERIAL_CHANGED','A physical policy reference cannot be observed.') from error
+            expected=physical()
+            def check_physical(read=physical,expected=expected):
+                if read()!=expected:
+                    raise Refused('SOURCE_STAGE_CHANGED','A physical policy reference changed during verification.')
+            checks.append(check_physical)
+            continue
+        if ref=='resume':paths['resume']=mapped
+        else:view.setdefault('materials',{})[ref]=mapped
+    def guard():
+        for check in checks:check()
+    return view,paths,raw,guard
+
+
 def verify(workflow, rec, receipt, *, roles=None):
     """Validate stored preparation for exact reuse, with no writes or generation.
 
@@ -858,13 +942,7 @@ rerender during approved restoration. Receipt/proof fields are data, not grants.
         strategy = _strategy(root, settings) if 'resume' in requested else None
         material = _object(rec.get('materials'), 'Record materials')
         evidence = _object(material.get('evidence') or {}, 'Record material evidence')
-        selected_paths = {role:material.get(role+'_pdf') for role in ROLES}
-        for role in ROLES:
-            choice = config.get(role, {})
-            if not selected_paths[role] and isinstance(choice, dict) and choice.get('mode') == 'ready':
-                selected_paths[role] = choice.get('source')
-        if not selected_paths['resume']:
-            selected_paths['resume'] = settings.get('resume_pdf')
+        selected_paths = _selected_paths(material, config, settings)
         validated = {}
         for role in requested:
             source_selection = None
@@ -1166,7 +1244,10 @@ def _prepare_stage(workflow,rec,role,strategy,choice,policy,config,parent,direct
         if not name or name in ('.','..') or any(c in name for c in ('\\','\0')):
             raise Refused('MATERIAL_PATH','The source must return one local submission filename.')
         source=stage.source_path()
-        _constraints(owner._root.path,role,source,rec,{r:(rec.get('materials') or {}).get(r+'_pdf') for r in ROLES},policy)
+        selected_paths=_selected_paths(rec.get('materials') or {},config,read_json(owner._root.path/'settings.json',workflow.settings))
+        policy_record,policy_paths,_,policy_guard=_stage_policy_view(owner,stage.binding,stage.index,rec,selected_paths,policy,projection)
+        _constraints(owner._root.path,role,source,policy_record,policy_paths,policy)
+        policy_guard();stage.guard()
         stage_input=dict(role=role,strategy=strategy if role=='resume' else None,choice=_choice_semantics(choice),
             policy=copy.deepcopy(policy),target=_target(workflow,rec),source_policy=copy.deepcopy(config['source_policy']),
             stage=stage.evidence)
@@ -1189,8 +1270,9 @@ def _prepare_stage(workflow,rec,role,strategy,choice,policy,config,parent,direct
             body=dict(version=1,application_id=rec['id'],role=role,virtual_destination=stage.destination,object=obj,
                 stage_policy_digest=stage_digest,plan_digest=_digest(stage.evidence),policy=stage_input)
             object_ref=_write_stage_object(directory,body,owner._root.path)
-        _pdf(data);_constraints(owner._root.path,role,path,rec,{r:(rec.get('materials') or {}).get(r+'_pdf') for r in ROLES},policy);stage.guard()
+        _pdf(data);_constraints(owner._root.path,role,path,policy_record,policy_paths,policy);policy_guard();stage.guard()
         after=stage.commit_projection(object_ref,stage_digest)
+        policy_guard();stage.guard()
         context=dict(version=1,operation=choice['operation'],record=copy.deepcopy(stage.record),inputs=copy.deepcopy(choice['inputs']),
             evidence=stage.evidence,policy=stage_input,stage_policy_digest=stage_digest,
             projection_before=stage.evidence['projection_before'],projection_after=after,object_receipt=object_ref)
@@ -1281,12 +1363,32 @@ def verify_source_stage(workflow,rec,role,entry,*,config=None):
         obj,_,_=projection._owned(row)
         if (obj.get('path'),obj.get('sha256'),obj.get('policy_digest'))!=(entry.get('path'),entry.get('sha256'),entry.get('policy_digest')):
             raise Refused('MATERIAL_PROVENANCE','The stage receipt no longer selects its owned object.')
+        material=_object(rec.get('materials') or {},'Record materials')
+        selected_paths=_selected_paths(material,config,settings)
+        current_policy=config.get('policies',{}).get(role)
+        policy_record,policy_paths,policy_references,policy_guard=_stage_policy_view(owner,binding,index,rec,selected_paths,current_policy,projection)
+        _constraints(root,role,Path(entry['path']),policy_record,policy_paths,current_policy)
+        if current_policy and current_policy.get('enabled'):
+            observed=lookups.get(evidence['plan']['stage_source'],{})
+            source=observed.get('entry',{})
+            if (source.get('canonical')==projection.destination and source.get('logical_path')==str(Path(obj['path']).relative_to(root)) and
+                    (source.get('sha256'),source.get('size'))==(obj['sha256'],obj['size'])):
+                chosen_input=Path(obj['path'])
+            else:
+                fresh=owner._lookup(binding,index,evidence['plan']['stage_source'])
+                if fresh!=observed or not isinstance(fresh.get('entry'),dict):
+                    raise Refused('SOURCE_STAGE_CHANGED','The full-body stage input lost its admitted source association.')
+                chosen_input=root/fresh['entry']['logical_path']
+            _constraints(root,role,chosen_input,policy_record,policy_paths,current_policy)
+        policy_guard()
         projection.guard()
         if owner._load()[3]!=identity:raise Refused('SOURCE_STAGE_CHANGED','The stage policy changed during owned-object verification.')
         source_proofs=recheck_sources()
     finally:projection.close()
-    return dict(version=1,stage_policy_digest=context['stage_policy_digest'],object_policy_digest=entry['policy_digest'],
+    fingerprint=dict(version=1,stage_policy_digest=context['stage_policy_digest'],object_policy_digest=entry['policy_digest'],
         projection=copy.deepcopy(context['projection_after']),sources=source_proofs,identity=identity)
+    if policy_references:fingerprint['policy_references']=policy_references
+    return fingerprint
 
 
 def stage_fingerprint(workflow,rec,role):
