@@ -70,10 +70,14 @@ def consumer(system,tmp_path,monkeypatch,public_runtime):
         platform=dict(version=1,commands={},field_resolver={**rendered['field_resolver'],
             'files':{name:hashlib.sha256(text.encode()).hexdigest() for name,text in rendered['files'].items()}}),
         companies={'answer-bindings':dict(version=1,commands={'detail':rendered['command']})}))
-    calls=[]
+    calls=[];attempts=[]
     def run(argv,**kwargs):
         calls.append(deepcopy(argv))
+        attempt=dict(argv=deepcopy(argv));attempts.append(attempt)
+        write_json(system.root/'public-data-attempts.json',attempts)
         result=subprocess.run(argv,text=True,capture_output=True)
+        attempt.update(returncode=result.returncode,stdout=result.stdout,stderr=result.stderr)
+        write_json(system.root/'public-data-attempts.json',attempts)
         if result.returncode:
             error=json.loads(result.stderr);raise Refused(error['code'],error['error'])
         return result.stdout
@@ -169,3 +173,20 @@ def test_unsupported_choice_contract_never_queries(consumer,contract):
     with pytest.raises(Refused) as error:fill()
     assert error.value.code in ('ADAPTER_CHOICE_CONTRACT','ADAPTER_CONTEXT_REQUIRED')
     assert not owner.browser.queries and not owner.browser.writes
+
+
+def test_extra_ungrounded_source_proxy_is_not_trimmed_from_coverage(consumer):
+    owner,adapter,calls,fill=consumer
+    # Explicit component shape corresponding to the legacy reader's nth REF.
+    # It is not represented as an actual captured browser observation.
+    observed=owner.browser.read()['site_fields']
+    observed.append(dict(fid='text|#0',label='',widget='text',required=True,value='',options=[],
+        refs={'input':dict(sel='input:not([aria-controls])',nth=1,facts={'tag':'input'})}))
+    owner.browser.page_changes['site_fields']=observed
+    with pytest.raises(Refused) as error:fill()
+    assert error.value.code=='ADAPTER_CONTEXT_REQUIRED'
+    assert not owner.browser.queries and not owner.browser.writes
+    attempts=read_json(owner.root/'public-data-attempts.json')
+    assert attempts[-1]['returncode']!=0 and '--context' in attempts[-1]['argv']
+    context=json.loads(attempts[-1]['argv'][attempts[-1]['argv'].index('--context')+1])
+    assert context['step_fields']==observed

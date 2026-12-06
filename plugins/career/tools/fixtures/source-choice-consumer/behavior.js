@@ -12,9 +12,11 @@
       option.textContent=label;option.onclick=()=>{
         window.fixtureEffects.selections.push(label);
         shell.querySelector('.select__single-value')?.remove();
+        shell.querySelector('.select__placeholder')?.remove();
         const selected=document.createElement('div');selected.className='select__single-value';selected.textContent=label;
         shell.querySelector('.select__value-container').prepend(selected);input.value='';
-        shell.querySelector('.remix-css-1a0ro4n-requiredInput').value=label;
+        const proxy=shell.querySelector('.remix-css-1a0ro4n-requiredInput');
+        if(proxy)proxy.value=label;
         input.setAttribute('aria-expanded','false');list.remove();
       };list.append(option);
     }shell.append(list);

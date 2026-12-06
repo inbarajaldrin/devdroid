@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Synthetic source choice application</title>
+<!-- Synthetic single-input searchable native control. No employer capture claim. -->
+<style>.select-shell {width:420px;padding:8px;border:1px solid #aaa} input {min-height:24px} [role=option] {padding:8px}</style>
+<h1>Application</h1>
+<form id="application">
+<label id="candidate-location-label" for="candidate-location">Location (city)</label>
+<div class="select-shell">
+  <div class="select__control"><div class="select__value-container">
+    <div class="select__placeholder">Search city</div>
+    <input id="candidate-location" class="select__input" role="combobox" type="text" aria-labelledby="candidate-location-label"
+      aria-required="true" aria-expanded="false" aria-autocomplete="list" aria-haspopup="listbox" autocomplete="off">
+  </div></div>
+</div>
+<button type="submit">Submit application</button>
+</form>

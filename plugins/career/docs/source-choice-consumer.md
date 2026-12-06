@@ -59,9 +59,19 @@ CAREER_CHOICE_CACHE_ROOT=/path/to/existing/code-only-proof \
 ```
 
 The native fixture uses the cached source port and original `form_page` field
-references, recorded searchable-control anatomy and synthetic local options.
+references, an explicitly synthetic single-input searchable control with a real
+placeholder, and synthetic local options. It is not an employer capture. A
+separate negative retains the recorded multi-input proxy shape: the untouched
+source rows contain an ungrounded `nth` reference and remain refused. Neither
+source rows nor ownership checks are weakened to make these shapes agree.
 Its positive case creates a fresh fixture-person current request and invokes the
 existing request-aware final guard in dry-run mode, leaving the request pending
 and dispatching zero Submit actions. Mutation cases check one query and zero
 selection or Submit. No original Python source is executed, and no employer,
 account, service or nonlocal site is contacted.
+
+Public command arguments are persisted before execution in each test workspace's
+`public-data-attempts.json`; exit status and full stdout/stderr are appended.
+`native-io.json` similarly retains native arguments, results and errors.
+`native-proof.json` records the final observed effects, source receipt, saved fill
+and review. These are fixture records, not live-account evidence.

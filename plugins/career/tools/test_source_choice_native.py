@@ -24,7 +24,7 @@ TOOLS=Path(__file__).parent
 CAPTURE=TOOLS/'fixtures/site-answer-choices/source.json'
 
 @pytest.fixture
-def native(consumer,reader,monkeypatch):
+def native(consumer,reader,monkeypatch,request):
     owner,adapter,calls,_=consumer
     selected=os.environ.get('CAREER_CHOICE_CACHE_ROOT')
     if not selected:pytest.skip('Select existing e413 code-only cache; never discover or audit originals')
@@ -42,28 +42,48 @@ def native(consumer,reader,monkeypatch):
         'files':{name:hashlib.sha256(text.encode()).hexdigest() for name,text in rendered['files'].items()}}
     manifest['platform']['reader']=dict(path='reader.js',sha256=hashlib.sha256(read_source.encode()).hexdigest())
     write_json(adapter/'career.json',manifest)
-    html=(TOOLS/'fixtures/recorded/figure-location-search.html').read_text()
-    html=html.replace('value="Tempe"','value=""').replace('data-value="Tempe"','data-value=""')
-    html=html.replace('</form>','<button type="submit">Submit application</button></form>')
+    if getattr(request,'param',None)=='original-proxy':
+        html=(TOOLS/'fixtures/recorded/figure-location-search.html').read_text()
+        html=html.replace('value="Tempe"','value=""').replace('data-value="Tempe"','data-value=""')
+        html=html.replace('</form>','<button type="submit">Submit application</button></form>')
+    else:
+        html=(TOOLS/'fixtures/source-choice-consumer/application.html').read_text()
     html+='<script>'+(TOOLS/'fixtures/source-choice-consumer/behavior.js').read_text()+'</script>'
     page=reader(html)
     settings=read_json(owner.root/'settings.json');settings.update(live_browser_writes='Enabled',notifications='Disabled',
         timing={'choice_stable_seconds':.01,'poll_seconds':.01,'settle_stable_seconds':.01})
     write_json(owner.root/'settings.json',settings);owner.settings=settings
     rec=owner.record('job-one');rec['url']=reader.url;owner.save(rec)
-    controls=[];mutate={'fn':None};native_calls=[]
+    mutate={'fn':None};native_calls=[];native_io=[]
     def run(argv):
         native_calls.append(deepcopy(argv))
-        result=reader.runner(argv)
+        receipt=dict(argv=deepcopy(argv));native_io.append(receipt)
+        write_json(owner.root/'native-io.json',native_io)
+        try:
+            result=reader.runner(argv)
+            receipt['result']=result
+        except BaseException as error:
+            receipt['error']=dict(type=type(error).__name__,code=getattr(error,'code',None),message=str(error))
+            raise
+        finally:
+            write_json(owner.root/'native-io.json',native_io)
         if len(argv)>7 and argv[6]=='fill' and argv[7]=='#candidate-location' and mutate['fn']:
             fn=mutate['fn'];mutate['fn']=None;fn()
         return result
     owner.browser=OpenCLIBrowser(settings,root=owner.root,runner=run)
     def fill():return owner.dispatch('fill','job-one')
     def effects():return reader.command('eval','window.fixtureEffects')
-    yield dict(owner=owner,adapter=adapter,calls=calls,native_calls=native_calls,reader=reader,fill=fill,effects=effects,mutate=mutate,
-               source_receipt=dict(snapshot_sha256=capture['snapshot_sha256'],source_files=capture['source_files']))
-    assert effects()['submits']==0 and not reader.posts
+    try:
+        yield dict(owner=owner,adapter=adapter,calls=calls,native_calls=native_calls,reader=reader,fill=fill,effects=effects,mutate=mutate,
+                   source_receipt=dict(snapshot_sha256=capture['snapshot_sha256'],source_files=capture['source_files']))
+    finally:
+        final_effects=effects()
+        write_json(owner.root/'native-proof.json',dict(version=1,nodeid=request.node.nodeid,final_effects=final_effects,
+            fixture='original recorded proxy negative' if getattr(request,'param',None)=='original-proxy' else 'synthetic single-input native choice',
+            source_snapshot_sha256=capture['snapshot_sha256'],source_files=capture['source_files'],
+            public_attempts='public-data-attempts.json',native_io='native-io.json',
+            fill=owner.fill('job-one'),review=owner.review('job-one'),posts=reader.posts))
+        assert final_effects['submits']==0 and not reader.posts
 
 
 def test_cached_source_alternative_reaches_actual_current_request_final_preflight(native):
@@ -116,3 +136,10 @@ def test_native_late_mutation_retains_one_query_zero_selection_or_submit(native,
     assert effects==dict(queries=['Riverton'],selections=[],submits=0)
     assert not (owner.adir('job-one')/'submit-intent.json').exists()
     assert not owner.record('job-one').get('submission',{}).get('attempted_at')
+
+
+@pytest.mark.parametrize('native',['original-proxy'],indirect=True)
+def test_original_proxy_source_reference_remains_held(native):
+    with pytest.raises(Refused) as error:native['fill']()
+    assert error.value.code=='ADAPTER_CONTEXT_REQUIRED'
+    assert native['effects']()==dict(queries=[],selections=[],submits=0)
