@@ -186,6 +186,20 @@ class WorkRequestStore:
         state = 'completed' if work['state'] in ('filled', 'submitted') else work['state']
         return owner.finalize(raw, pid, state=state, receipt=work.get('native_receipt', work))
 
+    @staticmethod
+    def _cancelled_fill_request(action, raw, entry, latest_raw):
+        from assessment_native import require, text
+        from followups import Followups
+        require(action == 'fill' and entry.get('state') == 'cancelled'
+                and entry.get('cancelled_by') in PERSON_BY and text(entry.get('finished_at'))
+                and latest_raw == raw and not any(key in entry for key in
+                    ('claimed_at', 'execution_started_at', 'intent', 'execution', 'receipt')),
+                'COMPANY_RESULT_UNVERIFIED')
+        # Membership already binds this target to the actual owned native record.
+        marker = Followups._fill_mutation(entry, assessment_id=entry['target']['assessment_id'],
+                                         binding_digest=entry['target']['binding_digest'])
+        require(marker is None or marker['state'] == 'verified', 'COMPANY_RESULT_UNVERIFIED')
+
     def _native_terminal(self, scope, attempt):
         """Validate existing local terminal evidence; never bind or read a browser."""
         from assessment_native import require, hexid
@@ -199,7 +213,8 @@ class WorkRequestStore:
         work = attempt.get('work_receipt')
         require(isinstance(work, dict) and work.get('id') == pid and work.get('state') == attempt.get('state')
                 and work['state'] in ('filled','submitted','held'), 'COMPANY_RESULT_UNVERIFIED')
-        require(entry.get('state') in ('pending','completed','held'), 'COMPANY_RESULT_UNVERIFIED')
+        cancelled = entry.get('state') == 'cancelled'
+        require(entry.get('state') in ('pending','completed','held','cancelled'), 'COMPANY_RESULT_UNVERIFIED')
         observed = self._read_json(native._path(pid, 'observations'))
         if observed is not None:
             require(isinstance(observed, dict) and type(observed.get('version')) is int and observed['version'] == 1
@@ -226,7 +241,17 @@ class WorkRequestStore:
             source_state = 'stale'
         snapshot = None
         knowledge = None
-        if work['state'] == 'filled':
+        if cancelled:
+            self._cancelled_fill_request(action, raw, entry, latest_raw)
+            require(work['state'] in ('filled','held') and 'submission_snapshot' not in attempt
+                    and not any(key in (observed or {}) for key in
+                        ('final_receipt','final_request_id')), 'COMPANY_RESULT_UNVERIFIED')
+            if work['state'] == 'filled':
+                snapshot = native.fill(pid)  # Historical stamp, not current readiness/facts/files.
+                require(snapshot.get('complete') is True and snapshot == attempt.get('snapshot')
+                        and work.get('native_receipt') == dict(assessment_id=pid,
+                            snapshot_digest=snapshot['digest'], browser=snapshot['browser']), 'COMPANY_RESULT_STALE')
+        elif work['state'] == 'filled':
             require(action == 'fill' and entry['state'] == 'pending', 'COMPANY_RESULT_UNVERIFIED')
             native.pending(raw, pid, action='fill')
             snapshot = native.snapshot(pid)  # Fresh local facts/files; no BrowserOwner/native IO.
@@ -263,6 +288,7 @@ class WorkRequestStore:
                     and snapshot.get('binding_digest') == record['binding_digest']
                     and snapshot.get('assistance_digest') == record['assistance_digest']
                     and snapshot.get('context_digest') == binding['context_digest'], 'COMPANY_RESULT_UNVERIFIED')
+        if snapshot is not None and not cancelled:
             lease = snapshot.get('browser')
             require(isinstance(lease, dict) and isinstance(lease.get('handle'), str), 'ASSESSMENT_BROWSER_CHANGED')
             # Reuse the component's private-lease validator; construction performs no native IO.
@@ -278,6 +304,12 @@ class WorkRequestStore:
             facts=(snapshot or {}).get('facts_digest'), files=digest((snapshot or {}).get('files')),
             metadata=digest(knowledge),
             latest_request=scope['current_request_id'] if latest_raw == raw else None, latest_raw=digest(latest_raw))
+        if cancelled:
+            evidence.update(kind='native-assessment-cancellation',
+                reconciliation_kind='person-cancelled-native-fill', prior_work_state=work['state'])
+            work = dict(id=pid, state='cancelled', cancellation=dict(version=1,
+                kind='person-cancelled-native-fill', request_id=raw, request_digest=digest(entry),
+                prior_attempt_digest=digest(attempt), prior_work_state=work['state'], prior_work_digest=digest(work)))
         return evidence, deepcopy(work), entry
 
     def project_recovered(self, scope, work, result):
@@ -291,6 +323,22 @@ class WorkRequestStore:
                 and work.get('id') == pid and isinstance(result, dict) and set(result) == {'attempt_nonce'}
                 and isinstance(result['attempt_nonce'], str) and hexid(work.get('recovery_evidence_digest'), 64),
                 'COMPANY_RESULT_UNVERIFIED')
+        if work['state'] == 'cancelled':
+            from workflow import digest
+            plan = native.followups.plan(entry['plan_id'])
+            latest = self._read_json(native.followups._path('latest.json'), {})
+            require(isinstance(latest, dict), 'COMPANY_RESULT_UNVERIFIED')
+            self._cancelled_fill_request(action, raw, entry, latest.get(native.followups._request_slot(plan)))
+            cancellation = work.get('cancellation')
+            require(isinstance(cancellation, dict) and set(cancellation) == {'version','kind','request_id',
+                    'request_digest','prior_attempt_digest','prior_work_state','prior_work_digest'}
+                    and type(cancellation['version']) is int and cancellation['version'] == 1
+                    and cancellation['kind'] == 'person-cancelled-native-fill'
+                    and cancellation['request_id'] == raw and cancellation['request_digest'] == digest(entry)
+                    and cancellation['prior_work_state'] in ('filled','held')
+                    and hexid(cancellation['prior_attempt_digest'], 64)
+                    and hexid(cancellation['prior_work_digest'], 64), 'COMPANY_RESULT_UNVERIFIED')
+            return entry  # Personal cancellation is already durable; never manufacture it here.
         if work['state'] == 'submitted':
             require(entry['state'] == 'completed' and entry.get('execution_started_at')
                     and entry.get('receipt') == work.get('native_receipt'), 'COMPANY_RESULT_UNVERIFIED')

@@ -91,6 +91,58 @@ pending request and no unknown/running mutation. A pre-dispatch hold can reconci
 without any browser lease. Its recorded outcome stays held, never filled/ready.
 Unknown acknowledgements with no confirmed terminal evidence stay reserved.
 
+## Known work after personal fill cancellation
+
+The same four-tuple helper can reconcile an already person-cancelled native fill
+request after known nonuncertain filled or held engine work. It does not issue a
+cancellation. The raw request must still be the exact latest entry for the
+existing literal resource slot, with a valid `cancelled_by` person origin and
+timestamp, and no claim, consumed action, intent, execution or receipt. Submit
+requests do not enter this branch. The parent retains its company/attempt gates,
+current private actor epoch, exact active pointer and admission, unmatched-work
+checks and exact person-plan comparison.
+
+The latest nonce must name an actual known filled/held attempt for every saved
+scope field. All prior attempt stamps and terminal work correspondence are
+checked; running, uncertain, malformed or consumed-final evidence holds. An
+existing `fill_mutation` must pass the same Followups marker validator and be
+verified, even if observation IO already says verified. This prevents a partial
+begin/end from being mistaken for settled work. Missing markers remain compatible
+with known historical work; a present null or malformed marker is not absence.
+Unverified IO holds. Known pre-dispatch held work may have no mutation or browser
+lease. Queued/no-attempt assignments remain a typed unverified/stale hold, not an
+invented cancelled engine result.
+
+For a prior fill, the saved stamped fill must still match the immutable attempt,
+receipt triple, binding, source context and observed definition. Current facts,
+writing/files, installed reader metadata or browser state are not substituted for
+that history. Personal cancellation can therefore reconcile after current
+readiness drift while reporting cancelled. It neither validates fresh readiness
+nor constructs, attaches or reads a browser. Historical source/envelope/proof
+tampering still refuses.
+
+Cancellation evidence has `kind: 'native-assessment-cancellation'`,
+`reconciliation_kind: 'person-cancelled-native-fill'`, `prior_work_state`, and the
+actual `source_current_state`. Its `prior_attempts` digest binds all captured prior
+records sorted by nonce digest for the parent's compare-and-apply check.
+`result` remains exactly `{attempt_nonce: existing_nonce}`. `verified` is a
+derived reconciliation receipt with state cancelled and a `cancellation` object
+containing version/kind, raw request ID/digest, prior attempt digest and prior
+work state/digest. It carries the captured company scope and evidence digest;
+it contains no pretend new fill receipt or snapshot. The engine attempt, work,
+saved fill, observations and actual cancelled request remain byte-identical.
+
+The trusted recovery marker and callback API stay unchanged. The journal
+rederives the full tuple and verified digest through this actual-record branch.
+Cancelled projection checks current request/slot/marker correspondence again and
+returns the already-cancelled raw record unchanged; it never calls
+`finish_native` to manufacture cancellation. Only the reconciliation projection
+and existing sidecar result journal are written. Publication precedes actor
+release, and the parent closes only the exact reservation after success. Failed
+publication remains held without callback replay. Public person-plan additions
+for cancellation states/digests are owned by the public integration; the helper
+is not an agent operation or a new request issuer.
+
 ## Shared journal and local projection
 
 Only the trusted `CompanyWorkers.recover_result` path adds the internal result
@@ -112,9 +164,9 @@ ordinary/recovery callback retry, including on a restarted broker. There is no
 rollback claim across local projection and publication: a completed local record
 can coexist with a failed publication and a retained reservation.
 
-Native person cancellation and public recovery issuance are separate designs.
-This backend does not rewrite a filled attempt into cancelled, close unknown
-mutations, manufacture confirmation or grant any new work permission.
+This backend never rewrites a filled attempt into cancelled, closes unknown
+mutations, manufactures confirmation or grants new work permission. Ordinary
+finish and application cancellation/recovery behavior remain unchanged.
 
 ## Scoped local reads
 
@@ -162,3 +214,13 @@ and source-current checks remain regression targets.
 exercises genuine installed-reader drift, and preserves confirmed submitted
 history even when current reader metadata becomes unreadable. Its artifact-byte
 case proves the local decoder seam, not a native file-upload workflow.
+
+`test_assessment_cancellation.py` uses actual broker/queue/stock transport fixtures
+and real Followups personal cancellation with emulated process/typed native
+readback. It freezes known filled/held outcomes, drift before/after cancellation,
+immutable history, saved unresolved markers, malformed/FIFO proof, current
+resource and epoch guards, whole-tuple comparison, late projection changes,
+publisher failure/restart, old nonce history, and cancellation before stock ACK
+reconciliation of the same session. It forbids new browser construction, facts/
+file readiness checks and adapter metadata loading in cancellation capture. These
+are local pure contracts, not a new browser, file-upload or provider journey.

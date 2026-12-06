@@ -149,6 +149,7 @@ class CompanyWork:
                     or attempt.get('scope') != scope or attempt.get('dispatch_id') != scope['dispatch_id']
                     or attempt.get('nonce') != attempt_nonce or attempt.get('state') not in ('filled','submitted','held')):
                 raise Refused('COMPANY_RESULT_UNVERIFIED', 'No nonuncertain terminal native engine receipt matches this scope.')
+            priors = []
             for candidate in path.parent.glob('*.json'):
                 candidate = self._path(scope['dispatch_id'], 'attempts', candidate.name)
                 if not candidate.is_file():
@@ -159,7 +160,18 @@ class CompanyWork:
                         or not isinstance(prior.get('nonce'), str) or fingerprint(prior['nonce']) != candidate.stem
                         or prior.get('state') not in ('filled','submitted','held','cancelled')):
                     raise Refused('COMPANY_RESULT_UNVERIFIED', 'Unknown or in-flight mutation cannot be reconciled as terminal.')
+                priors.append(prior)
             evidence, work, entry = WorkRequestStore(self.root, reader=reader)._native_terminal(scope, attempt)
+            if evidence['kind'] == 'native-assessment-cancellation':
+                for prior in priors:
+                    previous = prior.get('work_receipt')
+                    if (prior['state'] not in ('filled','held','cancelled') or not isinstance(previous, dict)
+                            or previous.get('id') != scope['application_id'] or previous.get('state') != prior['state']
+                            or 'submission_snapshot' in prior
+                            or (isinstance(previous.get('native_receipt'), dict)
+                                and previous['native_receipt'].get('career_submit'))):
+                        raise Refused('COMPANY_RESULT_UNVERIFIED', 'Cancellation needs known nonuncertain prior work without a consumed final.')
+                evidence['prior_attempts'] = fingerprint(sorted(priors, key=lambda row:fingerprint(row['nonce'])))
             evidence.update(scope=fingerprint(scope), attempt=fingerprint(attempt),
                             settings=fingerprint(reader.json(self.root/'settings.json', {})), verified=fingerprint(work))
             verified = dict(work, company_scope=deepcopy(scope), agent_notes=[], opencli_commands=[],
