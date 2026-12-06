@@ -16,9 +16,10 @@ def main(argv=None, *, action_dispatcher=None):
     command.add_argument('request_id')
     command = commands.add_parser('company-work', help='Use the guarded engine within one owned company-agent assignment')
     command.add_argument('dispatch_id')
-    command.add_argument('--operation', choices=('engine','finish','receipt'), default='engine')
+    command.add_argument('--operation', choices=('engine','finish','receipt','observe','learning-preview','learning-publish','learning-inspect'), default='engine')
     command.add_argument('--attempt-nonce', default='initial')
     command.add_argument('--result-file', type=Path)
+    command.add_argument('--input-file', type=Path)
     command = commands.add_parser('cv-setup', help='Extract the chosen CV and confirm source-backed profile or strategy proposals')
     cv_commands = command.add_subparsers(dest='operation',required=True)
     for operation in ('tools','extract','suggest','guidance','select'):
@@ -185,7 +186,14 @@ def main(argv=None, *, action_dispatcher=None):
     if action == 'company-work':
         from company_work import run
         selected = args.pop('result_file')
-        args['result'] = json.loads(selected.read_text()) if selected else None
+        input_file = args.pop('input_file')
+        try:
+            if selected and args['operation'] != 'finish':
+                raise Refused('COMPANY_TOOL', 'Only finish accepts a result file.')
+            args['result'] = json.loads(selected.read_text()) if selected else None
+            args['payload'] = json.loads(input_file.read_text()) if input_file else None
+        except (OSError, ValueError) as error:
+            raise Refused('COMPANY_TOOL', 'Supply a readable JSON input or result file for the named operation.') from error
         print(json.dumps(run(root, **args),indent=2,ensure_ascii=False))
         return 0
     if action == 'followups':

@@ -157,31 +157,43 @@ def test_native_authentication_is_not_exposed_and_never_causes_an_action(native,
     assert len(transport.calls) == 1 and not reader.posts
 
 
-def test_real_public_source_and_notes_publication_keeps_engine_hold_and_owned_assignment(native, public_runtime):
+def test_real_public_source_and_notes_publication_keeps_engine_hold_and_owned_assignment(native, public_runtime, monkeypatch, capsys):
+    import career
+    import company_work
     workflow, browser, broker, did, reader, site, transport = native
+    monkeypatch.setattr(company_work, 'CompanyWork', lambda root, **kwargs: broker)
+    def command(operation, payload=None):
+        argv=['--home',str(workflow.root),'company-work',did,'--operation',operation]
+        if payload is not None:
+            path=workflow.root/'learning-input.json'
+            write_json(path,payload)
+            argv.extend(['--input-file',str(path)])
+        assert career.main(argv)==0
+        return json.loads(capsys.readouterr().out)
     first = held(native)
     scope = broker.workers.receipt(did)['scope']
     questions = {p.name: p.read_bytes() for p in (workflow.root / 'data/questions').glob('*.json')}
     assert questions, 'Publication must preserve a real existing engine stop.'
     before_request = CurrentRequests(workflow.root).read(scope['current_request_id'])
     owned = deepcopy(read_json(browser._path(browser.state['handle'])))
-    plan = broker.learning_preview(did, 'platform', patch_for_site(), expected_revision=adapter_learning.revision(site.parent, 'fixture'))
+    plan = command('learning-preview', dict(layer='platform',edit=patch_for_site(),
+        expected_revision=adapter_learning.revision(site.parent, 'fixture')))
     # The public fixture's namespace is selected from owned metadata, not caller routing.
     assert plan['site'] == 'fixture'
-    receipt = broker.learning_publish(did, plan)
+    receipt = command('learning-publish', plan)
     assert receipt['revision_after'] == adapter_learning.revision(site.parent, 'fixture')
     assert all((site / name).is_file() for name in plan['files'])
     knowledge = SiteAdapters(site.parent).describe('fixture', company='fixture-company', application='fixture-application')
     assert any(note['text'] == 'Use the learned detail command.\n' for note in knowledge['notes'])
     actual = SiteAdapters(site.parent, runner=dependency_run).invoke('fixture', 'detail')
     assert actual['result']['data'] == {'learned': True}
-    assert broker.learning_inspect(did, plan)['selected'] is True
+    assert command('learning-inspect', plan)['selected'] is True
     assert {p.name: p.read_bytes() for p in (workflow.root / 'data/questions').glob('*.json')} == questions
     assert CurrentRequests(workflow.root).read(scope['current_request_id']) == before_request
     assert read_json(browser._path(browser.state['handle'])) == owned
     second = broker.engine(did, attempt_nonce='intentional new attempt after local source learning')
     assert second['nonce'] != first['nonce'] and second['state'] == 'held'
-    assert broker.observe(did)['observation']['unknown']
+    assert command('observe')['observation']['unknown']
     assert broker.workers.receipt(did)['scope'] == scope
     assert len(transport.calls) == 1
     assert reader.command('eval', 'window.fixtureSubmits') == 0 and not reader.posts

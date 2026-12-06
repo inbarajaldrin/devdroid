@@ -4,10 +4,23 @@ A full company agent can observe an unsupported form, preview and publish local
 source/notes, inspect the actual publication, and intentionally try the guarded
 engine again. Learning does not mark an application complete, clear a question,
 register a browser command, install a dependency, grant a browser action or
-submit. Existing engine/finish receipt and nonce rules still apply. CLI options
-are an integration of these methods; the methods do not add command-line flags.
+submit. Existing engine/finish receipt and nonce rules still apply.
 
 ## Entrances
+
+The same owned assignment tool exposes observation and learning:
+
+```sh
+python career.py --home WORKSPACE company-work DISPATCH_ID --operation observe
+python career.py --home WORKSPACE company-work DISPATCH_ID --operation learning-preview --input-file edit.json
+python career.py --home WORKSPACE company-work DISPATCH_ID --operation learning-publish --input-file plan.json
+python career.py --home WORKSPACE company-work DISPATCH_ID --operation learning-inspect --input-file plan.json
+```
+
+`edit.json` contains exactly `layer`, `edit` and `expected_revision`, as in the
+Python call below. Save the returned complete plan as `plan.json` for publication
+or inspection. There is no caller-supplied site, browser context or grant.
+Observation accepts no input file. Only completion accepts `--result-file`.
 
 ```python
 observed = broker.observe(dispatch_id)  # {scope, observation: unchanged native page}

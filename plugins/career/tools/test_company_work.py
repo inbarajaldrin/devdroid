@@ -185,6 +185,28 @@ def test_actual_cli_uses_the_same_engine_and_exact_result_file(company,search,mo
     assert not workflow.browser.clicks
 
 
+@pytest.mark.parametrize('operation,payload',[
+    ('observe',{}),('engine',{}),('learning-preview',None),
+    ('learning-preview',{'layer':'platform','edit':{},'expected_revision':'x','site':'other'}),
+    ('learning-publish',[]),('learning-inspect','plan'),
+])
+def test_tool_input_shape_refuses_before_constructing_company_broker(tmp_path,monkeypatch,operation,payload):
+    import company_work
+    monkeypatch.setattr(company_work,'CompanyWork',lambda *args,**kwargs:pytest.fail('Invalid input must not create a broker.'))
+    with pytest.raises(Refused) as error:
+        run(tmp_path,'dispatch',operation=operation,payload=payload)
+    assert error.value.code=='COMPANY_TOOL'
+
+
+def test_cli_refuses_unreadable_json_and_wrong_result_operation(tmp_path):
+    import career
+    prefix=['--home',str(tmp_path),'company-work','dispatch','--operation','learning-preview']
+    path=tmp_path/'invalid.json';path.write_text('{')
+    for option in ('--input-file','--result-file'):
+        with pytest.raises(Refused) as error:career.main([*prefix,option,str(path)])
+        assert error.value.code=='COMPANY_TOOL'
+
+
 def test_finish_cannot_release_assignment_while_new_engine_attempt_is_running(company,search,monkeypatch):
     workflow=picked(search);broker,_=company
     _,did=dispatch(company,workflow)

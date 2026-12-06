@@ -329,7 +329,14 @@ class CompanyWork:
         return rows[0]
 
 
-def run(root, dispatch_id, *, operation='engine', attempt_nonce='initial', result=None, **dependencies):
+def run(root, dispatch_id, *, operation='engine', attempt_nonce='initial', result=None, payload=None, **dependencies):
+    if operation.startswith('learning-'):
+        if not isinstance(payload, dict) or result is not None:
+            raise Refused('COMPANY_TOOL', 'Supply the exact learning JSON input without a completion result.')
+        if operation == 'learning-preview' and set(payload) != {'layer','edit','expected_revision'}:
+            raise Refused('COMPANY_TOOL', 'Preview needs exactly layer, edit and expected_revision.')
+    elif payload is not None:
+        raise Refused('COMPANY_TOOL', 'Only learning operations accept a JSON input.')
     broker = CompanyWork(root, **dependencies)
     if operation == 'engine':
         return broker.engine(dispatch_id, attempt_nonce=attempt_nonce)
@@ -337,4 +344,12 @@ def run(root, dispatch_id, *, operation='engine', attempt_nonce='initial', resul
         return broker.finish(dispatch_id, result)
     if operation == 'receipt':
         return broker.workers.receipt(dispatch_id)
-    raise Refused('COMPANY_TOOL', 'Use engine, finish or receipt for this company assignment.')
+    if operation == 'observe':
+        return broker.observe(dispatch_id)
+    if operation == 'learning-preview':
+        return broker.learning_preview(dispatch_id, **payload)
+    if operation == 'learning-publish':
+        return broker.learning_publish(dispatch_id, payload)
+    if operation == 'learning-inspect':
+        return broker.learning_inspect(dispatch_id, payload)
+    raise Refused('COMPANY_TOOL', 'Use an engine, finish, receipt, observation or learning operation for this assignment.')
