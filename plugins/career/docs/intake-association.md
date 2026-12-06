@@ -143,3 +143,35 @@ fill or final browser effect. Native journey proof is coordinated separately.
 ```sh
 python -m pytest -q -ra tools/test_intake_association.py
 ```
+
+## Owned native journey fixture
+
+`tools/test_fresh_url_native.py` contains two serial cases. Each starts with a
+clean prepared home and explicitly configured interview choices. The caller
+forwards its saved tour URL through public intake, reads the discovery adapter's
+actual detail command, and personally associates the observed URL with an
+existing company. Today and final-preview requests then drive the default
+persistent company worker and the stock native browser engine. No posting is
+seeded or manually enriched.
+
+The fixture fulfills two synthetic HTTPS origins on its owned CDP target and
+blocks other requests. Its employer adapter declares the hashed existing
+`fixtures/native-reader.js`, which recognizes the fixture's positive receipt
+only after all application fields disappear. A POST or click alone is not a
+confirmation. The second case changes the actual URL after a fresh final request
+and requires `WRONG_APPLICATION` with no POST.
+
+Run only with the coordinated exclusive browser slot. Point
+`CAREER_TOUR_PROOF_DIR` outside pytest's managed temporary directory to retain
+actual API responses, work-request envelopes, company-session calls, adapter
+files, private application evidence and intercepted requests. Retain the exact
+test/helper, core and pinned dependency hashes before launching.
+
+```sh
+CAREER_TOUR_PROOF_DIR=/absolute/retained-proof \
+  python -m pytest -q -ra tools/test_fresh_url_native.py
+```
+
+Only the source HTTP, sign-in grants, notification transport and model/process
+boundaries are synthetic. These cases assert no employer authentication, live
+service, model-service or personal application effect.
