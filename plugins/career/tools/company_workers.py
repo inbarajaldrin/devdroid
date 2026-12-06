@@ -626,7 +626,8 @@ class CompanyWorkers:
             record.update(state={'filled': 'completed', 'submitted': 'completed'}.get(verified['state'], verified['state']),
                           result=deepcopy(result), work_receipt=verified, verified=True)
             # Journal owns Q6 and final projection; failing publication retains company ownership.
-            self._emit(record, 'result', result=result, work_receipt=verified)
+            metadata = {'recovery': {'version': 1, 'kind': 'actual-terminal'}} if recovery else {}
+            self._emit(record, 'result', result=result, work_receipt=verified, **metadata)
             if record['state'] != 'uncertain':
                 owner['active'] = None
                 write_json(self._file('companies', scope['company_key']), owner)

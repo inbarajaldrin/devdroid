@@ -182,6 +182,114 @@ class WorkRequestStore:
         state = 'completed' if work['state'] in ('filled', 'submitted') else work['state']
         return owner.finalize(raw, pid, state=state, receipt=work.get('native_receipt', work))
 
+    def _native_terminal(self, scope, attempt):
+        """Validate existing local terminal evidence; never bind or read a browser."""
+        from assessment_native import require, hexid
+        from integrations import Agents, OpenCLIBrowser
+        from workflow import digest
+        action, raw, native, entry, record = self._native_membership(scope['current_request_id'])
+        pid, binding = record['id'], record['binding']
+        require(action == scope['action'] and pid == scope['application_id'] and
+                all(scope[k] == binding[v] for k, v in (('company_key','company_key'),
+                    ('company_revision','company_revision'), ('site','adapter_site'))), 'COMPANY_SCOPE_STALE')
+        work = attempt.get('work_receipt')
+        require(isinstance(work, dict) and work.get('id') == pid and work.get('state') == attempt.get('state')
+                and work['state'] in ('filled','submitted','held'), 'COMPANY_RESULT_UNVERIFIED')
+        require(entry.get('state') in ('pending','completed','held'), 'COMPANY_RESULT_UNVERIFIED')
+        observed = read_json(native._path(pid, 'observations'))
+        if observed is not None:
+            require(isinstance(observed, dict) and type(observed.get('version')) is int and observed['version'] == 1
+                    and observed.get('assessment_id') == pid and observed.get('binding_digest') == record['binding_digest'],
+                    'COMPANY_RESULT_UNVERIFIED')
+            require('io' not in observed or (isinstance(observed['io'], dict)
+                    and observed['io'].get('state') == 'verified'), 'COMPANY_RESULT_UNVERIFIED')
+        plan = native.followups.plan(entry['plan_id'])
+        assistance = native.followups.read_assessment_record(pid)
+        source = assistance['source']
+        cached = read_json(native.followups._path('observations', digest([source['account'], source['message_id']])+'.json'))
+        if cached is not None:
+            native.followups._saved_source(cached)
+            require((cached['account'], cached['message_id']) == (source['account'], source['message_id']),
+                    'COMPANY_RESULT_UNVERIFIED')
+        latest = read_json(native.followups._path('latest.json'), {})
+        require(isinstance(latest, dict), 'COMPANY_RESULT_UNVERIFIED')
+        latest_raw = latest.get(native.followups._request_slot(plan))
+        try:
+            native.read(pid)
+            source_state = 'current'
+        except Refused as error:
+            if error.code != 'FOLLOWUP_STALE': raise
+            source_state = 'stale'
+        snapshot = None
+        if work['state'] == 'filled':
+            require(action == 'fill' and entry['state'] == 'pending', 'COMPANY_RESULT_UNVERIFIED')
+            native.pending(raw, pid, action='fill')
+            snapshot = native.snapshot(pid)  # Fresh local facts/files; no BrowserOwner/native IO.
+            require(snapshot == attempt.get('snapshot') and work.get('native_receipt') == dict(
+                assessment_id=pid, snapshot_digest=snapshot['digest'], browser=snapshot['browser']), 'COMPANY_RESULT_STALE')
+        elif work['state'] == 'submitted':
+            receipt = work.get('native_receipt')
+            intent = entry.get('intent')
+            require(action == 'submit' and entry['state'] == 'completed' and entry.get('execution_started_at')
+                    and isinstance(intent, dict) and intent.get('request_id') == raw and intent.get('attempted_at')
+                    and isinstance(receipt, dict) and receipt.get('career_submit') is True
+                    and receipt.get('click_method') == 'guarded-dom' and hexid(receipt.get('nonce'), 64)
+                    and entry.get('receipt') == receipt and attempt.get('submission_snapshot') == receipt,
+                    'COMPANY_RESULT_UNVERIFIED')
+            snapshot = native.fill(pid)
+            require(entry.get('execution') == snapshot and isinstance(observed, dict)
+                    and observed.get('final_request_id') == raw and observed.get('final_receipt') == receipt,
+                    'COMPANY_RESULT_UNVERIFIED')
+        else:
+            require(entry['state'] == 'pending' and not entry.get('execution_started_at')
+                    and not entry.get('claimed_at') and not entry.get('intent')
+                    and not (observed or {}).get('final_receipt'), 'COMPANY_RESULT_UNVERIFIED')
+        if snapshot is not None:
+            require(isinstance(observed, dict) and observed.get('definition') == snapshot.get('definition')
+                    and snapshot.get('binding_digest') == record['binding_digest']
+                    and snapshot.get('assistance_digest') == record['assistance_digest']
+                    and snapshot.get('context_digest') == binding['context_digest'], 'COMPANY_RESULT_UNVERIFIED')
+            lease = snapshot.get('browser')
+            require(isinstance(lease, dict) and isinstance(lease.get('handle'), str), 'ASSESSMENT_BROWSER_CHANGED')
+            # Reuse the component's private-lease validator; construction performs no native IO.
+            browser = OpenCLIBrowser({}, root=self.root)
+            private = Agents._private_path(self.root, '.private/browser/' + lease['handle'] + '.json')
+            browser.state = read_json(private)
+            require(isinstance(browser.state, dict), 'ASSESSMENT_BROWSER_CHANGED')
+            from assessment_native import NativeAssessments
+            require(NativeAssessments(self.root, browser=browser)._owner(record) == lease, 'ASSESSMENT_BROWSER_CHANGED')
+        evidence = dict(version=1, kind='native-assessment-terminal', request=digest(entry), plan=digest(plan),
+            binding=digest(record), assistance=digest(assistance), current_source=digest(cached),
+            observation=digest(observed), snapshot=digest(snapshot), source_current_state=source_state,
+            facts=(snapshot or {}).get('facts_digest'), files=digest((snapshot or {}).get('files')),
+            latest_request=scope['current_request_id'] if latest_raw == raw else None, latest_raw=digest(latest_raw))
+        return evidence, deepcopy(work), entry
+
+    def project_recovered(self, scope, work, result):
+        """Closed local projection after the broker re-verifies its recovery tuple."""
+        from assessment_native import require, hexid
+        action, raw, native, entry, record = self._native_membership(scope['current_request_id'])
+        pid = record['id']
+        owned = self.owned(scope['current_request_id'], pid, action)
+        require(pid == scope['application_id'] and action == scope['action'] and work.get('company_scope') == scope
+                and all(owned[k] == scope[k] for k in ('company_key','company_revision','site'))
+                and work.get('id') == pid and isinstance(result, dict) and set(result) == {'attempt_nonce'}
+                and isinstance(result['attempt_nonce'], str) and hexid(work.get('recovery_evidence_digest'), 64),
+                'COMPANY_RESULT_UNVERIFIED')
+        if work['state'] == 'submitted':
+            require(entry['state'] == 'completed' and entry.get('execution_started_at')
+                    and entry.get('receipt') == work.get('native_receipt'), 'COMPANY_RESULT_UNVERIFIED')
+            return entry
+        require(work['state'] in ('filled','held') and entry['state'] == 'pending'
+                and not entry.get('execution_started_at') and not entry.get('claimed_at'), 'COMPANY_RESULT_UNVERIFIED')
+        if work['state'] == 'filled':
+            native.pending(raw, pid, action='fill')
+            snapshot = native.snapshot(pid)
+            require(work.get('native_receipt') == dict(assessment_id=pid, snapshot_digest=snapshot['digest'],
+                    browser=snapshot['browser']), 'COMPANY_RESULT_STALE')
+        return native.followups.finish_native(raw, pid,
+            state='completed' if work['state'] == 'filled' else 'held', receipt=work.get('native_receipt', work))
+
     def freeze_uncertain(self, request_id, pid, work):
         from assessment_native import NativeAssessments
         native = _native_id(request_id)

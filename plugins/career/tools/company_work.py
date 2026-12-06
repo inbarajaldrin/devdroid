@@ -104,16 +104,69 @@ class CompanyWork:
         if event['event'] == 'result':
             work = deepcopy(event['work_receipt'])
             directory = self.requests.execution_directory(scope['current_request_id'])
-            write_json(directory/'applications'/(scope['application_id']+'.json'), work)
-            if self.requests.kind(scope['current_request_id']) == 'assessment':
-                self.requests.project(scope['current_request_id'], scope['application_id'], work,
-                                      browser=self.owner(scope).browser)
+            native = self.requests.kind(scope['current_request_id']) == 'assessment'
+            recovered = native and event.get('recovery') == {'version': 1, 'kind': 'actual-terminal'}
+            if not recovered:
+                write_json(directory/'applications'/(scope['application_id']+'.json'), work)
+            if native:
+                if recovered:
+                    evidence, result, verified, _ = self.assessment_recovery_evidence(
+                        scope, attempt_nonce=event['result']['attempt_nonce'])
+                    if (result != event['result'] or verified != work
+                            or work.get('recovery_evidence_digest') != fingerprint(evidence)):
+                        raise Refused('COMPANY_RESULT_STALE', 'Recovery evidence changed before local result projection.')
+                    self.requests.project_recovered(scope, work, result)
+                    write_json(directory/'applications'/(scope['application_id']+'.json'), work)
+                else:
+                    self.requests.project(scope['current_request_id'], scope['application_id'], work,
+                                          browser=self.owner(scope).browser)
             else:
                 from work_requests import _finish_pending
                 _finish_pending(self.requests, scope['current_request_id'], scope['application_id'],
                     'completed' if work['state'] in ('filled','submitted','completed') else work['state'])
         if self.publisher:
             self.publisher(deepcopy(event))
+
+    def assessment_recovery_evidence(self, scope, *, attempt_nonce):
+        """Capture actual native terminal data for the parent's person/CAS verifier.
+
+        The parent owns the attempt gate, active epoch and person authorization.
+        This method never enters CompanyWorkers or performs native browser IO.
+        """
+        if (not isinstance(scope, dict) or set(scope) != {'dispatch_id','current_request_id',
+                'application_id','action','company_key','company_revision','site','selection'}
+                or self.requests.kind(scope['current_request_id']) != 'assessment'):
+            raise Refused('COMPANY_RESULT_UNVERIFIED', 'Use the exact saved native assessment scope.')
+        try:
+            self.reservation(scope)
+            path = self._attempt(scope['dispatch_id'], attempt_nonce)
+            if read_json(self._path(scope['dispatch_id'], 'latest.json')) != {'nonce':attempt_nonce}:
+                raise Refused('COMPANY_RESULT_STALE', 'Recovery needs the latest actual engine attempt.')
+            attempt = read_json(path)
+            if (not isinstance(attempt, dict) or type(attempt.get('version')) is not int or attempt['version'] != 1
+                    or attempt.get('scope') != scope or attempt.get('dispatch_id') != scope['dispatch_id']
+                    or attempt.get('nonce') != attempt_nonce or attempt.get('state') not in ('filled','submitted','held')):
+                raise Refused('COMPANY_RESULT_UNVERIFIED', 'No nonuncertain terminal native engine receipt matches this scope.')
+            for candidate in path.parent.glob('*.json'):
+                candidate = self._path(scope['dispatch_id'], 'attempts', candidate.name)
+                if not candidate.is_file():
+                    raise Refused('COMPANY_RESULT_UNVERIFIED', 'Terminal evidence must be a regular owned receipt file.')
+                prior = read_json(candidate)
+                if (not isinstance(prior, dict) or type(prior.get('version')) is not int or prior['version'] != 1
+                        or prior.get('scope') != scope or prior.get('dispatch_id') != scope['dispatch_id']
+                        or not isinstance(prior.get('nonce'), str) or fingerprint(prior['nonce']) != candidate.stem
+                        or prior.get('state') not in ('filled','submitted','held','cancelled')):
+                    raise Refused('COMPANY_RESULT_UNVERIFIED', 'Unknown or in-flight mutation cannot be reconciled as terminal.')
+            evidence, work, entry = self.requests._native_terminal(scope, attempt)
+            evidence.update(scope=fingerprint(scope), attempt=fingerprint(attempt),
+                            settings=fingerprint(read_json(self.root/'settings.json', {})), verified=fingerprint(work))
+            verified = dict(work, company_scope=deepcopy(scope), agent_notes=[], opencli_commands=[],
+                            recovery_evidence_digest=fingerprint(evidence))
+            return evidence, {'attempt_nonce':attempt_nonce}, verified, entry
+        except Refused:
+            raise
+        except (OSError, ValueError, TypeError, KeyError):
+            raise Refused('COMPANY_RESULT_UNVERIFIED', 'Inspect unreadable or malformed local terminal evidence without replaying.') from None
 
     def engine(self, dispatch_id, *, attempt_nonce='initial', cancel_event=None, assessment_answers=None):
         answers_digest = None
