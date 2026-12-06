@@ -1461,35 +1461,17 @@ class OpenCLIBrowser:
         return self._submission_guard(name, approved, dry_run=False, context=context)
 
     def _submission_guard(self, name, approved, *, dry_run, context=None):
-        from current_requests import CurrentRequests
-        from workflow import Workflow
-        owner = requests = None
-        if not dry_run or context is not None:
-            if not isinstance(context, dict):
-                raise Refused('CURRENT_REQUEST_REQUIRED', 'Only the current exact application request can submit.')
-            pid, request_id = context.get('posting_id'), context.get('current_request_id')
-            if not pid or (self.state or {}).get('posting_id') != pid:
-                raise Refused('APPLICATION_CONTEXT', 'The request must own this application browser context.')
-            owner = Workflow(self.root, browser=self, posting_id=pid)
-            requests = CurrentRequests(self.root)
-            requests.validate(owner, request_id, pid, state='pending' if dry_run else 'claimed')
-            if context != owner.submit_context(pid, request_id):
-                raise Refused('STALE_REQUEST', 'The authorized browser, answers, review or material changed.')
-            if not dry_run:
-                intent = read_json(owner.adir(pid) / 'submit-intent.json', {})
-                if intent.get('current_request_id') != request_id or not intent.get('attempted_at'):
-                    raise Refused('CURRENT_REQUEST_REQUIRED', 'The engine must record this exact attempt before submission.')
+        from native_final import resolve_final
+        final = resolve_final(self, context, dry_run=dry_run)
+        if final is not None:
+            final.validate_context()
         if not dry_run and self.state and self.state.get('guest_probe'):
             raise Refused('PROBE_ONLY', 'Guest probes can fill and inspect; submission is disabled.')
         if approved is None:
             raise Refused("GATE", "Submission requires the approved rows, not just a button name.")
         rows, prefix, url, contract = approved
-        if owner is not None:
-            saved = owner.fill(pid)['steps'][-1]
-            if (rows, prefix, url, contract) != (saved['rows'], saved.get('prefix'), saved['url'], saved):
-                raise Refused('STALE_REQUEST', 'The guarded comparison must use the exact current application rows and terms.')
-            from saved_file_fields import verify_rows
-            verify_rows(owner,owner.record(pid),self,owner.fill(pid)['rows'])
+        if final is not None:
+            final.validate_approved(approved)
         if dry_run and any((row.get('write') or {}).get('command')=='inspect-choice' for row in rows):
             self.read(refresh_choices=True)
         if name != (contract.get("submit_control") or {}).get("name"):
@@ -1513,21 +1495,13 @@ class OpenCLIBrowser:
                 if stage!='dispatch' or len(argv)<8 or argv[6]!='eval':return
                 if not view.state.get('guest_probe'):
                     view.display_diagnostic()
-                if requests is not None:
-                    requests.validate(owner,request_id,pid,state='pending' if dry_run else 'claimed')
-                    missing=owner.gate(pid,attempt_request=request_id if not dry_run else None)
-                    if missing:raise Refused('GATE','; '.join(missing))
-                    if not dry_run:requests.begin_action(owner,request_id,pid,browser=lease)
+                if final is not None:
+                    final.before_dispatch(lease)
             view,lease=self._lease_view(final_boundary)
             if context is not None and lease!=context['browser']:
                 raise Refused('STALE_REQUEST','The final native route differs from the current application request.')
-            if requests is not None:
-                requests.validate(owner, request_id, pid, state='pending' if dry_run else 'claimed')
-                filled=owner.fill(pid)
-                owner.application_schema(owner.record(pid),url,saved=filled.get('schema'),compare=True,definition_url=filled['url'])
-                requests.validate(owner, request_id, pid, state='pending' if dry_run else 'claimed')
-                missing=owner.gate(pid,attempt_request=request_id if not dry_run else None)
-                if missing: raise Refused('GATE','; '.join(missing))
+            if final is not None:
+                final.pre_execute(url)
             return view._command('eval', expression)
         receipt = execute(None, context=context) if dry_run else self._adapter('submit', execute, context=context)
         if dry_run and isinstance(receipt, dict) and receipt.get("career_preflight") is True and receipt.get("nonce") == payload["nonce"]:
