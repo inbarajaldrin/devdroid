@@ -244,3 +244,145 @@ def test_nonregular_or_malformed_projection_state_is_a_typed_hold(native):
     ledger=native['system'].adir('job-one')/'materials/stage-projections.json';ledger.write_text('not json')
     result=prepare(native)
     assert result['state']=='held' and result['holds'][0]['code']=='SOURCE_STAGE_PROJECTION'
+
+
+@pytest.mark.parametrize('policy',[{'enabled':True},{'enabled':True,'reject_names':['Unrelated.pdf']}])
+def test_enabled_policy_verifies_and_reuses_the_same_owned_object(native,policy):
+    settings=read_json(native['system'].root/'settings.json')
+    settings['application_materials']['policies']={'resume':policy}
+    write_json(native['system'].root/'settings.json',settings)
+    first=dispatched(native);record=native['system'].record('job-one');entry=first['files']['resume']
+    assert M.verify(native['system'],record,first,roles=['resume'])
+    before=Path(entry['path']).stat();fingerprint=M.stage_fingerprint(native['system'],record,'resume')
+    second=dispatched(native);new=second['files']['resume'];after=Path(new['path']).stat()
+    assert new['path']==entry['path'] and new['policy_digest']==entry['policy_digest']
+    assert (before.st_ino,before.st_mode,before.st_mtime_ns,before.st_ctime_ns)==(after.st_ino,after.st_mode,after.st_mtime_ns,after.st_ctime_ns)
+    assert [effect['op'] for effect in new['stage_context']['evidence']['plan']['effects']]==['mkdir']
+    assert M.verify(native['system'],native['system'].record('job-one'),second,roles=['resume'])
+    assert M.stage_fingerprint(native['system'],native['system'].record('job-one'),'resume')['projection']['revision']==fingerprint['projection']['revision']+1
+
+
+def test_a_new_allowed_policy_can_reprepare_an_owned_stage_object(native):
+    first=dispatched(native);old=first['files']['resume']
+    settings=read_json(native['system'].root/'settings.json')
+    settings['application_materials']['policies']={'resume':{'enabled':True}}
+    write_json(native['system'].root/'settings.json',settings)
+    second=dispatched(native)
+    assert second['files']['resume']['path']==old['path']
+    assert second['files']['resume']['policy_digest']==old['policy_digest']
+    assert M.verify(native['system'],native['system'].record('job-one'),second,roles=['resume'])
+
+
+def test_historical_alias_does_not_require_an_unread_original_for_owned_same_path(native):
+    first=dispatched(native);old=first['files']['resume'];native['source'].unlink()
+    settings=read_json(native['system'].root/'settings.json')
+    settings['application_materials']['resume']['inputs'].pop('resume_arg')
+    settings['application_materials']['policies']={'resume':{'enabled':True}}
+    write_json(native['system'].root/'settings.json',settings)
+    second=dispatched(native)
+    assert second['files']['resume']['path']==old['path']
+    assert second['files']['resume']['stage_context']['evidence']['plan']['effects']==[]
+    assert M.verify(native['system'],native['system'].record('job-one'),second,roles=['resume'])
+
+
+@pytest.mark.parametrize('constraint',['name','distinct'])
+def test_stage_owned_alias_support_does_not_waive_material_constraints(native,constraint):
+    policy={'enabled':True}
+    if constraint=='name':policy['reject_names']=['Fixture_Person_CV_Example_Company.pdf']
+    else:
+        policy['distinct_from']=['resume_source']
+        rec=native['system'].record('job-one');rec.setdefault('materials',{})['resume_source']=str(native['source']);native['system'].save(rec)
+    settings=read_json(native['system'].root/'settings.json');settings['application_materials']['policies']={'resume':policy}
+    write_json(native['system'].root/'settings.json',settings)
+    result=prepare(native)
+    assert result['state']=='held' and result['holds'][0]['code']=='MATERIAL_POLICY'
+
+
+def test_final_owned_object_read_cannot_hide_a_source_change(native,monkeypatch):
+    dispatched(native);record=native['system'].record('job-one');original=M._OwnedStageProjection._owned;changed=[]
+    def drift(self,row):
+        if self.readonly and not changed:native['source'].write_bytes(NEW);changed.append(True)
+        return original(self,row)
+    monkeypatch.setattr(M._OwnedStageProjection,'_owned',drift)
+    with pytest.raises(Refused) as error:M.stage_fingerprint(native['system'],record,'resume')
+    assert changed and error.value.code=='SOURCE_STAGE_CHANGED'
+
+
+@pytest.mark.parametrize('when', ['subdirectory-after-link', 'target-before-receipt'])
+def test_publication_named_object_drift_must_hold_before_committing_ready_metadata(native, monkeypatch, when):
+    target_box = {}
+    mutated = []
+    original_publish = M._publish
+
+    def published(parent, attempt, role, policy_digest, name, data, **kwargs):
+        target_box['path'] = parent / 'prepared' / role / policy_digest / M._sha(data) / name
+        target_box['data'] = data
+        return original_publish(parent, attempt, role, policy_digest, name, data, **kwargs)
+    monkeypatch.setattr(M, '_publish', published)
+    if when == 'subdirectory-after-link':
+        link = os.link
+
+        def linked(*args, **kwargs):
+            result = link(*args, **kwargs)
+            if kwargs.get('dst_dir_fd') is not None and (not mutated):
+                path = target_box['path']
+                retained = path.parent.with_name(path.parent.name + '-retained')
+                path.parent.rename(retained)
+                path.parent.mkdir()
+                path.write_bytes(target_box['data'])
+                os.chmod(path, 384)
+                mutated.append(path)
+            return result
+        monkeypatch.setattr(os, 'link', linked)
+    else:
+        write_object = M._write_stage_object
+
+        def changed(directory, body, root):
+            path = Path(body['object']['path'])
+            path.rename(path.with_name(path.name + '.retained'))
+            path.write_bytes(target_box['data'])
+            os.chmod(path, 384)
+            mutated.append(path)
+            return write_object(directory, body, root)
+        monkeypatch.setattr(M, '_write_stage_object', changed)
+    result = prepare(native)
+    assert mutated
+    if result['state'] == 'held':
+        assert not result['files']
+        return
+    entry = result['files']['resume']
+    metadata = entry['stage_context']['object_receipt']['file']['metadata']
+    actual = Path(entry['path']).stat()
+    assert stat.S_IMODE(actual.st_mode) == 384 and metadata['mode'] == 416
+    print('FALSE_READY_STAGE_METADATA', when, {'path': entry['path'], 'actual_mode': stat.S_IMODE(actual.st_mode), 'claimed_mode': metadata['mode']})
+    assert False, 'Stage preparation committed ready/projection metadata for a replaced named output or ancestor'
+
+
+def test_saved_stage_fingerprint_rechecks_negative_source_under_destination_directory(native):
+    system = native['system']
+    world = native['world']
+    name = 'Fixture_Person_CV_Example_Company.pdf'
+    world['admit']('base/cv/' + name, PDF)
+    world['owner']()
+    settings = read_json(system.root / 'settings.json')
+    settings['application_materials']['source_policy'] = copy.deepcopy(world['policy'])
+    settings['application_materials']['resume']['inputs'].pop('resume_arg')
+    write_json(system.root / 'settings.json', settings)
+    original = ADIR + '/fresh-original.pdf'
+    rec = system.record('job-one')
+    rec['materials'] = {'resume_pdf': '/career/base/cv/' + name, 'resume_source': original}
+    system.save(rec)
+    prepared = dispatched(native)
+    record = system.record('job-one')
+    lookups = prepared['files']['resume']['stage_context']['evidence']['lookups']
+    assert lookups[original]['lookup']['kind'] == 'absent'
+    assert original != prepared['files']['resume']['stage_context']['projection_after']['virtual_destination']
+    M.stage_fingerprint(system, record, 'resume')
+    injected = system.adir('job-one') / 'fresh-original.pdf'
+    injected.write_bytes(PDF)
+    owner = world['owner']()
+    binding, index, _, _ = owner._load()
+    with pytest.raises(Refused):
+        owner._lookup(binding, index, original)
+    with pytest.raises(Refused):
+        M.stage_fingerprint(system, record, 'resume')

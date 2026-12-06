@@ -59,6 +59,9 @@ copied atime. Atime is historical publication metadata, not a perpetual freshnes
 key. Stable mode/mtime/flags and source identity remain guarded. No mutable
 existing object is decorated. Link-no-replace collisions verify bytes/metadata
 or hold. Named temporary/target checks bind publication to its held inode.
+The publisher retains that inode's FD and its exact named parent association
+through origin-receipt creation and projection commit. Replacing the target or
+any ancestor cannot produce a ready receipt for a different lexical object.
 
 Projection state is in the existing application's material receipt area,
 protected by an advisory lock and whole-ledger CAS. Writes use held directory
@@ -92,6 +95,16 @@ transaction itself changed. Before-decision identity is computed before adding
 publication references, avoiding policy/projection cycles. Status/history-only
 changes do not enter the semantic record; actual VM material reads drive its
 projection. Source byte/alias drift holds without applying or copying anything.
+Consumed sources and negative observations inside the application directory
+remain guarded; only the exact owned output supersedes its own earlier state.
+Source checks run again after owned-object and projection reads.
+
+Material exclusion checks obtain historical aliases from the same validated
+immutable object/origin receipt and exact projection relation. They do not
+whitelist the source-stage origin or require an old decision to match a new
+choice. Original copy-source identity remains distinct from current decision
+freshness: editing/removing an unread original does not invalidate that object's
+historical lineage, while current BoundStage/verifier reads retain their guards.
 
 Parent Workflow.material_digest must explicitly call this helper for source-stage
 choices before claiming fill/current-request freshness. That bridge is outside

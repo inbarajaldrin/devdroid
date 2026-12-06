@@ -730,6 +730,7 @@ class BoundStage:
     def __init__(self,owner,record,operation,inputs,projection):
         self.owner=owner;self.record=copy.deepcopy(record);self.operation=operation;self.inputs=copy.deepcopy(inputs)
         self.projection=projection;self.files={};self.lookups={};self.observations=[];self._evidence=None;self._closed=True
+        self._published=None;self._committed_destination=None
 
     @property
     def evidence(self):return copy.deepcopy(self._evidence)
@@ -739,6 +740,7 @@ class BoundStage:
             self.projection.enter(self.owner);self._closed=False;self._capture();return self
         except BaseException:self.__exit__(None,None,None);raise
     def __exit__(self,*unused):
+        if self._published is not None:os.close(self._published['fd']);self._published=None
         for value in self.files.values():value.close()
         self.files.clear();self.projection.close();self._closed=True
 
@@ -862,9 +864,21 @@ class BoundStage:
         if self._closed:_fail('Stage capability is closed.','SOURCE_STAGE_CHANGED')
         if self.owner._load()[3]!=self.identity:_fail('The source stage policy or binding changed.','SOURCE_STAGE_CHANGED')
         self.projection.guard()
+        if self._published is not None:
+            published=self._published;held=os.fstat(published['fd'])
+            directory=self.owner._root.directory(str(PurePosixPath(published['path']).parent))
+            try:
+                parent=os.fstat(directory)
+                named=os.stat(PurePosixPath(published['path']).name,dir_fd=directory,follow_symlinks=False)
+            finally:os.close(directory)
+            if ((parent.st_dev,parent.st_ino)!=published['parent'] or
+                    _NativeStageFile._stable(held)!=published['stable'] or
+                    _NativeStageFile._stable(named)!=published['stable']):
+                _fail('The published stage object or its named parent changed.','SOURCE_STAGE_CHANGED')
         for file in self.files.values():file.guard()
         for path,result in self.lookups.items():
             if 'entry' in result:continue
+            if path==self._committed_destination:continue
             fresh=self.projection.observe(path)
             if fresh is None:fresh=self.owner._lookup(self.binding,self.index,path)
             if fresh!=result:_fail('A stage destination or negative observation changed.','SOURCE_STAGE_CHANGED')
@@ -876,6 +890,22 @@ class BoundStage:
                     return self.lookups[path]
                 fresh=self.owner._glob(self.binding,self.index,request['path'],request['pattern'],entry_reader=cached)
                 if fresh!=observation['result']:_fail('Stage glob order changed.','SOURCE_STAGE_CHANGED')
+
+    def retain_publication(self,fd,path,parent):
+        """Retain the verified inode after temporary-link cleanup, until commit."""
+        if self._published is not None:_fail('A stage transaction already retained its publication.','SOURCE_STAGE_RECEIPT')
+        held=os.dup(fd)
+        self._published=dict(fd=held,path=_relative(path),parent=parent,stable=_NativeStageFile._stable(os.fstat(held)))
+        self.guard()
+
+    def commit_projection(self,object_reference,digest):
+        self.guard()
+        after=self.projection.commit(object_reference,digest)
+        # Only this successful owned CAS supersedes the exact output's prior
+        # absence. Other consumed negatives remain live through the last guard.
+        self._committed_destination=self.destination
+        self.guard()
+        return after
 
     def publication(self):
         self.guard();effects=self.plan['effects'];copies=[row for row in effects if row['op']=='copy2']

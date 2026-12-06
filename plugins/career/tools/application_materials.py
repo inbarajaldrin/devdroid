@@ -161,6 +161,8 @@ def _source_alias(root, role, path, rec):
     if prepared.get('source_origin') == SOURCE_POLICY_ORIGIN:
         entry = _source_copy_entry(root,rec,role,prepared,path.parents[5])
         return _recorded_source(entry['source_path']), entry['source_sha256']
+    if prepared.get('source_origin') == SOURCE_STAGE_ORIGIN:
+        return _stage_origin_alias(root,rec,role,prepared,path)
     allowed = {'record.materials.'+role+'_pdf','choices.'+role+'.source',
                'settings.application_materials.'+role+'.source'} | ({'settings.resume_pdf'} if role=='resume' else set())
     if prepared.get('source_origin') not in allowed or prepared.get('source_sha256') != prepared['sha256']:
@@ -536,6 +538,7 @@ def _publish(parent, attempt, role, policy_digest, name, data,*,stage=None):
         verify()
         return target
     fd, temporary = tempfile.mkstemp(dir=attempt, prefix='.publish-')
+    published_fd=None;published_parent=None;linked=False
     try:
         with os.fdopen(fd, 'w+b',closefd=False) as stream:
             stream.write(data)
@@ -554,6 +557,7 @@ def _publish(parent, attempt, role, policy_digest, name, data,*,stage=None):
             source_dir=root.directory(str(Path(temporary).parent.relative_to(root.path)))
             target_dir=root.directory(str(target.parent.relative_to(root.path)))
             try:
+                parent_stat=os.fstat(target_dir);published_parent=(parent_stat.st_dev,parent_stat.st_ino)
                 expected=os.fstat(fd);named=os.stat(Path(temporary).name,dir_fd=source_dir,follow_symlinks=False)
                 if (expected.st_dev,expected.st_ino)!=(named.st_dev,named.st_ino):raise Refused('MATERIAL_CHANGED','The new stage FD lost its temporary name.')
                 stage.guard()
@@ -573,10 +577,12 @@ def _publish(parent, attempt, role, policy_digest, name, data,*,stage=None):
                             chunks.append(block)
                         if b''.join(chunks)!=data:raise Refused('MATERIAL_COLLISION','Existing stage bytes differ.')
                         expected=os.fstat(existing)
+                        published_fd=os.dup(existing)
                     finally:os.close(existing)
                 named=os.stat(target.name,dir_fd=target_dir,follow_symlinks=False)
                 if (named.st_dev,named.st_ino)!=(expected.st_dev,expected.st_ino):raise Refused('MATERIAL_CHANGED','Published stage name differs from its held inode.')
                 stage.guard()
+                linked=True
             finally:os.close(source_dir);os.close(target_dir)
     finally:
         try:
@@ -590,7 +596,12 @@ def _publish(parent, attempt, role, policy_digest, name, data,*,stage=None):
                     if named is not None and (named.st_dev,named.st_ino)==(held.st_dev,held.st_ino):
                         os.unlink(Path(temporary).name,dir_fd=directory)
                 finally:os.close(directory)
-        finally:os.close(fd)
+            if stage is not None and linked:
+                stage.retain_publication(fd if published_fd is None else published_fd,
+                    str(target.relative_to(stage.owner._root.path)),published_parent)
+        finally:
+            if published_fd is not None:os.close(published_fd)
+            os.close(fd)
     return target
 
 
@@ -910,6 +921,95 @@ _STAGE_MARKER = object()
 SOURCE_STAGE_ORIGIN = 'settings.application_materials.source_stage'
 
 
+def _owned_stage_object(root,pid,role,relative,app,row):
+    reference=row.get('object')
+    if not isinstance(reference,dict):raise Refused('SOURCE_STAGE_UNPREPARED','A no-copy destination needs its actual owned immutable object.')
+    path=reference.get('receipt')
+    if not isinstance(path,str) or not path.startswith(relative+'/materials/'):
+        raise Refused('SOURCE_STAGE_PROJECTION','The immutable origin receipt belongs to this application.')
+    raw,_=root.read(path)
+    if _sha(raw)!=reference.get('receipt_sha256'):raise Refused('SOURCE_STAGE_CHANGED','The immutable origin receipt changed.')
+    try:receipt=json.loads(raw)
+    except ValueError as error:raise Refused('SOURCE_STAGE_PROJECTION','The owned object receipt is malformed.') from error
+    if not isinstance(receipt,dict) or not isinstance(receipt.get('object'),dict):
+        raise Refused('SOURCE_STAGE_PROJECTION','The owned object receipt needs exact file data.')
+    obj=receipt['object']
+    if (receipt.get('version')!=1 or receipt.get('application_id')!=pid or receipt.get('role')!=role or
+            receipt.get('virtual_destination')!=row.get('virtual_destination') or obj!=reference.get('file') or
+            _digest(receipt.get('policy'))!=obj.get('policy_digest')):
+        raise Refused('SOURCE_STAGE_PROJECTION','The projection does not match its durable immutable origin.')
+    target=Path(obj.get('path',''))
+    expected=app/'materials/prepared'/role/obj.get('policy_digest','')/obj.get('sha256','')/obj.get('name','')
+    if target!=expected or Path(obj.get('name','')).name!=obj.get('name'):
+        raise Refused('SOURCE_STAGE_PROJECTION','An immutable object has no canonical identity path.')
+    logical=str(target.relative_to(root.path));data,proof=root.read(logical);node=root.node(logical)
+    metadata=obj.get('metadata',{})
+    if (_sha(data)!=obj.get('sha256') or len(data)!=obj.get('size') or
+            (stat.S_IMODE(node.st_mode),node.st_mtime_ns,getattr(node,'st_flags',None))!=
+            (metadata.get('mode'),metadata.get('mtime_ns'),metadata.get('flags'))):
+        raise Refused('SOURCE_STAGE_CHANGED','The owned stage object bytes or stable metadata changed.')
+    return obj,logical,proof
+
+
+def _stage_ledger(root,path,pid):
+    try:raw,_=root.read(path)
+    except Refused:
+        try:root.node(path)
+        except FileNotFoundError:return dict(version=1,application_id=pid,entries={}),None
+        raise
+    try:value=json.loads(raw)
+    except ValueError as error:raise Refused('SOURCE_STAGE_PROJECTION','The projection ledger is not JSON.') from error
+    if (not isinstance(value,dict) or set(value)!={'version','application_id','entries'} or
+            type(value['version']) is not int or value['version']!=1 or value['application_id']!=pid or
+            not isinstance(value['entries'],dict)):
+        raise Refused('SOURCE_STAGE_PROJECTION','The stage projection ledger is malformed.')
+    for row in value['entries'].values():
+        if (not isinstance(row,dict) or set(row)!={'version','application_id','role','virtual_directory','virtual_destination','revision','object','stage_policy_digest'} or
+                type(row.get('version')) is not int or row['version']!=1 or row['application_id']!=pid or row['role'] not in ROLES or
+                not isinstance(row['virtual_directory'],str) or not isinstance(row['virtual_destination'],str) or
+                Path(row['virtual_destination']).parent.as_posix()!=row['virtual_directory'] or
+                type(row['revision']) is not int or row['revision']<1 or not isinstance(row['object'],dict) or
+                not isinstance(row['stage_policy_digest'],str) or not re.fullmatch('[0-9a-f]{64}',row['stage_policy_digest'])):
+            raise Refused('SOURCE_STAGE_PROJECTION','A projection entry has no exact native revision and object scope.')
+    return value,_sha(raw)
+
+
+def _stage_origin_alias(root,rec,role,prepared,path):
+    """Validate immutable object lineage, independently of a new stage choice."""
+    from source_materials import _Root
+    owner=_Root(root);app=path.parents[5];relative=str(app.relative_to(owner.path))
+    reference=prepared.get('receipt')
+    if (not isinstance(reference,str) or Path(reference).is_absolute() or '..' in Path(reference).parts):
+        raise Refused('MATERIAL_PROVENANCE','Stage lineage needs its exact application receipt.')
+    raw,_=owner.read(relative+'/'+reference)
+    receipt=json.loads(raw);entry=choose(receipt,role)
+    context=_object(entry.get('stage_context'),'Stage origin context')
+    if (entry.get('source_origin')!=SOURCE_STAGE_ORIGIN or
+            any(entry.get(key)!=prepared.get(key) for key in ('path','sha256','policy_digest')) or
+            _digest(context.get('policy'))!=context.get('stage_policy_digest') or
+            context.get('object_receipt')!=context.get('projection_after',{}).get('object')):
+        raise Refused('MATERIAL_PROVENANCE','Stage lineage differs from its saved decision and object.')
+    ledger,_=_stage_ledger(owner,relative+'/materials/stage-projections.json',rec['id'])
+    saved=context['projection_after']
+    key=_digest(dict(role=role,destination=saved['virtual_destination']))
+    row=ledger['entries'].get(key)
+    if (not isinstance(row,dict) or row.get('object')!=context['object_receipt'] or
+            row.get('virtual_destination')!=saved['virtual_destination']):
+        raise Refused('MATERIAL_PROVENANCE','The historical object no longer has its owned projection.')
+    obj,_,_=_owned_stage_object(owner,rec['id'],role,relative,app,row)
+    if (obj['path'],obj['sha256'],obj['policy_digest'])!=(str(path),entry['sha256'],entry['policy_digest']):
+        raise Refused('MATERIAL_PROVENANCE','The stage alias does not select that immutable object.')
+    origin_raw,_=owner.read(row['object']['receipt']);origin=json.loads(origin_raw)
+    evidence=origin['policy']['stage'];copies=[effect for effect in evidence['plan']['effects'] if effect['op']=='copy2']
+    if len(copies)!=1:raise Refused('MATERIAL_PROVENANCE','The immutable stage origin needs its actual copy source.')
+    source=evidence['lookups'].get(copies[0]['src'],{}).get('entry',{})
+    if (source.get('sha256'),source.get('size'))!=(obj['sha256'],obj['size']):
+        raise Refused('MATERIAL_PROVENANCE','The immutable copy origin lacks exact source bytes.')
+    # Historical association remains valid when the user edits/removes that
+    # source. Current decision freshness belongs to BoundStage/the verifier.
+    return owner.path/source['logical_path'],obj['sha256']
+
+
 class _OwnedStageProjection:
     """Private preparer-owned namespace capability, not an adapter receipt."""
     def __init__(self,workflow,rec,role,choice,*,readonly=False):
@@ -945,26 +1045,7 @@ class _OwnedStageProjection:
         self.before,self.ledger_sha=self._read_ledger();self.guard()
 
     def _read_ledger(self):
-        try:raw,_=self.root.read(self.ledger_path)
-        except Refused:
-            try:self.root.node(self.ledger_path)
-            except FileNotFoundError:return dict(version=1,application_id=self.pid,entries={}),None
-            raise
-        try:value=json.loads(raw)
-        except ValueError as error:raise Refused('SOURCE_STAGE_PROJECTION','The projection ledger is not JSON.') from error
-        if (not isinstance(value,dict) or set(value)!={'version','application_id','entries'} or
-                type(value['version']) is not int or value['version']!=1 or value['application_id']!=self.pid or
-                not isinstance(value['entries'],dict)):
-            raise Refused('SOURCE_STAGE_PROJECTION','The stage projection ledger is malformed.')
-        for row in value['entries'].values():
-            if (not isinstance(row,dict) or set(row)!={'version','application_id','role','virtual_directory','virtual_destination','revision','object','stage_policy_digest'} or
-                    type(row.get('version')) is not int or row['version']!=1 or row['application_id']!=self.pid or row['role'] not in ROLES or
-                    not isinstance(row['virtual_directory'],str) or not isinstance(row['virtual_destination'],str) or
-                    Path(row['virtual_destination']).parent.as_posix()!=row['virtual_directory'] or
-                    type(row['revision']) is not int or row['revision']<1 or not isinstance(row['object'],dict) or
-                    not isinstance(row['stage_policy_digest'],str) or not re.fullmatch('[0-9a-f]{64}',row['stage_policy_digest'])):
-                raise Refused('SOURCE_STAGE_PROJECTION','A projection entry has no exact native revision and object scope.')
-        return value,_sha(raw)
+        return _stage_ledger(self.root,self.ledger_path,self.pid)
 
     def guard(self):
         if self.lock_fd is None:raise Refused('SOURCE_STAGE_PROJECTION','Stage projection is closed.')
@@ -983,33 +1064,7 @@ class _OwnedStageProjection:
     def _key(self,path):return _digest(dict(role=self.role,destination=path))
 
     def _owned(self,row):
-        reference=row.get('object')
-        if not isinstance(reference,dict):raise Refused('SOURCE_STAGE_UNPREPARED','A no-copy destination needs its actual owned immutable object.')
-        path=reference.get('receipt')
-        if not isinstance(path,str) or not path.startswith(self.relative+'/materials/'):
-            raise Refused('SOURCE_STAGE_PROJECTION','The immutable origin receipt belongs to this application.')
-        raw,_=self.root.read(path)
-        if _sha(raw)!=reference.get('receipt_sha256'):raise Refused('SOURCE_STAGE_CHANGED','The immutable origin receipt changed.')
-        try:receipt=json.loads(raw)
-        except ValueError as error:raise Refused('SOURCE_STAGE_PROJECTION','The owned object receipt is malformed.') from error
-        if not isinstance(receipt,dict) or not isinstance(receipt.get('object'),dict):
-            raise Refused('SOURCE_STAGE_PROJECTION','The owned object receipt needs exact file data.')
-        obj=receipt['object']
-        if (receipt.get('version')!=1 or receipt.get('application_id')!=self.pid or receipt.get('role')!=self.role or
-                receipt.get('virtual_destination')!=row.get('virtual_destination') or obj!=reference.get('file') or
-                _digest(receipt.get('policy'))!=obj.get('policy_digest')):
-            raise Refused('SOURCE_STAGE_PROJECTION','The projection does not match its durable immutable origin.')
-        target=Path(obj.get('path',''))
-        expected=self.app/'materials/prepared'/self.role/obj.get('policy_digest','')/obj.get('sha256','')/obj.get('name','')
-        if target!=expected or Path(obj.get('name','')).name!=obj.get('name'):
-            raise Refused('SOURCE_STAGE_PROJECTION','An immutable object has no canonical identity path.')
-        logical=str(target.relative_to(self.root.path));data,proof=self.root.read(logical);node=self.root.node(logical)
-        metadata=obj.get('metadata',{})
-        if (_sha(data)!=obj.get('sha256') or len(data)!=obj.get('size') or
-                (stat.S_IMODE(node.st_mode),node.st_mtime_ns,getattr(node,'st_flags',None))!=
-                (metadata.get('mode'),metadata.get('mtime_ns'),metadata.get('flags'))):
-            raise Refused('SOURCE_STAGE_CHANGED','The owned stage object bytes or stable metadata changed.')
-        return obj,logical,proof
+        return _owned_stage_object(self.root,self.pid,self.role,self.relative,self.app,row)
 
     def observe(self,path):
         from source_materials import _join
@@ -1136,7 +1191,7 @@ def _prepare_stage(workflow,rec,role,strategy,choice,policy,config,parent,direct
                 stage_policy_digest=stage_digest,plan_digest=_digest(stage.evidence),policy=stage_input)
             object_ref=_write_stage_object(directory,body,owner._root.path)
         _pdf(data);_constraints(owner._root.path,role,path,rec,{r:(rec.get('materials') or {}).get(r+'_pdf') for r in ROLES},policy);stage.guard()
-        after=projection.commit(object_ref,stage_digest)
+        after=stage.commit_projection(object_ref,stage_digest)
         context=dict(version=1,operation=choice['operation'],record=copy.deepcopy(stage.record),inputs=copy.deepcopy(choice['inputs']),
             evidence=stage.evidence,policy=stage_input,stage_policy_digest=stage_digest,
             projection_before=stage.evidence['projection_before'],projection_after=after,object_receipt=object_ref)
@@ -1188,27 +1243,30 @@ def verify_source_stage(workflow,rec,role,entry,*,config=None):
     if current!=evidence.get('record'):raise Refused('SOURCE_STAGE_CHANGED','The current stage input record changed.')
     directory=choice['inputs']['adir'];lookups=evidence.get('lookups',{})
     if not isinstance(lookups,dict):raise Refused('MATERIAL_PROVENANCE','Stage lookup evidence is malformed.')
-    source_proofs=[]
-    for path,observed in lookups.items():
-        if path==directory or Path(path).parent.as_posix()==directory or observed.get('entry',{}).get('canonical')==context['projection_after']['virtual_destination']:
-            continue
-        fresh=owner._lookup(binding,index,path)
-        if fresh!=observed:raise Refused('SOURCE_STAGE_CHANGED','A native stage source or negative lookup changed.')
-    for file in evidence.get('files',[]):
-        paths=[path for path,observed in lookups.items() if observed.get('entry',{}).get('logical_path')==file.get('logical_path') and
-            observed['entry']['canonical']!=context['projection_after']['virtual_destination']]
-        if not paths:continue
-        row=owner._lookup(binding,index,paths[0])
-        if row.get('entry',{}).get('logical_path')!=file.get('logical_path'):
-            raise Refused('MATERIAL_PROVENANCE','The stage source lost its private origin mapping.')
-        native=owner._root.node(file['logical_path'])
-        if list(_NativeStageFile._stable(native))!=file.get('stable'):
-            raise Refused('SOURCE_STAGE_CHANGED','Stable stage source metadata or identity changed.')
-        source_proofs.append(dict(path=paths[0],sha256=file['sha256'],size=file['size'],stable=file['stable']))
-    for observation in evidence.get('observations',[]):
-        request=observation['request']
-        if request['op']=='rglob' and owner._glob(binding,index,request['path'],request['pattern'])!=observation['result']:
-            raise Refused('SOURCE_STAGE_CHANGED','The complete source query changed.')
+    def recheck_sources():
+        source_proofs=[]
+        for path,observed in lookups.items():
+            if path==directory or path==context['projection_after']['virtual_destination'] or observed.get('entry',{}).get('canonical')==context['projection_after']['virtual_destination']:
+                continue
+            fresh=owner._lookup(binding,index,path)
+            if fresh!=observed:raise Refused('SOURCE_STAGE_CHANGED','A native stage source or negative lookup changed.')
+        for file in evidence.get('files',[]):
+            paths=[path for path,observed in lookups.items() if observed.get('entry',{}).get('logical_path')==file.get('logical_path') and
+                observed['entry']['canonical']!=context['projection_after']['virtual_destination']]
+            if not paths:continue
+            row=owner._lookup(binding,index,paths[0])
+            if row.get('entry',{}).get('logical_path')!=file.get('logical_path'):
+                raise Refused('MATERIAL_PROVENANCE','The stage source lost its private origin mapping.')
+            native=owner._root.node(file['logical_path'])
+            if list(_NativeStageFile._stable(native))!=file.get('stable'):
+                raise Refused('SOURCE_STAGE_CHANGED','Stable stage source metadata or identity changed.')
+            source_proofs.append(dict(path=paths[0],sha256=file['sha256'],size=file['size'],stable=file['stable']))
+        for observation in evidence.get('observations',[]):
+            request=observation['request']
+            if request['op']=='rglob' and owner._glob(binding,index,request['path'],request['pattern'])!=observation['result']:
+                raise Refused('SOURCE_STAGE_CHANGED','The complete source query changed.')
+        return source_proofs
+    recheck_sources()
     projection=_OwnedStageProjection(workflow,rec,role,choice,readonly=True)
     try:
         projection.enter(owner);projection.bind(context['projection_after']['virtual_destination'])
@@ -1219,6 +1277,8 @@ def verify_source_stage(workflow,rec,role,entry,*,config=None):
         if (obj.get('path'),obj.get('sha256'),obj.get('policy_digest'))!=(entry.get('path'),entry.get('sha256'),entry.get('policy_digest')):
             raise Refused('MATERIAL_PROVENANCE','The stage receipt no longer selects its owned object.')
         projection.guard()
+        if owner._load()[3]!=identity:raise Refused('SOURCE_STAGE_CHANGED','The stage policy changed during owned-object verification.')
+        source_proofs=recheck_sources()
     finally:projection.close()
     return dict(version=1,stage_policy_digest=context['stage_policy_digest'],object_policy_digest=entry['policy_digest'],
         projection=copy.deepcopy(context['projection_after']),sources=source_proofs,identity=identity)
