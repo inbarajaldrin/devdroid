@@ -11,7 +11,8 @@ import onboarding
 import onboarding_apply
 
 view = onboarding.plan(home)
-preview = onboarding_apply.proposal(home, expected_revision=view['revision'])
+preview = onboarding_apply.proposal(
+    home, expected_revision=view['revision'], by='terminal-person')
 # Present preview. The person's explicit Apply action calls:
 result = onboarding_apply.configure(
     home, expected_revision=preview['revision'], expected_digest=preview['digest'],
@@ -22,7 +23,12 @@ An authenticated website or phone uses `by='web'` or `by='phone'`. The caller mu
 establish the person's request; `by` records its origin, not authentication. A
 configuration request never grants fill/submit/mail authority.
 
-`proposal(home, *, expected_revision, steps=None)` creates no files. It returns
+`proposal(home, *, expected_revision, steps=None, by=None)` creates no files. When
+the selected mail preferences include `followups.calendar`, `by` must name the
+actual personal surface: `terminal-person`, `web` or `phone`. Use that same surface
+for `configure`; changing surfaces requires a fresh proposal because the origin
+participates in the displayed settings digest. Without a selected calendar
+preference, `by` may be omitted. The proposal returns
 `version`, `revision`, `digest`, `steps`, `choices`, `changes`, `settings`, `pending`,
 `submission_authority: false` and `services_started: false`. Every change names a
 relative path, its previous SHA-256 (null when absent), and proposed SHA-256.
