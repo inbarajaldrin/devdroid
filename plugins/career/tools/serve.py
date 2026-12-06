@@ -537,6 +537,11 @@ class Handler(BaseHTTPRequestHandler):
                 method = {'plans': 'plan', 'requests': 'status', 'assessments': 'assessment_request'}.get(parts[1])
                 if method is not None:
                     return self._json(200, getattr(Followups(self.files_root), method)(parts[2]))
+            if len(parts) in (2,3) and parts[0] == 'assessments':
+                from assessment_native import NativeAssessments
+                method='read' if len(parts)==2 else parts[2]
+                if method in ('read','fill','snapshot'):
+                    return self._json(200,getattr(NativeAssessments(self.files_root),method)(parts[1]))
             if parts == ['onboarding']:
                 import onboarding
                 return self._json(200,onboarding.plan(self.files_root))
@@ -788,6 +793,27 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(409, dict(code=error.code, error=str(error)))
             except (OSError, ValueError, TypeError):
                 return self._error(400, 'Supply the documented phone push JSON object.')
+        if len(parts)==3 and parts[0]=='assessments' and parts[2] in ('bind','preview-fill','preview-submit'):
+            try:
+                from assessment_native import NativeAssessments
+                body=self._read_body()
+                if not isinstance(body,dict):return self._error(400,'Supply the documented assessment JSON object.')
+                by=self._followup_origin
+                if body.get('by',by)!=by:
+                    raise Refused('CURRENT_REQUEST_REQUIRED','The assessment caller must match the authenticated web or phone mount.')
+                body={key:value for key,value in body.items() if key!='by'}
+                owner=NativeAssessments(self.files_root)
+                if parts[2]=='bind':
+                    if set(body)!={'binding'}:return self._error(400,'Supply only the explicit assessment binding.')
+                    result=owner.bind(parts[1],body['binding'],by=by)
+                else:
+                    if body:return self._error(400,'This preview accepts only the named assessment ID.')
+                    result=getattr(owner,parts[2].replace('-','_'))(parts[1])
+                return self._json(200,result)
+            except Refused as error:
+                return self._json(409,dict(code=error.code,error=str(error)))
+            except (OSError,ValueError,TypeError):
+                return self._error(400,'Supply the documented assessment arguments.')
         if parts and parts[0] == 'followups':
             try:
                 from followups import Followups
@@ -804,10 +830,11 @@ class Handler(BaseHTTPRequestHandler):
                 elif len(parts) == 2:
                     method = {'read': 'read_message', 'record': 'record_message', 'draft': 'draft_reply',
                               'preview-reply': 'preview_reply', 'preview-calendar': 'preview_calendar',
-                              'request': 'request', 'create-calendar': 'create_calendar', 'assessment': 'assessment'}.get(parts[1])
+                              'request': 'request', 'create-calendar': 'create_calendar', 'assessment': 'assessment',
+                              'record-assessment':'record_assessment'}.get(parts[1])
                     if method is None:
                         return self._error(404, 'Unknown followup action')
-                    if parts[1] in ('request', 'assessment'):
+                    if parts[1] in ('request', 'assessment', 'record-assessment'):
                         body['by'] = by
                     result = getattr(followup, method)(**body)
                 else:

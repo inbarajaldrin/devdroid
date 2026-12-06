@@ -129,7 +129,7 @@ def main(argv=None, *, action_dispatcher=None):
     accept.add_argument("--query", required=True)
     command = commands.add_parser('followups', help='Preview mail followups and execute exact issued requests')
     followups = command.add_subparsers(dest='operation', required=True)
-    for operation in ('read', 'record', 'draft', 'preview-reply', 'preview-calendar', 'assessment'):
+    for operation in ('read', 'record', 'draft', 'preview-reply', 'preview-calendar', 'assessment', 'record-assessment'):
         followups.add_parser(operation).add_argument('--input-file', type=Path, required=True)
     for operation in ('plan', 'create-calendar', 'request'):
         selected = followups.add_parser(operation)
@@ -139,6 +139,13 @@ def main(argv=None, *, action_dispatcher=None):
             selected.add_argument('--request-nonce', required=True)
     for operation in ('execute', 'status', 'cancel', 'assessment-request'):
         followups.add_parser(operation).add_argument('request_id')
+    command = commands.add_parser('assessments', help='Bind an explicit native assessment and preview its requested answers')
+    assessments = command.add_subparsers(dest='operation', required=True)
+    for operation in ('read','fill','snapshot','preview-fill','preview-submit','bind','request-fill','request-submit'):
+        selected = assessments.add_parser(operation)
+        selected.add_argument('assessment_id')
+        if operation == 'bind':selected.add_argument('--input-file',type=Path,required=True)
+        if operation in ('request-fill','request-submit'):selected.add_argument('--request-nonce',required=True)
     command = commands.add_parser("pick")
     command.add_argument("id")
     command.add_argument("decision", choices=("approved", "skipped"))
@@ -236,6 +243,8 @@ def main(argv=None, *, action_dispatcher=None):
                     raise Refused('FOLLOWUP_INPUT', 'Supply a JSON object of explicit followup data.')
             if 'by' in args:
                 raise Refused('CURRENT_REQUEST_REQUIRED', 'A JSON file cannot assert a personal caller.')
+            if operation == 'record-assessment':
+                args['by']='terminal-person'  # Local source data; a native request is issued separately.
             if operation in ('request', 'cancel', 'assessment'):
                 shown = (followup.plan(args['plan_id']) if operation == 'request' else
                          followup.status(args['request_id']) if operation == 'cancel' else args)
@@ -245,11 +254,32 @@ def main(argv=None, *, action_dispatcher=None):
                 args['by'] = 'terminal-person'
             method = {'read': 'read_message', 'record': 'record_message', 'draft': 'draft_reply',
                       'preview-reply': 'preview_reply', 'preview-calendar': 'preview_calendar',
-                      'create-calendar': 'create_calendar', 'assessment-request': 'assessment_request'}.get(operation, operation)
+                      'create-calendar': 'create_calendar', 'assessment-request': 'assessment_request',
+                      'record-assessment':'record_assessment'}.get(operation, operation)
             result = getattr(followup, method)(**args)
         except (OSError, ValueError, TypeError) as error:
             raise Refused('FOLLOWUP_INPUT', 'Supply the documented followup arguments and a readable JSON input file.') from error
         print(json.dumps(result, indent=2, ensure_ascii=False))
+        return 0
+    if action == 'assessments':
+        from assessment_native import NativeAssessments
+        owner = NativeAssessments(root)
+        operation, aid = args['operation'], args['assessment_id']
+        if operation == 'bind':
+            try:binding=json.loads(args['input_file'].read_text())
+            except (OSError,ValueError) as error:raise Refused('ASSESSMENT_BINDING','Supply the exact explicit assessment binding.') from error
+            result=owner.bind(aid,binding,by='terminal-person')
+        elif operation in ('request-fill','request-submit'):
+            intent=operation.removeprefix('request-')
+            plan=getattr(owner,'preview_'+intent)(aid)
+            print(json.dumps(plan,indent=2,ensure_ascii=False),file=sys.stderr)
+            if not sys.stdin.isatty() or input('Type yes to personally request this exact assessment action: ')!='yes':
+                raise Refused('CURRENT_REQUEST_REQUIRED','Use the app or personally confirm this displayed assessment plan in a terminal.')
+            request=owner.followups.request(plan['id'],by='terminal-person',displayed_digest=plan['digest'],request_nonce=args['request_nonce'])
+            result={'request':request,'work_request_id':'assessment-'+intent+':'+request['id']}
+        else:
+            result=getattr(owner,operation.replace('-','_'))(aid)
+        print(json.dumps(result,indent=2,ensure_ascii=False))
         return 0
     if action == 'roles':
         from roles import RoleCatalog
