@@ -133,6 +133,48 @@ serialized bytes. Preview returns their contents without creating files.
 The importer owns publication inside its existing transaction and a separate
 reviewed decision to use the proposed binding; this module enables nothing.
 
+## Migration transaction
+
+The confirmed migration transaction captures the existing `_verify` and `_native`
+return values. After adapter conversion exactly matches the reviewed receipt,
+it uses them to build metadata for a recognized `proposed_source_policy`. The
+module path comes from the reviewed material-relative `source_tools` declaration:
+`harness/` is prepended only for a harness layout. There is no inferred source
+module when the converter proposes no policy. A claimed policy with a missing
+original module declaration refuses before carry.
+
+Record references come forward from the reviewed original inventory and mappings
+to `data/postings/*.json`. The builder reads only the backed-up module, staged
+readset and explicit original/current records. Copy observations are reused;
+this step adds no source inventory scan or material-payload hash pass.
+
+The journal's optional `source_material_bindings` field contains:
+
+```text
+{status: 'staging' | 'proposed', files, proposed_binding, pending}
+```
+
+Artifact paths must be new private paths and their UTF-8 bytes must match the
+declared raw SHA256. `staging` is saved before artifact writes and `proposed`
+after the stored metadata verifies, before carry. The existing transaction owns
+retention on rollback and promotion of the home; inspect its current `home` and
+artifact references in the journal. A receipt mismatch creates no proposal.
+
+The adapter-completeness gate still follows metadata generation. Pending helpers
+retain their proposal in the failed attempt but cannot carry, publish adapters
+or switch. Binding `pending` entries remain explicit proposal data. Neither these
+artifacts nor migration completion install `application_materials.source_policy`,
+select a material mode, prepare an application or waive any pending retirement.
+
+```sh
+python -m pytest -q -ra tools/test_migration_source_materials.py
+```
+
+These migration fixtures execute the real confirmed transaction in synthetic
+homes. Converter completeness is a controlled protocol fixture; the source AST
+renderer, pinned public data policy and builder are actual. This proves proposal
+retention and gate ordering, not retirement of original source effects.
+
 The synthetic proof runs the actual importer normalization, this builder and
 the existing pinned public material-policy command. It covers the default
 selection, absolute record origins, a held relative record, native namespace

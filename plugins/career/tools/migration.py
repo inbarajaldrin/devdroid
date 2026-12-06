@@ -976,8 +976,8 @@ def _migrate(plan, source, destination, operations):
     try:
         _effect(operations, 'quiesce', context, journal, save)
         _copy(source, raw)
-        _verify(source, raw, plan['files'])
-        _native(stage, plan, raw)
+        verified = _verify(source, raw, plan['files'])
+        mapped = _native(stage, plan, raw)
         from workspace import Workspace
         if Workspace(stage).inspect()['counts'] != plan['counts']:
             raise Refused('MIGRATION_COUNTS', 'Imported record counts differ from the preview.')
@@ -994,7 +994,10 @@ def _migrate(plan, source, destination, operations):
             journal['adapters'] = receipt
             save()
             expected = {k:v for k,v in plan['adapters'].items() if k not in ('targets', 'source_tools')}
-            if receipt != expected or receipt['complete'] is not True:
+            if receipt != expected:
+                raise Refused('MIGRATION_ADAPTERS', 'Site/company conversion has pending or changed evidence; retain and resolve it before switching.')
+            _source_material_bindings(stage, plan, raw, adapter_stage, verified, mapped, journal, save)
+            if receipt['complete'] is not True:
                 raise Refused('MIGRATION_ADAPTERS', 'Site/company conversion has pending or changed evidence; retain and resolve it before switching.')
             _apply_company_config(stage, receipt, settings)
         _watcher(stage, plan)
@@ -1084,6 +1087,71 @@ def _migrate(plan, source, destination, operations):
         failure.rollback_complete = not rollback_errors
         failure.receipt = str(attempt / 'receipt.json')
         raise failure from error
+
+
+def _source_material_bindings(stage, plan, raw, adapter_stage, verified, mapped, journal, save):
+    """Persist a data proposal inside this transaction; never activate a policy."""
+    adapters = plan['adapters']
+    policy = (adapters.get('conversion') or {}).get('proposed_source_policy')
+    if policy is None:
+        return
+    tools = adapters.get('source_tools')
+    source_files = policy.get('source_files') if isinstance(policy, dict) else None
+    readset_ref = policy.get('readset') if isinstance(policy, dict) else None
+    if (not isinstance(policy, dict) or not isinstance(tools, str) or not tools
+            or Path(tools).is_absolute() or '..' in Path(tools).parts
+            or not isinstance(source_files, dict) or not source_files.get('apply.py')
+            or not isinstance(readset_ref, dict) or not isinstance(readset_ref.get('path'), str)):
+        raise Refused('MIGRATION_MATERIAL_BINDINGS', 'A proposed source policy needs its reviewed original module declaration.')
+    module = (Path('harness') if plan['layout'] == 'harness' else Path()) / tools / 'apply.py'
+    if not any(row['path'] == module.as_posix() and row['kind'] == 'file' for row in plan['files']):
+        raise Refused('MIGRATION_MATERIAL_BINDINGS', 'The proposed source module is absent from the reviewed inventory.')
+    from site_adapters import inside
+    from source_material_bindings import verified_copy, preview as binding_preview
+    observed = verified_copy(plan, backup_path=raw.relative_to(stage).as_posix(),
+                             **verified, mapped_observations=mapped)
+    records = []
+    for row in plan['files']:
+        if row['kind'] != 'file' or not row['path'].endswith('.json'):
+            continue
+        active = _mapped_relative(plan, row['path'])
+        if active is not None and active.parent == Path('data/postings'):
+            records.append(dict(source=row['path'], active=active.as_posix()))
+    site = inside(adapter_stage, policy.get('adapter'))
+    readset = inside(site, readset_ref['path']).read_bytes()
+    proposal = binding_preview(stage, plan, copy_observation=observed, source_module=module.as_posix(),
+                               policy=policy, readset=readset, records=records)
+    files, artifacts = proposal['files'], proposal['artifacts']
+    if set(files) != set(artifacts):
+        raise Refused('MIGRATION_MATERIAL_BINDINGS', 'Proposed binding artifact hashes must cover every output.')
+    targets = {}
+    for relative, text in artifacts.items():
+        path = Path(relative)
+        if (path.is_absolute() or '..' in path.parts or path.as_posix() != relative
+                or not relative.startswith(('.private/backups/', '.private/material-source-bindings/'))
+                or not isinstance(text, str) or hashlib.sha256(text.encode()).hexdigest() != files[relative]):
+            raise Refused('MIGRATION_MATERIAL_BINDINGS', 'Binding artifacts need exact private relative paths and raw hashes.')
+        target = _safe_root(stage / path)
+        if not target.is_relative_to(stage) or target.exists():
+            raise Refused('MIGRATION_MATERIAL_BINDINGS', 'Retain an existing binding artifact instead of overwriting it.')
+        targets[relative] = target
+    state = journal['source_material_bindings'] = dict(status='staging', files=files,
+        proposed_binding=proposal['proposed_binding'], pending=proposal['pending'])
+    save()
+    for relative, target in targets.items():
+        runtime.assert_writable(target)
+        target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        try:
+            with target.open('xb') as stream:
+                stream.write(artifacts[relative].encode())
+                stream.flush()
+                os.fsync(stream.fileno())
+        except FileExistsError as error:
+            raise Refused('MIGRATION_MATERIAL_BINDINGS', 'Retain an existing binding artifact instead of overwriting it.') from error
+        if checksum(target) != files[relative]:
+            raise Refused('MIGRATION_MATERIAL_BINDINGS', 'Persisted binding metadata differs from its proposed raw bytes.')
+    state['status'] = 'proposed'
+    save()
 
 
 
