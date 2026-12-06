@@ -89,8 +89,22 @@ and Questions records, final DOM/effects, unchanged production-file hashes,
 and artifact hashes. Public and native commands are recorded before dispatch.
 The positive case retains the actual pending request and dry preflight result.
 
-The packet is not executed at preparation time. Even a later passing allocated
-run would prove only these two visible plaintext fields on synthetic DOM. It
+The initial allocated `91cdeba` batch exited with six fixture setup errors and
+zero of seven planned fill attempts. Its hash assignments used the plugin
+directory (`CODE`) for files in the tools directory. No consumer assertion was
+reached. The original raw log, JUnit and artifacts remain unchanged; their
+artifact manifest SHA-256 is
+`49484a402feda90a0c01daae55d0cde43e726cfc753eb9ec520389b38cb99c5d`.
+The correction changes only the two hash expressions to the existing `TOOLS`
+path. Offline evaluation of those exact assignment AST nodes reads all ten
+named files before and after, with identical hashes; the original expression
+still reproduces `FileNotFoundError`. Six cases collect with fixture setup,
+process creation and socket binding forbidden. Native execution still requires
+a new explicit allocation after static review; these offline checks do not
+prove the consumer.
+
+Even a later passing allocated run would prove only these two visible
+plaintext fields on synthetic DOM. It
 would not prove a captured employer application, all My Information effects,
 arbitrary source mirrors, cascade/nontext writers, account authentication,
 source writer retirement, or actual final submission. Native conditional API

@@ -187,7 +187,7 @@ def native(tmp_path,monkeypatch,reader,public_runtime,request):
         assert snapshot()['effects']['submits']==0 and not reader.posts and not foreign
         assert not (owner.adir('job-one')/'submit-intent.json').exists()
         assert not owner.record('job-one').get('submission',{}).get('attempted_at')
-    before_files={name:hashlib.sha256((CODE/name).read_bytes()).hexdigest() for name in
+    before_files={name:hashlib.sha256((TOOLS/name).read_bytes()).hexdigest() for name in
         ('workflow.py','integrations.py','root_actions.py','site_adapters.py','current_requests.py',
          'reader_source.py','form-page.js','submit-page.js','dom-roots.js','site_answer_bindings.py')}
     save('core-before.json',before_files)
@@ -204,7 +204,7 @@ def native(tmp_path,monkeypatch,reader,public_runtime,request):
             record=owner.record('job-one'),fill=owner.fill('job-one'),review=owner.review('job-one'),
             questions=questions.list_q(owner.question_paths()),posts=reader.posts,foreign=foreign))
         (proof/'final.html').write_text(reader.command('eval','document.documentElement.outerHTML'))
-        after={name:hashlib.sha256((CODE/name).read_bytes()).hexdigest() for name in before_files}
+        after={name:hashlib.sha256((TOOLS/name).read_bytes()).hexdigest() for name in before_files}
         save('core-after.json',after)
         save('artifact-sha256.json',{str(path.relative_to(proof)):hashlib.sha256(path.read_bytes()).hexdigest()
             for path in sorted(proof.rglob('*')) if path.is_file() and path.name!='artifact-sha256.json'})
