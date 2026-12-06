@@ -52,7 +52,7 @@ _CONTEXT_SCHEMA['properties']['filesystem']={'oneOf':[_FS_V1,_FS_V2]}
 
 
 _RUNTIME = r'''
-import json, sys, re, math, hashlib
+import json, sys, re, math, hashlib, dis
 from pathlib import PurePosixPath
 from types import SimpleNamespace
 PLAN=None
@@ -224,18 +224,39 @@ Path=MemoryPath
 
 _DISPATCH = r'''
 class _RecordReads(dict):
-    def __init__(self,value,reads,prefix='record'):
-        super().__init__(value);self.reads=reads;self.prefix=prefix
+    def __init__(self,value,reads,prefix='record',negative_reads=None):
+        super().__init__(value);self.reads=reads;self.prefix=prefix;self.negative_reads=negative_reads
     def get(self,key,default=None):
         value=super().get(key,default)
         if self.prefix=='record' and key=='materials' and 'record.materials' not in self.reads:
             self.reads.append('record.materials')
+        if self.prefix=='record' and key=='materials' and not value and self.negative_reads is not None:
+            frame=sys._getframe(1)
+            offsets=next((offsets for code,offsets in EMPTY_MATERIAL_CALLS if code is frame.f_code),None)
+            if offsets is None or frame.f_lasti not in offsets:
+                need('Empty material reads require an exact recognized source code/call offset')
+            for ref in offsets[frame.f_lasti]:
+                if ref not in self.negative_reads:self.negative_reads.append(ref)
         if self.prefix=='record.materials':
             ref=self.prefix+'.'+str(key)
             if ref not in self.reads:self.reads.append(ref)
         if self.prefix=='record' and key=='materials' and isinstance(value,dict):
-            return _RecordReads(value,self.reads,'record.materials')
+            return _RecordReads(value,self.reads,'record.materials',self.negative_reads)
         return value
+
+def _bind_material_read_calls():
+    global EMPTY_MATERIAL_CALLS
+    EMPTY_MATERIAL_CALLS=[]
+    for name,sites in EMPTY_MATERIAL_READS.items():
+        function=globals()[name];code=function.__code__;offsets={}
+        for instruction in dis.get_instructions(function,show_caches=True):
+            if 'CALL' not in instruction.opname and instruction.opname!='CACHE':continue
+            pos=instruction.positions
+            for site in sites:
+                if (pos.lineno is not None and
+                    (pos.lineno-code.co_firstlineno+1,pos.col_offset,pos.end_lineno-code.co_firstlineno+1,pos.end_col_offset)==tuple(site['position'])):
+                    offsets[instruction.offset]=site['fields']
+        EMPTY_MATERIAL_CALLS.append((code,offsets))
 
 def run(payload):
     global FS, CAREER, HARNESS, FLAVORS, PLAN
@@ -259,7 +280,7 @@ def run(payload):
     if record.get('materials') is not None and not isinstance(record['materials'],dict):need('Legacy materials must be an object when present')
     company=record.get('company')
     if company is not None and not isinstance(company,str):need('Legacy company must be a string or null')
-    record_reads=[];record=_RecordReads(record,record_reads)
+    record_reads=[];negative_reads=[];record=_RecordReads(record,record_reads,negative_reads=negative_reads)
     try:
         if kind=='resume':path,how=pick_resume(args.get('resume_arg'),record)
         else:
@@ -272,6 +293,7 @@ def run(payload):
         return dict(version=1,status='needs-observation',kind=kind,requests=[demand.request],
             inventory_digest=data_digest(dict(context=context,input=args)),read_trace=list(FS.trace),source=SOURCES[kind],
             record_reads=list(record_reads),
+            record_negative_reads=list(negative_reads),
             pending_effects=['stage-copy','submission-source-refresh'])
     name=submission_name(kind,None if args.get('generic',False) else company) if row else None
     result=dict(version=1,status='selected' if row else 'unavailable',kind=kind,
@@ -279,6 +301,7 @@ def run(payload):
         sha256=row['sha256'] if row else None,size=row['size'] if row else None,
         inventory_digest=data_digest(dict(context=context,input=args)),source=SOURCES[kind],
         record_reads=list(record_reads),
+        record_negative_reads=list(negative_reads),
         pending_effects=['stage-copy','submission-source-refresh'])
     if FS.version==2:result['read_trace']=list(FS.trace)
     return result
@@ -366,6 +389,37 @@ def _helper_bindings(tree,*,helpers=None,extra_globals=()):
     return {name for name in helpers if globals_match and bindings.counts[name]==1}
 
 
+def _empty_material_reads(nodes,selected):
+    """Derive falsy-container leaf facts only from fully gated source bodies."""
+    def fallback(node):
+        return (isinstance(node,ast.BoolOp) and isinstance(node.op,ast.Or) and
+            isinstance(node.values[-1],ast.Dict) and not node.values[-1].keys and
+            any(isinstance(value,ast.Call) and isinstance(value.func,ast.Attribute) and value.func.attr=='get' and
+                value.args and isinstance(value.args[0],ast.Constant) and value.args[0].value=='materials' for value in node.values))
+    result={}
+    for name in sorted(selected):
+        tree=ast.parse(ast.unparse(nodes[name])).body[0];sites={}
+        def add(container,field):
+            calls=[value for value in container.values if isinstance(value,ast.Call) and isinstance(value.func,ast.Attribute) and
+                value.func.attr=='get' and value.args and isinstance(value.args[0],ast.Constant) and value.args[0].value=='materials']
+            if len(calls)!=1:raise ValueError('Recognized material fallback requires one exact get call')
+            call=calls[0];position=(call.lineno,call.col_offset,call.end_lineno,call.end_col_offset)
+            sites.setdefault(position,set()).add('record.materials.'+field)
+        for node in ast.walk(tree):
+            if isinstance(node,ast.Call) and isinstance(node.func,ast.Attribute) and node.func.attr=='get' and fallback(node.func.value):
+                if node.args and isinstance(node.args[0],ast.Constant):add(node.func.value,node.args[0].value)
+            if isinstance(node,ast.Assign) and fallback(node.value):
+                locals_={target.id for target in node.targets if isinstance(target,ast.Name)}
+                reads=sorted((call for call in ast.walk(tree) if isinstance(call,ast.Call) and isinstance(call.func,ast.Attribute) and
+                    call.func.attr=='get' and isinstance(call.func.value,ast.Name) and call.func.value.id in locals_),
+                    key=lambda call:(call.lineno,call.col_offset))
+                # The recognized portfolio body returns immediately on this
+                # empty first lookup. No later resume comparison is consumed.
+                if reads and reads[0].args and isinstance(reads[0].args[0],ast.Constant):add(node.value,reads[0].args[0].value)
+        if sites:result[name]=[dict(position=list(position),fields=sorted(fields)) for position,fields in sorted(sites.items())]
+    return result
+
+
 def render_material_policy(source, site='application-routing'):
     if site!='application-routing':return dict(files={},command=None,pending=[],replacements={},proof=[])
     tree=source.module('apply')['tree']
@@ -411,8 +465,10 @@ def render_material_policy(source, site='application-routing'):
     program='from __future__ import annotations\n'+_RUNTIME+'\n'
     program+='SUBMIT_PERSON = '+repr(person)+'\nSUBMIT_KINDS = '+repr(kinds)+'\nOPERATIONS = '+repr(operations)+'\nSOURCES = '+repr(sources)+'\nREADSET_SHA = '+repr(readset_sha)+'\n'
     program+='STAGE_AVAILABLE = '+repr(stage is not None)+'\n'
+    program+='EMPTY_MATERIAL_READS = '+repr(_empty_material_reads(nodes,selected))+'\n'
     dispatch,main=_DISPATCH.split("\nif __name__=='__main__':",1)
     program+='\n\n'.join(ast.unparse(nodes[name]) for name in sorted(selected))+'\n'+dispatch
+    program+='\n_bind_material_read_calls()\n'
     if stage:program+='\n'+STAGE_RUNTIME
     program+="\nif __name__=='__main__':"+main
     metadata=dict(site=site,name='material-policy',browser=False,access='read',description=_DESCRIPTION)

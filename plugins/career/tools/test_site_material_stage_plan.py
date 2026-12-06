@@ -415,3 +415,27 @@ def test_trusted_syntax_timeout_is_a_typed_refusal(monkeypatch):
     monkeypatch.setattr(protocol.subprocess,'run',timeout)
     with pytest.raises(Refused) as error:protocol.javascript_knowledge('const data=1','imports')
     assert error.value.code=='ADAPTER_SOURCE_METADATA'
+
+
+@pytest.mark.parametrize('branch',['copy','equal','same'])
+def test_full_stage_body_reports_the_actual_source_even_without_a_copy(source,tmp_path,branch):
+    ctx=context(source,dest_kind='file' if branch!='copy' else 'absent')
+    inputs=args()
+    if branch=='equal':
+        src=next(row for row in ctx['filesystem']['entries'] if row['path']==SRC)
+        dest=next(row for row in ctx['filesystem']['entries'] if row['path']==DEST)
+        dest.update(sha256=src['sha256'],size=src['size'])
+        token=next(row for row in ctx['effect_observations']['contents'] if row['path']==DEST)
+        token.update(sha256=src['sha256'],size=src['size'])
+    elif branch=='same':inputs['src']=DEST
+    result=planned(source,tmp_path,inputs,ctx)
+    assert result['stage_source']==(DEST if branch=='same' else SRC)
+
+
+@pytest.mark.parametrize('tracking',[None,{},dict(version=True,stage_source='full-body-argument',empty_material_reads='source-derived-negative-leaves')])
+def test_native_tracking_metadata_requires_the_exact_typed_contract(source,tracking,public_runtime):
+    rendered=render_material_policy(source);reference=rendered['material_stage_plan']
+    value=json.loads(rendered['files'][reference['path']]);value['tracking']=tracking
+    text=json.dumps(value);rendered['files'][reference['path']]=text;reference['sha256']=hashlib.sha256(text.encode()).hexdigest()
+    with pytest.raises(Refused) as error:prepare_port(source,'application-routing','material-policy',rendered)
+    assert error.value.code=='ADAPTER_PORT_FORMAT'

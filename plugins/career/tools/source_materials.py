@@ -596,9 +596,11 @@ class SourceMaterials:
         if hashlib.sha256(raw).hexdigest()!=reference['sha256']:_fail('The stage capability changed.','SOURCE_STAGE_CHANGED')
         try:capability=json.loads(raw)
         except ValueError:_fail('The stage capability is malformed.','SOURCE_STAGE_POLICY')
-        if (capability.get('version')!=2 or capability.get('helper')!='plan-material' or
-                capability.get('arguments')!=['--helper','plan-material'] or not isinstance(capability.get('readset'),dict)):
-            _fail('Native staging requires the gated version-two stage readset.','SOURCE_STAGE_POLICY')
+        from site_material_stage import valid_tracking
+        if (capability.get('version')!=3 or capability.get('helper')!='plan-material' or
+                capability.get('arguments')!=['--helper','plan-material'] or not isinstance(capability.get('readset'),dict) or
+                not valid_tracking(capability.get('tracking'))):
+            _fail('Native staging requires the gated version-three provenance/readset contract.','SOURCE_STAGE_POLICY')
         return capability
 
     def capture_stage(self,record,operation,inputs,*,projection):
@@ -832,9 +834,12 @@ class BoundStage:
                     result.get('scope')!='material-stage-effect-plan'):_fail('The stage receipt differs from its snapshot.','SOURCE_STAGE_RECEIPT')
             if result.get('status')=='planned':
                 reads=result.get('record_reads')
-                if not isinstance(reads,list):_fail('Stage record observations are missing.','SOURCE_STAGE_RECEIPT')
+                negatives=result.get('record_negative_reads')
+                if (not isinstance(reads,list) or not isinstance(negatives,list) or type(result.get('tracking_version')) is not int or
+                        result['tracking_version']!=1 or any(ref not in ['record.'+field for field in self.readset['record_fields']] for ref in negatives)):
+                    _fail('Stage record provenance observations are missing.','SOURCE_STAGE_RECEIPT')
                 materials=self.args['record'].get('materials') or {}
-                used={key:value for key,value in materials.items() if 'record.materials.'+key in reads}
+                used={key:value for key,value in materials.items() if 'record.materials.'+key in reads+negatives}
                 projected={key:copy.deepcopy(value) for key,value in self.args['record'].items() if key!='materials'}
                 if used:projected['materials']=used
                 if projected!=self.args['record']:
@@ -854,7 +859,7 @@ class BoundStage:
         self.projection.bind(self.destination)
         self.output_before=self._lookup(self.destination)
         if self.output_before.get('lookup',{}).get('kind')=='directory':_fail('A raw directory result is not a ready material.','SOURCE_STAGE_DIRECTORY_RESULT')
-        self._evidence=dict(version=1,identity=self.identity,record=copy.deepcopy(self.record),inputs=copy.deepcopy(self.inputs),
+        self._evidence=dict(version=1,tracking=copy.deepcopy(capability['tracking']),identity=self.identity,record=copy.deepcopy(self.record),inputs=copy.deepcopy(self.inputs),
             operation=self.operation,context=copy.deepcopy(context),plan=self.plan,projection_before=self.projection.snapshot(),
             lookups=copy.deepcopy(self.lookups),files=[dict(logical_path=file.logical,stable=list(file.stable),sha256=file.sha,size=len(file.data)) for file in self.files.values()],
             observations=copy.deepcopy(self.observations))
@@ -913,12 +918,25 @@ class BoundStage:
         if not copies:
             return None
         copy_effect=copies[0]
+        if copy_effect['src']!=self.plan.get('stage_source'):
+            _fail('Copy effects differ from the full staging body input.','SOURCE_STAGE_RECEIPT')
         if copy_effect['actual_destination']!=self.destination or copy_effect['destination_argument']!=self.destination:
             _fail('Directory-copy targets cannot become raw returned files.','SOURCE_STAGE_DIRECTORY_RESULT')
         ref=copy_effect['metadata_ref'];native=self.native_metadata.get(ref)
         if native is None:_fail('Stage copy lacks native metadata.','SOURCE_STAGE_RECEIPT')
         file=native['file'];file.guard()
         return dict(data=file.data,sha256=file.sha,metadata=copy.deepcopy(native['values']),source_logical=file.logical)
+
+    def source_path(self):
+        """Actual full-body argument, resolved only through observed admission."""
+        path=self.plan.get('stage_source')
+        if not isinstance(path,str):_fail('The stage helper must report its actual input source.','SOURCE_STAGE_RECEIPT')
+        self._permitted(dict(op='is_file',path=path))
+        observed=self.lookups.get(path)
+        if not isinstance(observed,dict) or 'entry' not in observed:
+            _fail('The staging input lacks an actual admitted file observation.','SOURCE_STAGE_RECEIPT')
+        file=self._file(path,observed);self.guard()
+        return self.owner._root.path/file.logical
 
     def decorate(self,fd):
         self.guard();publication=self.publication()

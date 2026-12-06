@@ -24,10 +24,21 @@ application directory. An adir string or null object does not grant absence,
 file access or publication. Existing source-policy mode and its seven-key
 selector descriptor are unchanged.
 
-Stage capability version 2 adds a source-owned operation readset under the same
-full AST gates. Legacy capability v1 remains a DATA helper and is refused for
-native consumption. The existing shared VM reports actual material record reads;
-no host branch or filename selector is duplicated. No original source module,
+Stage capability version 3 binds the source-owned readset plus an explicit
+provenance contract under the same full AST gates. Legacy capabilities v1/v2
+remain DATA helpers and are refused for native consumption. The shared VM
+reports the actual full staging body's input argument even on no-copy paths.
+Existing exclusion rules check that current input as well as the owned output.
+The shared VM reports actual material record reads and separate source-derived
+negative leaf facts when an empty/None container takes the literal `{}` fallback.
+It preserves falsy-container behavior and lazy branches; it does not rewrite the
+recognized bodies or turn every declared material reference into a read.
+Negative facts require the exact recognized function code object and call/cache
+offset matched to its source AST span. An unknown frame or offset is a typed
+context refusal, rather than a guessed field read.
+Native verification requires that versioned provenance on saved decisions;
+old receipts cannot silently gain the newer freshness proof.
+No host branch or filename selector is duplicated. No original source module,
 initializer or live account executes.
 
 `SourceMaterials.capture_stage(record,operation,inputs,projection=...)` returns a

@@ -420,6 +420,28 @@ def test_source_reports_actual_record_accesses_without_changing_its_body(source,
     status,body=execute_rendered(source,tmp_path,dict(kind=kind,record=record,resume_arg=arg),snapshot(rows))
     assert status==0,body
     assert body['data']['record_reads']==expected
+    expected_negative=(['record.materials.'+('resume_pdf' if kind=='resume' else 'portfolio_pdf')]
+                       if not materials and not arg else [])
+    assert body['data']['record_negative_reads']==expected_negative
+
+
+@pytest.mark.parametrize('boundary',['code','offset'])
+def test_empty_material_facts_require_the_exact_gated_caller_and_call_offset(source,tmp_path,boundary):
+    path=tmp_path/'material-policy.py';path.write_text(render_material_policy(source)['files'][path.name])
+    probe='''import runpy,sys,types
+namespace=runpy.run_path(sys.argv[1])
+function=namespace['pick_resume']
+if sys.argv[2]=='code':function=types.FunctionType(function.__code__.replace(),function.__globals__)
+else:function.__globals__['EMPTY_MATERIAL_CALLS']=[(function.__code__,{})]
+record=namespace['_RecordReads']({},[],negative_reads=[])
+try:function(None,record)
+except namespace['ContextRequired'] as error:
+    assert 'exact recognized source code/call offset' in str(error)
+    print('typed-context-required')
+else:raise AssertionError('Unproved caller metadata must not produce a negative fact')
+'''
+    result=subprocess.run(['python3','-I','-c',probe,str(path),boundary],text=True,capture_output=True)
+    assert result.returncode==0 and result.stdout.strip()=='typed-context-required',result.stderr
 
 
 @pytest.mark.parametrize('helper,expected',[

@@ -948,7 +948,7 @@ def _owned_stage_object(root,pid,role,relative,app,row):
             (stat.S_IMODE(node.st_mode),node.st_mtime_ns,getattr(node,'st_flags',None))!=
             (metadata.get('mode'),metadata.get('mtime_ns'),metadata.get('flags'))):
         raise Refused('SOURCE_STAGE_CHANGED','The owned stage object bytes or stable metadata changed.')
-    return obj,logical,proof
+    return obj,logical,proof,receipt
 
 
 def _stage_ledger(root,path,pid):
@@ -996,10 +996,9 @@ def _stage_origin_alias(root,rec,role,prepared,path):
     if (not isinstance(row,dict) or row.get('object')!=context['object_receipt'] or
             row.get('virtual_destination')!=saved['virtual_destination']):
         raise Refused('MATERIAL_PROVENANCE','The historical object no longer has its owned projection.')
-    obj,_,_=_owned_stage_object(owner,rec['id'],role,relative,app,row)
+    obj,_,_,origin=_owned_stage_object(owner,rec['id'],role,relative,app,row)
     if (obj['path'],obj['sha256'],obj['policy_digest'])!=(str(path),entry['sha256'],entry['policy_digest']):
         raise Refused('MATERIAL_PROVENANCE','The stage alias does not select that immutable object.')
-    origin_raw,_=owner.read(row['object']['receipt']);origin=json.loads(origin_raw)
     evidence=origin['policy']['stage'];copies=[effect for effect in evidence['plan']['effects'] if effect['op']=='copy2']
     if len(copies)!=1:raise Refused('MATERIAL_PROVENANCE','The immutable stage origin needs its actual copy source.')
     source=evidence['lookups'].get(copies[0]['src'],{}).get('entry',{})
@@ -1064,7 +1063,7 @@ class _OwnedStageProjection:
     def _key(self,path):return _digest(dict(role=self.role,destination=path))
 
     def _owned(self,row):
-        return _owned_stage_object(self.root,self.pid,self.role,self.relative,self.app,row)
+        return _owned_stage_object(self.root,self.pid,self.role,self.relative,self.app,row)[:3]
 
     def observe(self,path):
         from source_materials import _join
@@ -1166,6 +1165,8 @@ def _prepare_stage(workflow,rec,role,strategy,choice,policy,config,parent,direct
         publication=stage.publication();result=stage.plan['result'];name=Path(result['path']).name
         if not name or name in ('.','..') or any(c in name for c in ('\\','\0')):
             raise Refused('MATERIAL_PATH','The source must return one local submission filename.')
+        source=stage.source_path()
+        _constraints(owner._root.path,role,source,rec,{r:(rec.get('materials') or {}).get(r+'_pdf') for r in ROLES},policy)
         stage_input=dict(role=role,strategy=strategy if role=='resume' else None,choice=_choice_semantics(choice),
             policy=copy.deepcopy(policy),target=_target(workflow,rec),source_policy=copy.deepcopy(config['source_policy']),
             stage=stage.evidence)
@@ -1181,8 +1182,6 @@ def _prepare_stage(workflow,rec,role,strategy,choice,policy,config,parent,direct
             data=owner._root.read(logical)[0]
         else:
             data=publication['data'];_pdf(data)
-            source=owner._root.path/publication['source_logical']
-            _constraints(owner._root.path,role,source,rec,{r:(rec.get('materials') or {}).get(r+'_pdf') for r in ROLES},policy)
             path=_publish(parent,work,role,stage_digest,name,data,stage=stage)
             stage.guard();metadata=publication['metadata']
             obj=dict(path=str(path),name=name,sha256=_sha(data),size=len(data),policy_digest=stage_digest,
@@ -1209,6 +1208,7 @@ def verify_source_stage(workflow,rec,role,entry,*,config=None):
     without replaying the plan or publishing. Workflow can hash this proof.
     """
     from source_materials import _NativeStageFile
+    from site_material_stage import valid_tracking
     root=Path(workflow.root).resolve()
     if (rec.get('materials') or {}).get(role+'_pdf')!=entry.get('path'):
         raise Refused('MATERIAL_SELECTION_CHANGED','The record no longer selects this owned stage object.')
@@ -1236,8 +1236,13 @@ def verify_source_stage(workflow,rec,role,entry,*,config=None):
     if not fields:current.pop('materials',None)
     current=owner._project(binding,current)
     reads=evidence.get('plan',{}).get('record_reads')
-    if not isinstance(reads,list):raise Refused('MATERIAL_PROVENANCE','The stage record readset is missing.')
-    used={key:value for key,value in (current.get('materials') or {}).items() if 'record.materials.'+key in reads}
+    negatives=evidence.get('plan',{}).get('record_negative_reads')
+    if (not isinstance(reads,list) or not isinstance(negatives,list) or not valid_tracking(evidence.get('tracking')) or evidence.get('tracking')!=cap['tracking'] or
+            type(evidence.get('plan',{}).get('tracking_version')) is not int or evidence['plan']['tracking_version']!=1 or
+            not isinstance(evidence['plan'].get('stage_source'),str) or
+            any(ref not in ['record.'+field for field in cap['readset']['record_fields']] for ref in negatives)):
+        raise Refused('MATERIAL_PROVENANCE','The stage record provenance contract is missing.')
+    used={key:value for key,value in (current.get('materials') or {}).items() if 'record.materials.'+key in reads+negatives}
     current.pop('materials',None)
     if used:current['materials']=used
     if current!=evidence.get('record'):raise Refused('SOURCE_STAGE_CHANGED','The current stage input record changed.')

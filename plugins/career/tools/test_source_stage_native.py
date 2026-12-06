@@ -2,6 +2,7 @@
 import environment
 import copy
 import json
+import inspect
 import os
 from pathlib import Path
 import shutil
@@ -308,6 +309,56 @@ def test_final_owned_object_read_cannot_hide_a_source_change(native,monkeypatch)
     assert changed and error.value.code=='SOURCE_STAGE_CHANGED'
 
 
+def test_current_no_copy_source_keeps_its_own_exclusion_policy(native):
+    world=native['world'];system=native['system']
+    _,second_source=world['admit']('base/cv/second.pdf',PDF);world['owner']()
+    settings=read_json(system.root/'settings.json')
+    settings['application_materials']['source_policy']=copy.deepcopy(world['policy'])
+    write_json(system.root/'settings.json',settings);dispatched(native)
+    settings=read_json(system.root/'settings.json')
+    settings['application_materials']['resume']['inputs']['resume_arg']='/career/base/cv/second.pdf'
+    settings['application_materials']['policies']={'resume':{'enabled':True,'distinct_from':['resume_source']}}
+    write_json(system.root/'settings.json',settings)
+    rec=system.record('job-one');rec['materials']['resume_source']=str(second_source);system.save(rec)
+    result=prepare(native)
+    assert result['state']=='held' and result['holds'][0]['code']=='MATERIAL_POLICY'
+
+
+def test_alias_uses_only_the_origin_body_that_passed_validation(native,monkeypatch):
+    settings=read_json(native['system'].root/'settings.json')
+    settings['application_materials']['policies']={'resume':{'enabled':True,'distinct_from':['resume_source']}}
+    write_json(native['system'].root/'settings.json',settings)
+    first=dispatched(native);record=native['system'].record('job-one')
+    record['materials']['resume_source']=str(native['source'])
+    origin=native['system'].root/first['files']['resume']['stage_context']['object_receipt']['receipt']
+    raw=origin.read_bytes();validate=M._owned_stage_object;changed=[]
+    def drift(*args,**kwargs):
+        validated=validate(*args,**kwargs)
+        if inspect.currentframe().f_back.f_code.co_name=='_stage_origin_alias' and not changed:
+            body=json.loads(origin.read_bytes());evidence=body['policy']['stage']
+            copied=next(effect for effect in evidence['plan']['effects'] if effect['op']=='copy2')
+            evidence['lookups'][copied['src']]['entry']['logical_path']='resume/legacy/changed-unverified.pdf'
+            write_json(origin,body);changed.append(True)
+        return validated
+    monkeypatch.setattr(M,'_owned_stage_object',drift)
+    try:
+        with pytest.raises(Refused) as error:M.verify(native['system'],record,first,roles=['resume'])
+        assert error.value.code=='MATERIAL_POLICY' and changed
+    finally:origin.write_bytes(raw)
+
+
+@pytest.mark.parametrize('version',[1,2])
+def test_old_data_capability_cannot_supply_native_provenance(native,version):
+    reference=native['config']['resume']['plan'];world=native['world']
+    path=world['site']/reference['path'];value=json.loads(path.read_text());value['version']=version
+    value.pop('tracking')
+    if version==1:value.pop('readset')
+    raw=json.dumps(value);path.write_text(raw);digest=M._sha(raw.encode())
+    world['policy']['files'][reference['path']]=digest
+    with pytest.raises(Refused) as error:world['owner']().stage_capability(dict(path=reference['path'],sha256=digest))
+    assert error.value.code=='SOURCE_STAGE_POLICY'
+
+
 @pytest.mark.parametrize('when', ['subdirectory-after-link', 'target-before-receipt'])
 def test_publication_named_object_drift_must_hold_before_committing_ready_metadata(native, monkeypatch, when):
     target_box = {}
@@ -386,3 +437,35 @@ def test_saved_stage_fingerprint_rechecks_negative_source_under_destination_dire
         owner._lookup(binding, index, original)
     with pytest.raises(Refused):
         M.stage_fingerprint(system, record, 'resume')
+
+
+@pytest.mark.parametrize('initial', [None, {}])
+def test_newly_supplied_original_is_not_lost_by_empty_record_read_tracking(native, initial):
+    n = native
+    w = n['world']
+    s = n['system']
+    name = 'Fixture_Person_CV_Example_Company.pdf'
+    w['admit']('base/cv/flavors/' + name, PDF)
+    w['admit']('base/cv/new-original.pdf', NEW)
+    w['owner']()
+    n['config']['source_policy'] = copy.deepcopy(w['policy'])
+    n['config']['resume']['inputs'].pop('resume_arg')
+    settings = read_json(s.root / 'settings.json')
+    settings['application_materials'] = n['config']
+    write_json(s.root / 'settings.json', settings)
+    s.settings = settings
+    rec = s.record('job-one')
+    if initial is None:
+        rec.pop('materials', None)
+    else:
+        rec['materials'] = initial
+    s.save(rec)
+    first = s.dispatch('prepare-materials', 'job-one', roles=['resume'])
+    assert first['state'] == 'ready', first
+    assert first['files']['resume']['stage_context']['evidence']['plan']['record_reads'] == ['record.materials']
+    before = M.stage_fingerprint(s, s.record('job-one'), 'resume')
+    rec = s.record('job-one')
+    rec['materials']['resume_source'] = '/career/base/cv/new-original.pdf'
+    s.save(rec)
+    with pytest.raises(Refused):
+        M.stage_fingerprint(s, s.record('job-one'), 'resume')

@@ -17,6 +17,10 @@ HASHES={
     'pick_submission_resume':'f7c9ec52fe52f610c5578653a3c7a3f26a54eb4d74354fe52536f9810f317465',
 }
 SCOPE='material-stage-effect-plan'
+TRACKING=dict(version=1,stage_source='full-body-argument',empty_material_reads='source-derived-negative-leaves')
+
+def valid_tracking(value):
+    return isinstance(value,dict) and type(value.get('version')) is int and value==TRACKING
 
 
 def capability(source,tree,nodes,values,recognized,bindings,fs_schema):
@@ -49,7 +53,7 @@ def capability(source,tree,nodes,values,recognized,bindings,fs_schema):
             glob_queries=[dict(anchor='career',parts=['base','cv','flavors'],pattern='*.pdf')])},
         canonical_roots=['career'],destination=dict(anchor='input.adir',depth=1),
         record_fields=['id','company','materials.resume_pdf','materials.resume_source'])
-    return dict(version=2,helper='plan-material',arguments=['--helper','plan-material'],readset=readset,
+    return dict(version=3,helper='plan-material',arguments=['--helper','plan-material'],readset=readset,tracking=TRACKING.copy(),
         operations=['stage_for_submission','pick_submission_resume'],scope=SCOPE,
         input_schema=dict(type='object',required=['operation','record'],additionalProperties=False,properties={
             'operation':dict(enum=['stage_for_submission','pick_submission_resume']),
@@ -72,7 +76,7 @@ class _StagePlan:
     def __init__(self,value):
         if (not isinstance(value,dict) or set(value)!={'version','resolutions','contents','metadata','clock'} or
                 type(value['version']) is not int or value['version']!=1):need('Supply exact version-one effect observations')
-        self.effects=[];self.overlay={};self.resolutions={};self.contents={};self.metadata={};refs=set()
+        self.effects=[];self.overlay={};self.resolutions={};self.contents={};self.metadata={};self.source_path=None;refs=set()
         for name,keys in [('resolutions',{'path','canonical','kind'}),('contents',{'path','ref','sha256','size'}),
                           ('metadata',{'path','ref','digest','profile'})]:
             rows=value[name]
@@ -184,6 +188,16 @@ def _copy2(src,dest):return PLAN.copy2(src,dest)
 shutil=SimpleNamespace(copy2=_copy2)
 datetime=_Clock
 
+def _observe_stage_source(full_body):
+    def observed_stage(src,*args,**kwargs):
+        PLAN.source_path=str(MemoryPath(src).absolute())
+        return full_body(src,*args,**kwargs)
+    return observed_stage
+
+# Preserve the exact recognized body; capture its actual argument even when
+# that body chooses a same-path or equal-byte return without a copy effect.
+stage_for_submission=_observe_stage_source(stage_for_submission)
+
 def stage_run(payload):
     global FS,PLAN,CAREER,HARNESS,FLAVORS,APPLICATIONS
     context=json.loads(payload.get('context','{}'));args=json.loads(payload.get('input','{}'))
@@ -203,7 +217,7 @@ def stage_run(payload):
     FS=Inventory(context['filesystem']);PLAN=_StagePlan(context['effect_observations'])
     CAREER=Path(FS.roots['career']);HARNESS=Path(FS.roots['harness']);FLAVORS=CAREER/'base'/'cv'/'flavors';APPLICATIONS=CAREER/'applications'
     adir=Path(args['adir']) if args.get('adir') is not None else None
-    record_reads=[];record=_RecordReads(args['record'],record_reads)
+    record_reads=[];negative_reads=[];record=_RecordReads(args['record'],record_reads,negative_reads=negative_reads)
     try:
         if operation=='stage_for_submission':
             path=stage_for_submission(Path(args['src']),record,args.get('kind','resume'),adir,generic=args.get('generic',False))
@@ -216,6 +230,7 @@ def stage_run(payload):
             input_digest=data_digest(args),context_digest=data_digest(context),read_trace=list(FS.trace),scope='material-stage-effect-plan',record_reads=record_reads)
     return dict(version=1,status='planned',operation=operation,effects=list(PLAN.effects),result=result,
         input_digest=data_digest(args),context_digest=data_digest(context),read_trace=list(FS.trace),scope='material-stage-effect-plan',
-        record_reads=record_reads,
+        record_reads=record_reads,record_negative_reads=negative_reads,tracking_version=1,
+        stage_source=PLAN.source_path,
         pending_effects=['host-publication','copy2-metadata','destination-projection'])
 '''
