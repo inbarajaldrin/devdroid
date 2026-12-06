@@ -54,13 +54,13 @@ class WorkRequestStore:
     def unsettled(self):
         """Read current unsettled membership across the two owned journals."""
         states = {'pending', 'claimed', 'dispatching', 'uncertain'}
-        for pid, request_id in read_json(self.directory / 'latest.json', {}).items():
-            request = self.applications.read(request_id)
+        for pid, request_id in self._read_json(self.directory / 'latest.json', {}).items():
+            request = self.applications.read(request_id, reader=self.reader)
             if request['applications'].get(pid, {}).get('state') in states:
                 yield request_id, pid, request['intent']
         from followups import Followups
-        followups = Followups(self.root)
-        for slot, raw in read_json(followups._path('latest.json'), {}).items():
+        followups = Followups(self.root, reader=self.reader)
+        for slot, raw in self._read_json(followups._path('latest.json'), {}).items():
             request = followups.status(raw)
             plan = followups.plan(request['plan_id'])
             action = {'fill-assessment': 'fill', 'submit-assessment': 'submit'}.get(plan['action'])
@@ -99,7 +99,7 @@ class WorkRequestStore:
 
     def read(self, request_id):
         if not _native_id(request_id):
-            return self.applications.read(request_id)
+            return self.applications.read(request_id, reader=self.reader)
         action, raw, owner, request, record = self._native(request_id)
         entry = deepcopy(request)
         entry['id'] = record['id']
@@ -142,10 +142,10 @@ class WorkRequestStore:
         path = root.data / 'postings' / (pid + '.json')
         if not path.resolve().is_relative_to(self.root):
             raise Refused('WORKSPACE_PATH', 'The company record must remain in this workspace.')
-        rec = read_json(path)
+        rec = self._read_json(path)
         if not isinstance(rec, dict) or rec.get('id') != pid:
             raise Refused('NOT_FOUND', 'No owned application record.')
-        selected = company(self.root, rec)
+        selected = company(self.root, rec, reader=self.reader)
         identity = company_identity(rec, selected)
         site = selected.get('adapter') or rec.get('adapter') or rec.get('site')
         if not all(isinstance(value, str) and value.strip() for value in (identity, site)):

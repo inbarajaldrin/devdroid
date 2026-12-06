@@ -132,9 +132,9 @@ class CompanyWorkers:
     def _file(self, section, key):
         return self._path('.private/company-workers/' + section + '/' + _digest(key) + '.json')
 
-    def _read(self, path, default=None):
+    def _read(self, path, default=None, *, reader=None):
         try:
-            result = read_json(path, default)
+            result = read_json(path, default, reader=reader)
         except (OSError, ValueError) as error:
             raise Refused('COMPANY_JOURNAL', 'Preserve and inspect the company worker journal; do not replay.') from error
         if result is not None and not isinstance(result, dict):
@@ -350,20 +350,21 @@ class CompanyWorkers:
             write_json(self._file('companies', company['company_key']), company)
             return deepcopy(receipt)
 
-    def _owned(self, request_id, application_id, action):
+    def _owned(self, request_id, application_id, action, *, reader=None):
         for value in (request_id, application_id, action):
             _text(value)
         if action not in ('fill', 'apply', 'submit'):
             raise Refused('COMPANY_SCOPE', 'Use the exact current request action.')
-        row = self.validate_scope(request_id, application_id, action)
+        row = (self.validate_scope(request_id, application_id, action, reader=reader) if reader is not None
+               else self.validate_scope(request_id, application_id, action))
         if not isinstance(row, dict) or row.get('id') != application_id:
             raise Refused('COMPANY_SCOPE', 'The parent must validate the current owned application.')
         for key in ('company_key', 'company_revision', 'site'):
             _text(row.get(key))
         return {key: row[key] for key in ('id', 'company_key', 'company_revision', 'site')}
 
-    def _owned_scope(self, scope):
-        row = self._owned(scope['current_request_id'], scope['application_id'], scope['action'])
+    def _owned_scope(self, scope, *, reader=None):
+        row = self._owned(scope['current_request_id'], scope['application_id'], scope['action'], reader=reader)
         if any(row[key] != scope[key] for key in ('company_key', 'company_revision', 'site')):
             raise Refused('COMPANY_SCOPE_STALE', 'Company ownership changed; inspect the existing agent and scope.')
         return row
@@ -538,11 +539,11 @@ class CompanyWorkers:
                     self._emit(current, 'delivery-failed', error=current['error'])
                 return deepcopy(current)
 
-    def receipt(self, dispatch_id):
+    def receipt(self, dispatch_id, *, reader=None):
         """Read durable evidence without sending input or rerunning callbacks."""
         _text(dispatch_id)
         with self._gate():
-            record = self._read(self._file('dispatches', dispatch_id))
+            record = self._read(self._file('dispatches', dispatch_id), reader=reader)
             if not record or record.get('scope', {}).get('dispatch_id') != dispatch_id:
                 raise Refused('COMPANY_SCOPE', 'No such company dispatch.')
             return deepcopy(record)
@@ -569,24 +570,27 @@ class CompanyWorkers:
         """Close only from the parent's actual receipt, never from model claims."""
         return self._record_result(scope, result, verify=self.verify_result, recovery=False)
 
-    def recover_result(self, scope, result, *, verify_recovery):
+    def recover_result(self, scope, result, *, verify_recovery, reader=None):
         """Reconcile historical terminal evidence without granting new work.
 
         The trusted parent owns the attempt gate, fresh actual material/snapshot
         proof, exact reservation, request states and person-plan authorization.
         Its verifier runs under our company gate and must not reenter this object.
         Current execution preferences alone are not terminal-result permission.
+        A trusted optional reader checks local records at each read. When supplied,
+        validate_scope must accept that same reader keyword; it remains the scope
+        validator and grants no new work permission.
         """
         if not callable(verify_recovery):
             raise Refused('COMPANY_RESULT_UNVERIFIED', 'Supply the trusted parent actual terminal recovery verifier.')
-        return self._record_result(scope, result, verify=verify_recovery, recovery=True)
+        return self._record_result(scope, result, verify=verify_recovery, recovery=True, reader=reader)
 
-    def _record_result(self, scope, result, *, verify, recovery):
+    def _record_result(self, scope, result, *, verify, recovery, reader=None):
         if not isinstance(scope, dict):
             raise Refused('COMPANY_SCOPE', 'Supply the exact dispatch scope.')
         dispatch_id = _text(scope.get('dispatch_id'))
         with self._gate():
-            record = self._read(self._file('dispatches', dispatch_id))
+            record = self._read(self._file('dispatches', dispatch_id), reader=reader)
             if not record or record.get('scope') != scope:
                 raise Refused('COMPANY_SCOPE', 'Result scope must match every saved opaque scope field.')
             if record.get('verified') and record.get('error', {}).get('code') == 'COMPANY_JOURNAL_CALLBACK':
@@ -597,7 +601,7 @@ class CompanyWorkers:
                 if record.get('result') != result:
                     raise Refused('COMPANY_RESULT_CONFLICT', 'This dispatch already has a different verified result.')
                 return deepcopy(record)
-            owner = self._read(self._file('companies', scope['company_key']))
+            owner = self._read(self._file('companies', scope['company_key']), reader=reader)
             if (not owner or owner.get('active') != dispatch_id
                     or (record['version'] == 2 and record['actor_epoch'] != owner.get('epoch'))):
                 raise Refused('COMPANY_SCOPE_INACTIVE', 'This dispatch no longer owns the company.')
@@ -606,7 +610,7 @@ class CompanyWorkers:
             # Result verification can reconcile a lost ACK; it cannot resend input.
             try:
                 if recovery:
-                    self._owned_scope(scope)
+                    self._owned_scope(scope, reader=reader)
                     if (owner.get('company_key') != scope['company_key']
                             or owner.get('company_revision') != scope['company_revision']):
                         raise Refused('COMPANY_SCOPE_STALE', 'The current company no longer owns this historical result.')
@@ -618,7 +622,7 @@ class CompanyWorkers:
                         or (recovery and verified['state'] == 'uncertain')):
                     raise Refused('COMPANY_RESULT_UNVERIFIED', 'The parent did not return an actual terminal work receipt.')
                 if recovery:
-                    self._owned_scope(scope)
+                    self._owned_scope(scope, reader=reader)
             except Exception as error:
                 self._hold(record, error.code if isinstance(error, Refused) else 'COMPANY_RESULT_UNVERIFIED',
                            uncertain=recovery and (record['state'] == 'uncertain' or actual_state == 'uncertain'))

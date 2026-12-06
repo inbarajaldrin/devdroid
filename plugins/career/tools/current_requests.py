@@ -23,8 +23,8 @@ class CurrentRequests:
             raise Refused('CURRENT_REQUEST_REQUIRED', 'Use the current user request returned by the tap or submission command.')
         return self.directory / (request_id + '.json')
 
-    def read(self, request_id):
-        record = read_json(self._path(request_id))
+    def read(self, request_id, *, reader=None):
+        record = read_json(self._path(request_id), reader=reader)
         if not isinstance(record, dict) or record.get('version') != 1 or record.get('id') != request_id:
             raise Refused('CURRENT_REQUEST_REQUIRED', 'No current user request names this application.')
         return record

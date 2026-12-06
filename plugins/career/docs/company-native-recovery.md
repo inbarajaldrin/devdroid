@@ -7,13 +7,44 @@ durable reservation. It neither closes work nor enters a CompanyWorkers gate,
 binds/opens a browser, navigates, runs an engine, asks an agent or sends anything.
 It works on a fresh broker without a workflow factory or in-memory browser.
 
-The parent must hold the existing attempt gate, check the saved dispatch's active
-company/epoch, unmatched unsettled requests/reservations and person-confirmed
-exact plan, then recapture and compare evidence in its trusted `verify_recovery`
-callback. The existing `recover_result` method independently revalidates the
+`CompanyAdmin` holds the company gate and existing attempt gate, checks the saved
+dispatch's active company/epoch, unmatched unsettled requests/reservations and
+person-confirmed exact plan, then recaptures and compares evidence in its trusted
+`verify_recovery` callback. The existing `recover_result` method independently revalidates the
 saved scope, active pointer and actor epoch. Only after that method succeeds may
-the parent close the exact durable reservation. Public CompanyAdmin/CLI/HTTP
-switches are parent-owned; this backend is not a company-agent tool operation.
+the parent close the exact durable reservation. This backend is not a
+company-agent tool operation.
+
+## Personal recovery entrances
+
+Use the existing `company-agent recovery-preview DISPATCH_ID` command, then
+`company-agent recover --plan-file FILE` with the exact saved plan. Applying it
+requires the person's terminal confirmation. The authenticated HTTP entrances
+are `POST /api/company-agents/recovery-preview` with `{dispatch_id}` and
+`POST /api/company-agents/recover` with `{plan}`; `/web/api` exposes the same
+operations. The mount supplies the person origin. A contradictory origin refuses.
+
+An assessment plan adds `target_kind: "assessment"` and the historical
+`source_current_state`. It exposes states and digests, not answer snapshots.
+Preview does not complete work or release admission. Apply recaptures the exact
+plan, records the personal confirmation, and uses the shared result journal before
+releasing the actor and closing its exact reservation. A durable outcome makes an
+identical retry return the saved result without replaying the journal.
+
+The native branch selects its domain before constructing any application
+Workflow. The company gate serializes same-company request issuance through
+confirmation and projection. Other unsettled requests or active reservations for
+that company hold recovery; the exact pending fill being reconciled is allowed.
+Application recovery retains its existing request behavior. Historical confirmed
+submission is completion evidence; a stale filled task remains held.
+
+Native capture, membership inventory, sidecar reads and result revalidation use
+the same scoped `RegularReader`. Optional decoder arguments carry IO checks into
+the existing validators; they do not change request authority. Replaced FIFO or
+linked records refuse at the actual read. Ordinary callers retain their default
+IO path. There is no browser read, engine run, agent request or final action in
+these recovery entrances. Publication failure retains the actor and admission,
+and its callback cannot be retried through recovery.
 
 ## Inputs and tuple
 

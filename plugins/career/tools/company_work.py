@@ -62,8 +62,9 @@ class CompanyWork:
                 raise Refused('APPLICATION_CONTEXT', 'This company tool already owns a different application context.')
             self.contexts[key] = workflow
 
-    def owned(self, request_id, application_id, action):
-        return self.requests.owned(request_id, application_id, action)
+    def owned(self, request_id, application_id, action, *, reader=None):
+        requests = WorkRequestStore(self.root, reader=reader) if reader is not None else self.requests
+        return requests.owned(request_id, application_id, action)
 
     def _validate_live_scope(self, scope):
         self.requests.selection(scope['current_request_id'], scope['application_id'], intent=scope['action'])
