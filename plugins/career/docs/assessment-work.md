@@ -74,6 +74,14 @@ projection remains held with actual evidence and reservation; ordinary duplicate
 finish never retries its callback. Lost mutation acknowledgement makes the
 actual Followups resource uncertain and blocks new nonce replay.
 
+Each mutation has a durable `io.running` observation before dispatch. Raw process
+output does not clear it: malformed JSON, a negative/missing envelope, or failed
+writer readback retains uncertainty. Only successful return from the existing
+writer, after its protocol and readback checks, permits durable `io.verified`
+and clears the in-memory uncertainty flag. Engine-owned root-field eval uses the
+same boundary, identified by the existing root action source. A grant or read
+refusal before mutation dispatch has no mutation intent or effect.
+
 A final requires a fresh canonical `preview_submit` and person-issued
 `Followups.request` after fill. Request-aware preflight does not consume it. The
 same guard claims/consumes that exact request once at actual dispatch. Completion
@@ -91,7 +99,10 @@ replaying an action or asserting an arbitrary overlay cannot race the DOM guard.
 
 `test_assessment_work.py` exercises request routing, historical read-only
 ownership, answer DATA validation, exact private lease checks and existing
-Questions without Chrome. `test_assessment_journey.py` uses the real queue,
+Questions without Chrome. `test_assessment_mutation.py` runs the actual shared
+writer/parser/lease and broker paths against emulated process replies and typed
+component reads; it proves mutation certainty and no replay without a DOM claim.
+`test_assessment_journey.py` uses the real queue,
 company broker, Agents Ask argv/stock metadata contract, engine-owned browser,
 reader, writer and final guard against a disposable TLS loopback fixture. The
 synthetic task definition is actual DOM metadata; it is not employer source
@@ -104,7 +115,7 @@ Run the isolated checks from the repository root (use a Python environment outsi
 the real Career home):
 
 ```sh
-python -m pytest -q plugins/career/tools/test_assessment_work.py
+python -m pytest -q plugins/career/tools/test_assessment_work.py plugins/career/tools/test_assessment_mutation.py
 CAREER_TEST_OPENCLI=/path/to/pinned/@jackwener/opencli python -m pytest -q plugins/career/tools/test_assessment_journey.py
 ```
 

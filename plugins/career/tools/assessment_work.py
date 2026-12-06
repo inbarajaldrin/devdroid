@@ -147,15 +147,27 @@ class AssessmentWork:
     def _write(self, field, value, observed):
         browser = self.browser
         def trace(argv, *, stage, result=None):
-            if len(argv) > 6 and argv[6] in ('fill', 'type', 'click', 'check', 'uncheck', 'select', 'upload', 'keys'):
-                self.uncertain = stage == 'dispatch'
-                observed['io'] = dict(state='running' if self.uncertain else 'observed', field=field['name'])
+            if stage != 'dispatch' or len(argv) <= 6:
+                return
+            from root_actions import _ACTION
+            mutation = argv[6] in ('fill', 'type', 'click', 'check', 'uncheck', 'select', 'upload', 'keys')
+            mutation = mutation or (argv[6] == 'eval' and len(argv) > 7
+                                    and isinstance(argv[7], str) and _ACTION in argv[7])
+            if mutation:
+                observed['io'] = dict(state='running', field=field['name'])
                 write_json(self.owner.path(), observed)
+                self.uncertain = True
         view, lease = browser._lease_view(trace)
         runner = browser.runner
         browser.runner = view.runner
         try:
             browser.fill(field['name'], value, field['type'])
+            if self.uncertain:
+                # Raw stdout is not an ACK. The shared writer has now parsed its
+                # protocol and accepted actual readback for the whole operation.
+                observed['io'] = dict(state='verified', field=field['name'])
+                write_json(self.owner.path(), observed)
+                self.uncertain = False
         finally:
             browser.runner = runner
 
