@@ -32,13 +32,20 @@ _CHOICE_MODULES = {
     'apply_workday': {'0c21305cbbc1aeacae4d9340b73b20804a485869f11c769e203e540a53e1fad1', 'c78e97ffd277cdc03658b5c6917f8258c6064ac140cb49638e2a82637cca73dc'},
     'answers_index': {'5efd58ab4825a826cfeee5ab0b11a84b1b2a6bd9d80c7ae1b2c5dd3c2fdad026', '76ce0a2274183af5f9446d9de5928bd5d573e66de5cdb0aa2998e40faa5b8596'},
 }
+_INFORMATION_POLICY_MODULES = {
+    'apply_workday': {'0c21305cbbc1aeacae4d9340b73b20804a485869f11c769e203e540a53e1fad1',
+                      'b74cae955024999b8b6736df75ee4a0a565e4bba5d40561f7e2587fef95a9e5b'},
+    'workday_page': {'d72f25bb492c0000c9d3bb791c13001fa9c3943a9b53acbd3df7657bb4d0cd52',
+                     '4a8b6ba7c2b640595bc70fc67dbce0c7bec0401f5e7733609cf55e0c15cbdfa5'},
+    'apply': _CHOICE_MODULES['apply'],
+}
 
 
-def _choice_binding(source):
+def _module_binding(source, admitted):
     from site_schema_reads import _fingerprint
     from site_helper_port import stdlib_shadowed
     evidence = []
-    for module, accepted in _CHOICE_MODULES.items():
+    for module, accepted in admitted.items():
         path = Path(source.root) / (module + '.py')
         if not path.is_file() or _fingerprint(source.module(module)['tree']) not in accepted:
             return None
@@ -46,6 +53,11 @@ def _choice_binding(source):
         evidence.append(dict(source=module + '.py', source_module_sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
                              syntax_sha256=_fingerprint(source.module(module)['tree'])))
     return evidence
+
+
+def _choice_binding(source):
+    return _module_binding(source, _CHOICE_MODULES)
+
 CONTEXT_SOURCE = '''
 SNAPSHOT = {}
 def required(name, kind):
@@ -399,12 +411,23 @@ def resolve_choice(field, source_field, decision, texts):
         result['value'] = texts[index]
     return result
 
-def resolve_field(snapshot, arguments, choose=False):
+def resolve_field(snapshot, arguments, choose=False, policy=False):
     from types import SimpleNamespace
     field = arguments.get('field')
     if not isinstance(field, dict):
         raise ContextError('input.field')
-    if _native_fid(snapshot,field) is None:
+    source_field = _native_fid(snapshot,field)
+    if policy:
+        if set(arguments) != {'field'}:
+            raise ContextError('Policy input requires exactly the current native field')
+        current = next(item for item in required('fields',list) if _same_locator(item.get('selector'),field['selector']))
+        try:
+            equal = json.dumps(field,sort_keys=True,allow_nan=False) == json.dumps(current,sort_keys=True,allow_nan=False)
+        except (TypeError, ValueError):
+            raise ContextError('Policy fields require finite JSON observation data')
+        if not equal or source_field is None:
+            raise ContextError('Policy input must equal the current native field with owned source references')
+    if source_field is None:
         return dict(version=1, matched=False) if choose else dict(matched=False)
     if choose:
         current = next(item for item in required('fields',list) if _same_locator(item.get('selector'),field['selector']))
@@ -422,9 +445,25 @@ def resolve_field(snapshot, arguments, choose=False):
     widget = field.get('widget') or field.get('type') or 'text'
     widget = {'multiselect':'checkbox_group', 'combobox':'select', 'dropdown':'select'}.get(widget, widget)
     aid = field.get('aid') or field.get('id') or field.get('name') or ''
+    if policy:
+        aid = source_field.get('aid')
+        if (not isinstance(aid,str) or not aid or type(source_field.get('aidNth')) is not int or
+                source_field['aidNth'] != 0 or
+                sum(row.get('aid') == aid for row in required('step_fields',list)) != 1):
+            raise ContextError('Policy source AID requires one observed container with integer aidNth zero')
     f = dict(field, label=label, widget=widget, aid=aid, options=[{'text':o} for o in texts])
     ctx = CoreContext({key:value for key,value in snapshot.items() if key != 'reuse'})
     key = None
+    policy_spec = None
+    choice = None
+    def response(**value):
+        if choice is not None:
+            value['choice'] = choice
+        if policy:
+            value['version'] = 2
+            if policy_spec is not None:
+                value['write_policy'] = dict(version=1, spec=policy_spec)
+        return value
     if SITE == 'bamboohr':
         site = SimpleNamespace(specs=BINDINGS['specs'], special={'@date_available':OPERATIONS['date_available']}, location_candidates=None)
         key = BINDINGS['spec_key'](site, f)
@@ -449,6 +488,8 @@ def resolve_field(snapshot, arguments, choose=False):
             specs = OPERATIONS['my_information_specs'](required('profile', dict), snapshot.get('company'), required('rules', list))
             spec = next((item for item in specs if item['aid'] == aid), None)
         if spec:
+            if policy:
+                policy_spec = spec
             key = spec.get('profile_key') or spec['key']
             res = spec if spec.get('value') not in (None, '') else {'needs':'no source for ' + str(key)}
         else:
@@ -459,15 +500,11 @@ def resolve_field(snapshot, arguments, choose=False):
                     key = hit[0]
                     res = dict(value=field['value'], profile_key=key, source='profile: ' + key + ' (pre-filled; matches ' + hit[1] + ')')
                 else:
-                    return dict(matched=True, meaning=label, missing=res['needs'] + '; observed value has no profile source')
+                    return response(matched=True, meaning=label, missing=res['needs'] + '; observed value has no profile source')
     if choose:
         return resolve_choice(field, f, res, texts)
     choice = (choice_data(f, res) if SITE == 'linkedin' and BINDINGS['choice_enabled'] and
               (f['widget'] in ('typeahead','combobox','select','radio','checkbox_group') or res.get('query') or res.get('strict')) else None)
-    def response(**value):
-        if choice is not None:
-            value['choice'] = choice
-        return value
     meaning = res.get('profile_key') or key or label
     if 'needs' in res:
         known = bool(key) or str(res['needs']).startswith(('profile ', 'never auto-filled', 'sensitive question'))
@@ -491,7 +528,7 @@ def resolve_field(snapshot, arguments, choose=False):
         result['missing'] = 'The original answer binding requires confirmation'
     if choice is not None:
         result['choice'] = choice
-    return result
+    return response(**result) if policy else result
 
 class CoreContext(dict):
     def __getitem__(self, key):
@@ -528,6 +565,12 @@ def run(payload):
     required('profile', dict)
     if operation == 'resolve-field':
         return resolve_field(snapshot, arguments)
+    if operation == 'resolve-field-policy':
+        if SITE != 'workday' or not BINDINGS['information_policy_enabled']:
+            error = ValueError('A recognized Workday write-policy metadata closure is required')
+            error.code = 'ADAPTER_OPERATION'
+            raise error
+        return resolve_field(snapshot, arguments, policy=True)
     if operation == 'resolve-choice':
         if SITE != 'linkedin' or not BINDINGS['choice_enabled'] or set(arguments) != {'field'}:
             raise ContextError('A recognized source choice closure and exactly the current field are required')
@@ -657,6 +700,16 @@ def render_answer_bindings(source, site):
     tree = ast.fix_missing_locations(ast.Module(body=[*expansion.imports.values(), *expansion.constants.values(),
         *[node for node in expansion.functions.values() if node is not None]], type_ignores=[]))
     _verify(tree, expansion)
+    emitted_modules = {name for name, _ in (*expansion.functions, *expansion.constants) if name != CONTEXT_MODULE}
+    policy_evidence = None
+    if site == 'workday':
+        policy_modules = emitted_modules | {'apply_workday', 'workday_page'}
+        if policy_modules <= _INFORMATION_POLICY_MODULES.keys():
+            policy_evidence = _module_binding(source, {name:_INFORMATION_POLICY_MODULES[name] for name in sorted(policy_modules)})
+            if policy_evidence and any(item['source_module_sha256'] != hashlib.sha256(
+                    source.module(item['source'].removesuffix('.py'))['text'].encode()).hexdigest() for item in policy_evidence):
+                policy_evidence = None
+    bindings['information_policy_enabled'] = repr(bool(policy_evidence))
     snapshot = expansion.symbols.get((CONTEXT_MODULE, 'SNAPSHOT'))
     if snapshot is None:
         # Pure Workday helpers can still run solely from caller-provided profile.
@@ -690,6 +743,20 @@ def render_answer_bindings(source, site):
                 status='verified', subset='data-only source route and option matcher provenance; no writer effects',
                 proof=['test_source_choice_data.py::test_source_choice_matrix_through_public_opencli'],
                 source_module_sha256=next(item['source_module_sha256'] for item in choice_evidence if item['source']==module+'.py')))
+    if policy_evidence:
+        from site_schema_reads import _fingerprint
+        modules = sorted(set(modules) | {item['source'] for item in policy_evidence})
+        for module, symbol in [('apply_workday','my_information_specs'), ('apply_workday','fill_my_information'),
+                               ('apply_workday','fill_field'), ('workday_page','set_text')]:
+            original = next(node for node in source.module(module)['tree'].body
+                            if isinstance(node,ast.FunctionDef) and node.name==symbol)
+            proof.append(dict(source=module+'.py', symbol=symbol,
+                source_sha256=hashlib.sha256(ast.unparse(original).encode()).hexdigest(),
+                syntax_sha256=_fingerprint(original),
+                source_module_sha256=next(item['source_module_sha256'] for item in policy_evidence if item['source']==module+'.py'),
+                status='verified', subset='write-policy-metadata', scope='write-policy-metadata',
+                proof=['test_source_information_policy.py::test_policy_through_public_opencli',
+                       'test_source_information_policy.py::test_cached_source_policy_through_public_opencli']))
     result = dict(files={'bound-answers.py': code, 'bound-answers.js': _command(site, operations)},
         command=dict(name='bound-answers', site=site, browser=False, transport='public',
             help='Resolve answers from an explicit career data snapshot: ' + ', '.join(operations)),
@@ -700,6 +767,28 @@ def render_answer_bindings(source, site):
     if choice_evidence:
         result['field_resolver']['choice_resolver'] = dict(version=1, arguments=['--helper','resolve-choice'])
         result['choice_provenance'] = choice_evidence
+    if policy_evidence:
+        result['write_policy_provenance'] = policy_evidence
+        result['notes'] = ['WRITE_POLICY.md']
+        result['files']['WRITE_POLICY.md'] = '''# Workday write-policy data
+
+Use bound-answers --helper resolve-field-policy --input '{"field": ...}'
+--context '<explicit snapshot JSON>' for a version 2 resolution with the complete
+source spec under write_policy: {version: 1, spec: ...}. It requires one exact
+current native field and its uniquely owned source container AID with aidNth 0.
+Missing values and confirmation requirements keep their original spec metadata.
+
+This helper does not write or decide readiness. only_if_empty preserves any
+nonblank value in the source writer; an unexplained retained email still needs
+consumer review. Cascade, alternatives, and phone confirmation are source data,
+not native selection authority. Multiple-button routing, native cascade effects,
+readback, and required leftovers remain unproved by this data helper.
+
+The installed version 1 field_resolver still calls resolve-field. This helper is
+not activated by that descriptor; core must support and explicitly consume its
+policy before enabling any version 2 descriptor. Policy metadata receipts do not
+retire fill_my_information, fill_field, set_text, or other browser operations.
+'''
     if site == 'linkedin':
         result['notes']=['BOUND_ANSWERS.md']
         result['files']['BOUND_ANSWERS.md']='''# LinkedIn answer data

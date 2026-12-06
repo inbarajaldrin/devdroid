@@ -1,0 +1,11 @@
+{
+  "apply_workday.py": {
+    "original_sha256": "3978446a595ec1a96527c910d56b3a27adfe0a51765b57dea0bb2dbc56fdd092",
+    "original_bytes": 95012
+  },
+  "workday_page.py": {
+    "original_sha256": "3e9f5c353bec7b10b6236cf952ebd0823af300ebf0e8f31deb089209d8976f6c",
+    "original_bytes": 43730,
+    "fields_sha256": "8d8f9f783c37fb155f67a7ebd8e6a0e255a5c587d742d364a1dbabc1d1f3d226"
+  }
+}
