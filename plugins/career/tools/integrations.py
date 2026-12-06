@@ -1474,7 +1474,18 @@ class OpenCLIBrowser:
 
     def fill(self, name, value, kind, *, only_if_empty=False):
         if only_if_empty is not False:
-            return self._adapter('formfill', lambda request,context=None: self._fill(name,value,kind,only_if_empty=only_if_empty))
+            parent=deepcopy(self.state)
+            view,_=self._lease_view()
+            command=self.__dict__.get('_command')
+            if getattr(command,'__self__',None) is self:
+                view._command=command.__func__.__get__(view,type(view))
+            result=view._adapter('formfill', lambda request,context=None: view._fill(name,value,kind,only_if_empty=only_if_empty))
+            if self.state != parent:
+                raise Refused('SURFACE_PARENT_CHANGED','The application lease changed before conditional readback handoff.')
+            for key in ('choice_url','choice_catalog'):
+                if key in view.state:self.state[key]=deepcopy(view.state[key])
+            if hasattr(view,'pending_human'):self.pending_human=deepcopy(view.pending_human)
+            return result
         return self._adapter('formfill', lambda request,context=None: self._fill(name,value,kind))
 
     def _fill(self, name, value, kind, *, only_if_empty=False):

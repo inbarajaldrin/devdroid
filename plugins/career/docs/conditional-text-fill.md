@@ -41,6 +41,15 @@ certify zero effects and becomes `ROOT_ACTION_FAILED`; the setter may already
 have run before its structured reply was lost. Default unconditional transport
 error handling is unchanged.
 
+The public conditional call borrows one existing owned lease before adapter,
+grant, read, action and readback IO. Its runner checks the original owner's lease
+before and after every call; an owned read reply cannot redirect the next write
+to a newly selected tab. Instance-bound command methods run against that borrowed
+view. Only successful readback with the unchanged parent state hands observed
+choice caches and pending-human data back to the owner. A lease change after a
+setter remains an uncertain write and is never retried. The private `_fill`
+implementation is not an independent public lease entrance.
+
 Omitted or explicit `only_if_empty=False` keeps the existing adapter and writer
 paths. Direct private `write_root_field(..., expected_value=raw_string)` supports
 an exact text CAS; omitting the argument retains its original behavior. Passing

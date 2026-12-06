@@ -34,6 +34,9 @@ class ComponentBrowser(OpenCLIBrowser):
         super().__init__({},root=tmp_path)
         self.observed=deepcopy(observed);self.dom={'value':observed.get('value'),**(dom or {})}
         self.trace=[];self.evals=[];self.stock=[];self.results=[];self.ack=ack;self.lost=lost
+        self.state=dict(handle='component-handle',tab='component-tab',account='fixture-person',site='fixture-site',
+            context='fixture-context',origin='https://fixture.example/form')
+        self.runner=self._run_command
     def _adapter(self,operation,execute,*,context=None):
         self.trace.append(operation);assert operation=='formfill'
         return execute(None,context=context)
@@ -41,6 +44,9 @@ class ComponentBrowser(OpenCLIBrowser):
     def _field(self,name):
         self.trace.append('field');assert name==self.observed['name'];return deepcopy(self.observed)
     def _command(self,verb,*args):
+        return self.runner((verb,*args))
+    def _run_command(self,argv):
+        verb,*args=argv
         self.trace.append(verb)
         if verb!='eval':
             assert verb=='fill';self.stock.append((verb,*args));self.observed['value']=args[1];return {'verified':True}
@@ -137,12 +143,12 @@ def test_negative_precondition_ack_is_accepted_only_with_expected_value(tmp_path
 @pytest.mark.parametrize('conditional,code',[(True,'ROOT_ACTION_FAILED'),(False,'FIELD_NOT_EMPTY')])
 def test_structured_transport_exception_after_setter_is_not_a_conditional_ack(tmp_path,conditional,code):
     browser=ComponentBrowser(tmp_path,field(selector={'roots':['#host'],'selector':'#field'}))
-    actual=browser._command
-    def lost_ack(verb,*args):
-        receipt=actual(verb,*args)
+    actual=browser.runner
+    def lost_ack(argv):
+        receipt=actual(argv)
         assert receipt['verified'] is True and browser.results[-1]['setters']==1
         raise Refused('FIELD_NOT_EMPTY','Synthetic transport failure after the actual setter')
-    browser._command=lost_ack
+    browser.runner=lost_ack
     with pytest.raises(Refused) as error:
         browser.fill('Given name','Next','text',only_if_empty=conditional)
     assert error.value.code==code
