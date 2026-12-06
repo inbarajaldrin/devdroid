@@ -383,3 +383,25 @@ def test_selected_file_deleted_after_last_query_is_typed_changed_hold(world,monk
     monkeypatch.setattr(owner,'_recheck',delete_after_final_queries)
     with pytest.raises(Refused) as error:selected.read_verified()
     assert len(calls)==2 and error.value.code=='SOURCE_MATERIAL_CHANGED'
+
+
+@pytest.mark.parametrize('mode',['existing','after-stat'])
+def test_native_special_file_refuses_without_waiting_for_a_writer(tmp_path,mode):
+    import os
+    import subprocess
+    import sys
+    if mode=='existing':os.mkfifo(tmp_path/'fifo')
+    else:(tmp_path/'fifo').write_bytes(b'initial')
+    script=tmp_path/'read_fifo.py'
+    script.write_text('import sys\nsys.path.insert(0,'+repr(str(Path(__file__).parent))+')\n'
+        'import environment\nfrom source_materials import _Root\nfrom runtime import Refused\n'
+        'import os\n'
+        'native_open=os.open\n'
+        'def swap_open(path,flags,*args,**kwargs):\n'
+        ' if path=="fifo" and "dir_fd" in kwargs:\n'
+        '  os.unlink(path,dir_fd=kwargs["dir_fd"]);os.mkfifo(sys.argv[1]+"/fifo")\n'
+        ' return native_open(path,flags,*args,**kwargs)\n'
+        +('os.open=swap_open\n' if mode=='after-stat' else '')+
+        'try:_Root(sys.argv[1]).read("fifo")\nexcept Refused:pass\nelse:raise AssertionError("not refused")\n')
+    result=subprocess.run([sys.executable,'-I',str(script),str(tmp_path)],text=True,capture_output=True,timeout=5)
+    assert result.returncode==0,result.stderr

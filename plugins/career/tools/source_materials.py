@@ -209,7 +209,10 @@ class _Root:
     def _read_checked(self,relative):
         path=PurePosixPath(_relative(relative));parent=str(path.parent)
         directory=self.directory('' if parent=='.' else parent)
-        try:fd=os.open(path.name,os.O_RDONLY|os.O_NOFOLLOW,dir_fd=directory)
+        try:
+            if not stat.S_ISREG(os.stat(path.name,dir_fd=directory,follow_symlinks=False).st_mode):
+                _fail('Material evidence must be a regular file.')
+            fd=os.open(path.name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=directory)
         finally:os.close(directory)
         try:
             before=os.fstat(fd)
