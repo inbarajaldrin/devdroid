@@ -507,15 +507,17 @@ def test_linux_and_mac_setup_only_stage_services_and_catch_up(tmp_path):
     linux = tmp_path / "Linux owned workspace"
     result = prepare(linux, platform="linux")
     assert not result["activated"]
-    timer = (linux / ".private/services/career-scan.timer").read_text()
-    assert "Persistent=true" in timer
+    watcher = (linux / ".private/services/career-scan.service").read_text()
+    assert 'schedule.py" "--watch"' in watcher
+    assert "Type=simple" in watcher and "Restart=on-failure" in watcher
     service = (linux / ".private/services/career-server.service").read_text()
     assert 'WorkingDirectory="' in service and "APPLE_TEAM" not in service
     mac = tmp_path / "Mac owned workspace"
     prepare(mac, platform="darwin")
     import plistlib
     scan = plistlib.loads((mac / ".private/services/dev.career.scan.plist").read_bytes())
-    assert scan["StartCalendarInterval"] == {"Minute": 0} and scan["RunAtLoad"]
+    assert scan["ProgramArguments"][-1] == "--watch"
+    assert scan["KeepAlive"] and scan["RunAtLoad"]
     calls = []
     def run(argv, **kwargs):
         calls.append(argv)
