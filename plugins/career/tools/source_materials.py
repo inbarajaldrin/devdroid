@@ -15,6 +15,7 @@ from pathlib import Path, PurePosixPath
 import posixpath
 import re
 import stat
+import unicodedata
 
 from runtime import Refused
 from site_adapters import SiteAdapters,opencli_version
@@ -59,6 +60,9 @@ def _virtual(value):
 def _under(path,prefix):return path==prefix or path.startswith(prefix.rstrip('/')+'/')
 
 
+def _opaque_name(value):return unicodedata.normalize('NFC',value).casefold()
+
+
 def _join(prefix,suffix):return str(PurePosixPath(prefix)/suffix) if suffix else prefix
 
 
@@ -95,8 +99,9 @@ def _validate_binding(value,source_index):
             not _keys(index_ref,'path sha256') or not _backup(index_ref['path']) or
             index_ref['sha256']!=provenance['source_index_digest']):
         _fail('Bindings need reviewed import provenance and a pinned private backup index.')
-    if (not _keys(source_index,'version root_namespace files directories') or
-            type(source_index['version']) is not int or source_index['version']!=1 or
+    index_keys='version root_namespace files directories'+(' opaque' if source_index.get('version')==2 else '') if isinstance(source_index,dict) else ''
+    if (not _keys(source_index,index_keys) or
+            type(source_index['version']) is not int or source_index['version'] not in (1,2) or
             _virtual(source_index['root_namespace'])!=source_index['root_namespace'] or
             not isinstance(source_index['files'],dict) or not isinstance(source_index['directories'],list)):
         _fail('The source index must preserve original file and directory identities.')
@@ -106,8 +111,16 @@ def _validate_binding(value,source_index):
     directories=source_index['directories']
     if len(directories)!=len(set(directories)):_fail('Original directories cannot repeat.')
     for directory in directories:_relative(directory,empty=True)
-    if set(directories)&set(source_index['files']):_fail('Original files and directories cannot overlap.')
-    for path in [*source_index['files'],*(p for p in directories if p)]:
+    opaque=source_index.get('opaque',{})
+    if not isinstance(opaque,dict):_fail('Opaque original entries must retain their exact identities.')
+    for path,row in opaque.items():
+        _relative(path)
+        if (not _keys(row,'kind target mode') or row['kind']!='symlink' or not isinstance(row['target'],str)
+                or '\0' in row['target'] or type(row['mode']) is not int or not 0<=row['mode']<=0o7777):
+            _fail('Opaque links need their original literal target and mode, without traversal.')
+    if (set(directories)&set(source_index['files']) or set(opaque)&(set(directories)|set(source_index['files']))):
+        _fail('Original files, directories and opaque identities cannot overlap.')
+    for path in [*source_index['files'],*opaque,*(p for p in directories if p)]:
         parent=str(PurePosixPath(path).parent)
         if ('' if parent=='.' else parent) not in directories:
             _fail('The source index must include original parent directory identities.')
@@ -266,6 +279,28 @@ class SourceMaterials:
         if not isinstance(adapters,SiteAdapters):_fail('Inject an actual SiteAdapters instance.','SOURCE_MATERIAL_POLICY')
         self._root=_Root(root);self._adapters=adapters;self._policy=copy.deepcopy(policy)
 
+    def record_input(self,record,role):
+        """Project only source-declared record reads, plus identity and naming data."""
+        if not isinstance(record,dict):_fail('Select with an explicit current record.','SOURCE_MATERIAL_CONTEXT')
+        if role not in ('resume','portfolio'):_fail('Use an explicitly supported material role.','SOURCE_MATERIAL_CONTEXT')
+        _,_,readset,_=self._load()
+        if role not in readset['operations']:_fail('The source operation is not recognized.','SOURCE_MATERIAL_POLICY')
+        result={key:copy.deepcopy(record[key]) for key in ('id','company') if key in record}
+        materials=record.get('materials')
+        if materials is not None and not isinstance(materials,dict):_fail('Record materials must be an object.','SOURCE_MATERIAL_CONTEXT')
+        fields={}
+        refs=readset['operations'][role].get('lookup_refs')
+        if not isinstance(refs,list) or any(not isinstance(ref,str) for ref in refs):
+            _fail('The source must declare explicit record references.','SOURCE_MATERIAL_POLICY')
+        for ref in refs:
+            if not ref.startswith('record.'):continue
+            if ref not in {'record.'+field for field in _FIELDS}:
+                _fail('The source declares an unsupported record read.','SOURCE_MATERIAL_POLICY')
+            key=ref.split('.')[-1]
+            if key in (materials or {}):fields[key]=copy.deepcopy(materials[key])
+        if fields:result['materials']=fields
+        return result
+
     def _load(self):
         try:return self._load_checked()
         except (OSError,ValueError,TypeError,KeyError) as error:
@@ -394,7 +429,7 @@ class SourceMaterials:
         return entry,proof,data
 
     def _lookup(self,binding,index,path):
-        normalized=_virtual(path)
+        normalized=self._checked_virtual(binding,index,path)
         # An unbound anchor is not an empty directory. Construction alone never
         # reaches this method; only the demanded lookup checks admission.
         anchors=[r for r in binding['roots'].values() if _under(normalized,r['namespace'])]
@@ -444,6 +479,23 @@ class SourceMaterials:
             return dict(lookup=dict(path=path,kind=kind),proof=dict(negative_id=cap['id'],original_relative=original,kind=kind))
         _fail('No private admission covers the demanded lookup.','SOURCE_MATERIAL_SCOPE')
 
+    def _checked_virtual(self,binding,index,path):
+        normalized=_virtual(path)
+        blocked=[_opaque_name(_join(index['root_namespace'],relative)) for relative in index.get('opaque',{})]
+        parts=[]
+        for part in PurePosixPath(path).parts[1:]:
+            if part=='..':
+                prefix='/'+ '/'.join(parts)
+                observed=self._lookup(binding,index,prefix)
+                if observed.get('lookup',{}).get('kind')!='directory':
+                    _fail('A parent traversal needs an actually admitted directory.','SOURCE_MATERIAL_SCOPE')
+                if parts:parts.pop()
+            else:parts.append(part)
+            prefix='/'+ '/'.join(parts)
+            if any(_under(_opaque_name(prefix),original) for original in blocked):
+                _fail('An opaque original path cannot prove a file, directory or absence.','SOURCE_MATERIAL_SCOPE')
+        return normalized
+
     def _directory_proof(self,relative):
         try:fd=self._root.directory(relative)
         except OSError as error:
@@ -466,7 +518,10 @@ class SourceMaterials:
         _fail('Links and special files cannot prove native absence.','SOURCE_MATERIAL_SCOPE')
 
     def _glob(self,binding,index,path,pattern):
-        normalized=_virtual(path)
+        normalized=self._checked_virtual(binding,index,path)
+        if any(_under(_opaque_name(_join(index['root_namespace'],relative)),_opaque_name(normalized)) or
+               _under(_opaque_name(normalized),_opaque_name(_join(index['root_namespace'],relative))) for relative in index.get('opaque',{})):
+            _fail('An opaque original identity prevents complete glob coverage.','SOURCE_MATERIAL_SCOPE')
         matches=[m for m in binding['mounts'] if _under(normalized,m['virtual_prefix']) and pattern in m['glob_patterns']]
         if len(matches)!=1:_fail('The exact source glob is not privately admitted.','SOURCE_MATERIAL_SCOPE')
         mapping=matches[0];suffix=normalized[len(mapping['virtual_prefix']):].lstrip('/')

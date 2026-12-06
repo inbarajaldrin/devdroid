@@ -5,6 +5,13 @@ activated source policy. `adapters` is required and must be a real `SiteAdapters
 instance; tests inject its process runner at the installed public OpenCLI
 boundary. There is no settings lookup, ATS inference, browser or importer call.
 
+`record_input(record, role)` returns a copied semantic input: record identity,
+company naming data and only the material references declared by that operation's
+validated source readset. A caller can use this before `select` so status/history
+or unrelated document changes do not masquerade as selector inputs. It does not
+normalize paths, choose a branch or omit declared source references. The material
+consumer still binds the full current application target separately.
+
 ```
 owner = SourceMaterials(career_root, reviewed_policy, adapters=adapters)
 chosen = owner.select(record, 'resume', {'resume_arg': explicit_path})
@@ -86,6 +93,22 @@ The pinned source index is:
  files:{'base/cv/file.pdf':{sha256:INITIAL_SHA,size:N}},
  directories:['','base','base/cv']}
 ```
+
+Index version 2 adds a mandatory `opaque` object retaining original link metadata,
+for example `{'alias.pdf': {kind:'symlink', target:'../raw-target', mode:511}}`.
+Version 1 retains its exact schema. Opaque paths are distinct from regular files
+and directories and require their original parents in the index. Targets remain
+literal metadata and are never traversed. An exact opaque path or descendant
+cannot certify a positive lookup or absence even after its backup entry vanishes.
+Possible case/Unicode aliases are conservatively held as well; the index does
+not certify native name distinctions for them.
+
+Glob coverage holds when a known opaque path equals, contains or lies under the
+queried root. Raw path components are checked before parent normalization, so
+`opaque/../file.pdf` cannot erase the opaque identity. Other parent traversals
+require an actually admitted directory; a regular file or missing directory
+cannot normalize into a selected file. These are observation/admission checks,
+not a second source path selector.
 
 `validate_binding(value, source_index)` is the pure shared builder validator.
 The parent importer owns building this registry once from its existing reviewed

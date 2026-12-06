@@ -95,6 +95,77 @@ def test_current_user_edit_is_fresh_selection_but_invalidates_prior_capture(worl
     assert fresh.evidence['selected']['current']['sha256']==sha(b'updated user CV')
 
 
+def test_record_input_uses_declared_reads_without_history_or_other_role_churn(world):
+    origin,path=world['admit']()
+    record=dict(id='posting',company='Fixture',status='approved',history=['before'],
+        materials=dict(resume_pdf='base/cv/file.pdf',resume_source='unused-old-source',portfolio_pdf='other-role',prepared={}))
+    owner=world['owner']();projected=owner.record_input(record,'resume')
+    assert projected==dict(id='posting',company='Fixture',materials={'resume_pdf':'base/cv/file.pdf'})
+    selected=owner.select(projected,'resume',{})
+    record.update(status='ready',history=['after'])
+    record['materials']['portfolio_pdf']='changed-other-role'
+    assert owner.select(owner.record_input(record,'resume'),'resume',{},previous=selected.evidence).read_verified()==b'fixture CV'
+    portfolio=owner.record_input(record,'portfolio')
+    assert portfolio['materials']=={key:record['materials'][key] for key in ('resume_pdf','resume_source','portfolio_pdf')}
+    portfolio['materials']['resume_pdf']='caller-mutation'
+    assert record['materials']['resume_pdf']=='base/cv/file.pdf'
+
+
+@pytest.mark.parametrize('removed',[False,True])
+def test_index_v2_retains_original_opaque_identity_after_backup_link_disappears(world,removed):
+    world['admit']()
+    world['index'].update(version=2,opaque={'opaque-alias.pdf':dict(kind='symlink',target='../outside-original',mode=0o777)})
+    link=world['root']/'.private/backups/import/raw/opaque-alias.pdf'
+    link.symlink_to('../outside-original')
+    if removed:link.unlink()
+    with pytest.raises(Refused) as error:choose(world,resume_arg='/career/opaque-alias.pdf')
+    assert error.value.code=='SOURCE_MATERIAL_SCOPE'
+    assert choose(world,resume_arg='/career/base/cv/file.pdf').read_verified()==b'fixture CV'
+
+
+@pytest.mark.parametrize('component',['opaque-alias.pdf','base/cv/file.pdf','missing-directory'])
+def test_parent_normalization_cannot_erase_opaque_file_or_unobserved_directory(world,component):
+    world['admit']()
+    world['index'].update(version=2,opaque={'opaque-alias.pdf':dict(kind='symlink',target='base/cv/file.pdf',mode=0o777)})
+    path='/career/'+component+'/../'+('file.pdf' if component=='base/cv/file.pdf' else 'base/cv/file.pdf')
+    with pytest.raises(Refused) as error:choose(world,resume_arg=path)
+    assert error.value.code=='SOURCE_MATERIAL_SCOPE'
+
+
+def test_parent_traversal_through_an_admitted_directory_keeps_native_lookup_semantics(world):
+    world['admit']()
+    selected=choose(world,resume_arg='/career/base/cv/flavors/../file.pdf')
+    assert selected.read_verified()==b'fixture CV'
+
+
+def test_deleted_opaque_glob_member_cannot_make_the_query_complete(world):
+    world['admit']('base/cv/flavors/a.pdf')
+    world['index'].update(version=2,opaque={'base/cv/flavors/blocked.pdf':dict(kind='symlink',target='../unobserved',mode=0o777)})
+    with pytest.raises(Refused) as error:choose(world)
+    assert error.value.code=='SOURCE_MATERIAL_SCOPE'
+
+
+@pytest.mark.parametrize('declared,requested',[('Opaque-Alias.PDF','opaque-alias.pdf'),('cafe\u0301.pdf','caf\u00e9.pdf')])
+def test_missing_opaque_case_or_unicode_alias_never_certifies_absence(world,declared,requested):
+    world['index'].update(version=2,opaque={declared:dict(kind='symlink',target='base/cv/file.pdf',mode=0o777)})
+    with pytest.raises(Refused) as error:choose(world,resume_arg='/career/'+requested)
+    assert error.value.code=='SOURCE_MATERIAL_SCOPE'
+
+
+@pytest.mark.parametrize('change',[
+    lambda index:index['opaque']['link'].update(mode=True),
+    lambda index:index['opaque']['link'].update(kind='file'),
+    lambda index:index['opaque']['link'].update(extra='not-opaque-metadata'),
+    lambda index:index['opaque'].update({'../escape':index['opaque'].pop('link')}),
+    lambda index:index['directories'].append('link'),
+    lambda index:index.update(version=1),
+])
+def test_opaque_index_requires_versioned_disjoint_original_metadata(world,change):
+    world['index'].update(version=2,opaque={'link':dict(kind='symlink',target='../outside',mode=0o777)})
+    change(world['index'])
+    with pytest.raises(Refused):world['owner']().record_input({'id':'posting'},'resume')
+
+
 def test_branch_lazy_direct_path_does_not_read_unbound_roots_or_glob(world):
     world['admit']()
     source=choose(world,resume_arg='/career/base/cv/file.pdf')
