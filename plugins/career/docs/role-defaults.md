@@ -4,6 +4,11 @@ Role settings and prompts still resolve through `RoleCatalog`: user role files
 override workspace selections and shipped recommendations. Updating the plugin
 does not replace those user files.
 
+A newly prepared workspace uses the installed role prompts without copying them
+into user files or adding workspace prompt-path overrides. Its app, model and
+effort choices remain incomplete until explicitly confirmed. Existing workspace
+prompt mappings remain unchanged, including a missing path that requires repair.
+
 Confirmed role configuration and the reviewed onboarding configuration transaction
 record the current shipped prompt fingerprints in `.private/role-defaults.json`
 when that file is absent. Read-only role inspection creates no baseline. The

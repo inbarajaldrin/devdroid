@@ -44,12 +44,7 @@
       "result": "file"
     }
   },
-  "prompts": {
-    "setup": "prompts/setup.md",
-    "drafter": "prompts/drafter.md",
-    "reviewer": "prompts/reviewer.md",
-    "classifier": "prompts/classifier.md"
-  },
+  "prompts": {},
   "timing": {},
   "scan": {},
   "pay": {},
