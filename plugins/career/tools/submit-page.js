@@ -63,6 +63,11 @@
       if (field.choice?.search) return refuse();
       const row=careerApproved.rows.find(row=>(row.field_name || row.name)===field.name);
       const earlier=hashed.fields.find(other=>other.name===field.name);
+      if(row?.choice_identity?.kind==='button-menu' || field.choice_identity?.kind==='button-menu' ||
+        field.write?.command==='inspect-choice' && field.choice?.kind!=null) {
+        if(field.write?.command!=='inspect-choice' || field.choice?.kind!=='button-menu' || field.type!=='select' ||
+          field.choice.expanded || field.choice.loading || !field.choice.inspected)return refuse('BUTTON_MENU_UNPROVEN');
+      }
       if (!row || row.missing || row.type!==field.type || row.required!==field.required || !same(row.options,field.options || []) || (row.context || '')!==(field.context || '')) return refuse();
       if (row.schema_binding) {
         const binding={step:page.step?.id || 'application',name:field.name,selector:locator(field),id:field.id || '',key:field.key || ''};
@@ -98,7 +103,35 @@
         if (dateParts && (member.value!==field.part_values[index] || nativeValues.get(member)!==field.part_values[index])) return refuse();
       }
       let value=field.value;
-      if (field.write?.command==='upload') {
+      if (field.write?.command==='inspect-choice' && (field.choice?.kind!=null || row.choice_identity?.kind==='button-menu')) {
+        const choice=field.choice,m=choice.menu;
+        if(choice.kind!=='button-menu' || field.type!=='select' || choice.expanded || choice.loading || !choice.inspected ||
+          choice.requires_search!==false || choice.search_selector || !m || !same(field.choice_identity,{kind:'button-menu',menu:m}) ||
+          !same(earlier.choice?.menu,m) || typeof locator(field)!=='string')return refuse('BUTTON_MENU_UNPROVEN');
+        const root=dom.resolve(m.root_selector),button=dom.resolve(m.button_selector),label=dom.resolve(m.label_selector);
+        const visible=e=>{if(!e?.getClientRects().length)return false;for(let n=e;n;n=dom.parent(n)){const s=getComputedStyle(n);
+          if(n.hidden || n.inert || n.getAttribute('aria-hidden')==='true' || n.getAttribute('aria-disabled')==='true' ||
+            s.display==='none' || s.visibility==='hidden' || Number(s.opacity)===0)return false;}return true;};
+        if(!root || !button || !label || button!==el || root.matches('form,body,html') || dom.root(root)!==document ||
+          dom.root(button)!==document || !dom.contains(root,button) || !dom.contains(root,label) || !visible(root) || !visible(button) ||
+          dom.closest(button,'form')!==activeForm || dom.resolve(m.form_selector)!==activeForm ||
+          !button.matches('button') || button.type!=='button' || button.hasAttribute('formaction') || text(label)!==m.label_text ||
+          (root.getAttribute('aria-required')==='true' || button.getAttribute('aria-required')==='true') && !field.required ||
+          !m.owner || button.getAttribute(m.owner.attribute)!==m.owner.value || m.owner.value!==m.popup_id ||
+          dom.all('button').filter(node=>node.getAttribute(m.owner.attribute)===m.owner.value).length!==1)return refuse();
+        if(dom.all('input,select,textarea',root).some(node=>!node.matches('select') || node.getAttribute('aria-hidden')!=='true' ||
+          visible(node) || node.options.length) || dom.all('button,a[href]',root).some(node=>node!==button))return refuse('BUTTON_MENU_UNPROVEN');
+        const popups=dom.all('[id]').filter(node=>node.id===m.popup_id),popup=popups[0];
+        if(popups.length!==1 || dom.root(popup)!==document || dom.contains(popup,root) || visible(popup) ||
+          !['menu','listbox'].includes(popup.getAttribute('role')))return refuse('BUTTON_MENU_UNPROVEN');
+        const options=dom.all('[role=menuitem],[role=menuitemradio],[role=option]',popup);
+        if(!options.length || !same(options.map(text),field.options) || new Set(options.map(text)).size!==options.length ||
+          dom.all('button,input,select,textarea,a[href]',popup).some(node=>!options.includes(node)) ||
+          options.some(node=>!node.matches('button') || node.type!=='button' || node.hasAttribute('formaction') || node.disabled ||
+            node.matches(':disabled') || dom.closest(node,'[inert],[aria-disabled=true]')))return refuse('BUTTON_MENU_UNPROVEN');
+        value=text(button)===m.empty_text?'':text(button);
+        if(value!==field.value || field.required && !value || value && !field.options.includes(value))return refuse();
+      } else if (field.write?.command==='upload') {
         if (field.upload_pending || uploadIds.get(field.name)!==field.upload_id || hashes.get(field.name)!==row.upload_sha256) return refuse();
         if (field.saved_file) {
           if (!row.stored_file || row.stored_file.receipt_id!==field.upload_id ||

@@ -8,8 +8,10 @@ The recorded data fixtures retain the complete source `STATE` result, including
 `menus`, CAPTCHA observations, upload state, errors and submission observations.
 They execute the frozen read-only `BASE`, `BAMBOO_JS`, `STATE`, `MENU` and
 `MENU_VALUE` JavaScript constants against explicitly recorded DOM API inputs.
-Unrecorded selector calls fail. They do not import or run an original Python
-module, launch Chrome or exercise browser actions.
+The component additionally reads the exact `FIELDS` closure, including the
+`BASE += ...` addition that defines `MAXLEN`. Its recorded element model has a
+limited selector grammar; unsupported syntax fails. These tests do not import or
+run an original Python module, launch Chrome or exercise native browser actions.
 
 `fixtures/bamboohr-menu/source.json` records raw source-module hashes, canonical
 symbol hashes and exact JavaScript literal hashes from the reviewed source
@@ -17,7 +19,7 @@ snapshot. The menu field identity is the source expression `menu:` plus the
 observed menu ID. Its added `refs.button` is the unmodified source button Ref.
 No global nth repair, label match or hidden-select identity supplies ownership.
 
-The component protocol fixture supplies the proposed field shape:
+The generic normalizer exposes this field shape for a validated menu binding:
 
 ```json
 {
@@ -33,10 +35,11 @@ The component protocol fixture supplies the proposed field shape:
 }
 ```
 
-This is a supplied component inventory, not a claim that the current native
-reader emits that contract. Options come only from the actual frozen `MENU`
-read. All other supplied native fields, controls, source fields and unknowns
-remain present. The existing generated `claims-field` operation validates the
+The data-only fixture supplies a component inventory; the component suite also
+executes the real source observation transform and shared normalizer against
+recorded DOM inputs. Options come from the exact source `MENU` read. All other
+supplied native fields, controls, source fields and unknowns remain present.
+The existing generated `claims-field` operation validates the
 button Ref against the complete supplied inventory through `_native_fid`.
 The existing Bamboo answer resolver then chooses the highest completed degree
 from those observed options. An in-progress doctorate cannot replace a completed
@@ -49,22 +52,55 @@ does not authorize a write or clear an unrelated unknown or credential control.
 
 ```sh
 CAREER_TEST_OPENCLI=/absolute/path/to/the/pinned/opencli/package \
-  python -m pytest -q tools/test_bamboohr_menu_data.py
+  python -m pytest -q tools/test_bamboohr_menu_data.py tools/test_button_menu_component.py
 ```
 
-## Remaining generic integration
+## Generic implementation and supported shape
 
-An adapter-owned observation bridge must derive `menu_bindings` from the retained
-state and exact source `MENU`/`MENU_VALUE` closure. A shared normalizer must check
-actual root/button/popup ownership and native action facts before exposing this
-mode. Metadata such as `non_submitting: true` cannot establish safety.
+The converter's private observation transform composes the exact source
+`MENU`/`MENU_VALUE` functions with the complete read prelude. It checks their
+literal hashes, the complete `BASE` and `FIELDS` closure and the source
+`menu_rows` AST. Unrecognized closures receive no invented binding. Without a
+transform, `_page_program` retains its original output bytes. The installed
+reader remains bound to its manifest hash; no menu wrapper is retired.
 
-The common choice inspector must support bounded open/read/toggle-close and
-select/readback without assuming a search input, End or Escape behavior. It must
-retain native grants, credential/personal stops, full unrelated inventories and
-source freshness. The existing final guard needs explicit button-menu display
-and ownership comparison; unsupported readback or dry-run shapes must hold.
-No fixture here claims those action or final-guard effects are implemented.
+`site-state.js` validates each source button Ref, widget root, label, actual form,
+popup ID and item containment. It creates a `select` with the existing
+`inspect-choice` action and `choice.kind = button-menu`. The empty hidden select
+is never its value or option source. A source-owned placeholder mapping and the
+stable owner become its `choice_identity`, which the existing workflow records
+and compares. Other field and control inventories remain intact.
+
+The first supported shape is a single light-DOM native `button` with native
+type `button`, inside its observed widget/form, controlling one menu or listbox
+by an observed attribute-to-ID relationship. Items must also be unique native
+buttons with menuitem/menuitemradio/option roles. Missing type, submission
+actions, ambiguous references, disabled controls, custom item actions and rooted
+action variants hold. A metadata boolean such as `non_submitting: true` supplies
+no permission or native action evidence.
+
+The common inspector uses the existing `_field`, `_command`, grant and settle
+paths. Each action rechecks native DOM facts and then issues one stock click.
+It opens and observes stable current items, selects one exact observed label or
+closes through the same owned toggle, and checks fresh readback. It assumes no
+search input, End or Escape behavior. Unrelated fields, controls, source
+observations, credentials and unknowns retain their safety checks. A changed
+owner cannot receive a speculative cleanup click. A refusal does not assert
+rollback of a preceding UI effect.
+
+Closed-menu caching requires a still-present popup whose complete item identities
+and labels can be rechecked. An unmounted popup or changed item set is not a
+verified cached list. The same guarded-submit expression independently checks
+the native button's displayed value, form, label, popup owner and complete
+options. Unsupported closed-menu or dry-run shapes return
+`BUTTON_MENU_UNPROVEN`; changed facts refuse. Existing current-request validation,
+approval digests and final authority are unchanged.
+
+The component suite runs that production inspector and guarded-submit expression
+on recorded inputs. Click/grant transports, mutation notifications and layout
+are component stand-ins. Its dry-run results are not native browser, event,
+current-request or employer proof. Native positive/preflight and adversarial
+tracers require a separately allocated serial browser run.
 
 The source `pick_menu` already-set selection branch performs zero clicks. The
 source `menu_rows` still performs its initial discovery open/read/close even

@@ -858,7 +858,7 @@ class OpenCLIBrowser:
             raise Refused('PROBE_PROFILE', 'The disposable probe context changed.')
         return self.read(transition=True)
 
-    def wait_settled(self):
+    def wait_settled(self, *, inspect_choices=True):
         """Wait for meaningful, quiet form observations rather than treating a loading shell as a form."""
         deadline = time.monotonic() + self.timing('settle_seconds')
         previous, quiet_since = None, None
@@ -867,7 +867,7 @@ class OpenCLIBrowser:
             if not isinstance(page, dict):
                 raise Refused('BROWSER_PROTOCOL', 'The application returned no readable page.')
             if page.get('challenge') or page.get('signed_out') or page.get('account_creation'):
-                return self.read(transition=bool(self.state.get('guest_probe')))
+                return self.read(transition=bool(self.state.get('guest_probe')),**({} if inspect_choices else {'inspect_choices':False}))
             meaningful = bool(page.get('fields') or page.get('controls') or str(page.get('text') or '').strip())
             signature = json.dumps({key:page.get(key) for key in
                 ('url','heading','step','fields','controls','unreadable','errors','blocked','submission_terms')}, sort_keys=True)
@@ -876,7 +876,7 @@ class OpenCLIBrowser:
                 if signature != previous:
                     quiet_since = current
                 elif quiet_since is not None and current - quiet_since >= self.timing('settle_stable_seconds'):
-                    return self.read(transition=bool(self.state.get('guest_probe')))
+                    return self.read(transition=bool(self.state.get('guest_probe')),**({} if inspect_choices else {'inspect_choices':False}))
             else:
                 quiet_since = None
             previous = signature
@@ -1187,6 +1187,14 @@ class OpenCLIBrowser:
 
     def _inspect_choice(self, field, *, choose=None):
         """Inspect the rendered list with stock clicks/keys; a search buffer is never an answer."""
+        identity=field.get('choice_identity')
+        if (isinstance(identity,dict) and identity.get('kind')=='button-menu' and
+                field.get('choice',{}).get('kind')!='button-menu'):
+            raise Refused('FIELD_CONTRACT','The button-menu mode cannot be removed from its observed identity.')
+        if field.get('choice',{}).get('kind')=='button-menu':
+            return self._inspect_button_menu(field,choose=choose)
+        if field.get('choice',{}).get('kind') is not None:
+            raise Refused('FIELD_CONTRACT','This native choice mode is unsupported.')
         selector = field['selector']
         query = field['choice'].get('search', '')
         cached = self.state.get('choice_catalog', {}).get(selector, {})
@@ -1259,6 +1267,137 @@ class OpenCLIBrowser:
                 safe = False
             if safe and current and current.get('choice',{}).get('expanded'):
                 self._command('keys','Escape')
+
+    def _inspect_button_menu(self, field, *, choose=None):
+        """Use the common owned click/read path for one explicit button menu."""
+        selector=field.get('selector')
+        owner=deepcopy(field.get('choice',{}).get('menu'))
+        keys=('name','selector','form','type','required','context','human_only','write','compare')
+        expected={key:field.get(key) for key in keys}
+        lease={key:self.state.get(key) for key in ('handle','tab','account','site','context','origin','purpose','posting_id')}
+        def current(page):
+            self._safe(page)
+            matches=[item for item in page.get('fields',[]) if item.get('selector')==selector]
+            if len(matches)!=1:raise Refused('FIELD_CONTRACT','The observed menu is no longer unique.')
+            item=matches[0];choice=item.get('choice',{})
+            if (not isinstance(selector,str) or not isinstance(owner,dict) or
+                    any(item.get(key)!=expected[key] for key in keys) or choice.get('kind')!='button-menu' or
+                    choice.get('menu')!=owner or choice.get('requires_search') is not False or choice.get('search_selector') or
+                    item.get('write')!={'command':'inspect-choice'} or item.get('compare')!={'mode':'exact'} or
+                    item.get('type')!='select' or choice.get('open_selector')!=selector or
+                    item.get('choice_identity')!=dict(kind='button-menu',menu=owner)):
+                raise Refused('FIELD_CONTRACT','The native button-menu ownership or contract changed.')
+            return item
+        def surface(page):
+            item=current(page);choice=item['choice']
+            owned={selector,*[o['selector'] for o in choice.get('live',[])]}
+            cached=self.state.get('choice_catalog',{}).get(selector,{})
+            if choice.get('inspected') and cached.get('kind')=='button-menu' and cached.get('menu')==owner:
+                owned.update(o['selector'] for o in cached.get('options',[]))
+            output={key:deepcopy(page.get(key)) for key in ('url','step','heading','errors','unreadable','unknown',
+                'challenge','signed_out','blocked','account_creation','submission_terms','blocking_surfaces','safety_fields',
+                'submit_control','next_control','previous_control','apply_control')}
+            output['fields']=[f for f in page['fields'] if f.get('selector')!=selector]
+            for key in ('controls','safety_controls'):
+                output[key]=[c for c in page.get(key,[]) if c.get('selector') not in owned]
+            def button_ref(row):
+                ref=row.get('refs',{}).get('button')
+                return ref if isinstance(ref,str) else ref.get('sel') if isinstance(ref,dict) else None
+            output['site_fields']=[row for row in page.get('site_fields',[]) if button_ref(row)!=selector]
+            if isinstance(page.get('site_state'),dict):
+                state=deepcopy(page['site_state'])
+                if isinstance(state.get('menus'),list):
+                    state['menus']=[m for m in state['menus'] if (m.get('button') or {}).get('sel')!=selector]
+                output['site_state']=state
+            return output
+        initial=self._raw_read();item=current(initial);before=item['value'];outside=surface(initial)
+        if before!=field.get('value'):
+            raise Refused('FORM_CHANGED','The menu selection changed before inspection.')
+        def fresh():
+            if any(self.state.get(key)!=value for key,value in lease.items()):
+                raise Refused('IDENTITY_OR_PAGE','The owned browser lease changed during menu inspection.')
+            page=self._raw_read()
+            if page.get('url')!=initial.get('url') or page.get('url')!=self.state.get('choice_url'):
+                raise Refused('IDENTITY_OR_PAGE','The menu left its observed application URL.')
+            item=current(page)
+            if surface(page)!=outside:
+                raise Refused('FORM_CHANGED','A field, source observation or control outside this menu changed.')
+            return item
+        def validate_target(item,target):
+            allowed=[selector,*[o['selector'] for o in item['choice']['live'] if o.get('enabled') is True]]
+            if target not in allowed:
+                raise Refused('OPTION_MISMATCH','Choose one current enabled menu control.')
+            from root_actions import root_source
+            payload=dict(menu=owner,target=target,button_text=item['choice']['display']['raw_text'],
+                option=next((o['label'] for o in item['choice']['live'] if o['selector']==target),None))
+            native=self._command('eval','''(p=>{
+              const dom=('''+root_source()+''')(document),m=p.menu;
+              const one=s=>{try{return dom.resolve(s);}catch{return null;}};
+              const root=one(m.root_selector),button=one(m.button_selector),label=one(m.label_selector),target=one(p.target);
+              const text=e=>(e?.innerText || e?.textContent || '').replace(/\\s+/g,' ').trim();
+              const available=e=>{if(!e?.getClientRects().length || e.disabled || e.matches(':disabled'))return false;
+                for(let n=e;n;n=dom.parent(n)){const s=getComputedStyle(n);if(n.hidden || n.inert || n.getAttribute('aria-hidden')==='true' ||
+                  n.getAttribute('aria-disabled')==='true' || s.display==='none' || s.visibility==='hidden' || Number(s.opacity)===0)return false;}return true;};
+              if(!root || !button || !label || !target || root.matches('form,body,html') || dom.root(root)!==document ||
+                dom.root(button)!==document || !dom.contains(root,button) || !dom.contains(root,label) || !available(root) || !available(target) ||
+                one(m.form_selector)!==dom.closest(button,'form') || !dom.contains(one(m.form_selector),root) ||
+                !button.matches('button') || button.type!=='button' || button.hasAttribute('formaction') ||
+                button.getAttribute(m.owner.attribute)!==m.owner.value || text(button)!==p.button_text || text(label)!==m.label_text ||
+                dom.all('button').filter(e=>e.getAttribute(m.owner.attribute)===m.owner.value).length!==1)return false;
+              const terms=[text(label),text(target),target.getAttribute('aria-label'),target.id,target.getAttribute('autocomplete')].join(' ');
+              if(/\\b(?:password|passphrase|passcode|captcha|authenticator|otp|totp|2fa|mfa|one[- ]time|verification code|security question)\\b/i.test(terms))return false;
+              if(target===button)return true;
+              const popups=dom.all('[id]').filter(e=>e.id===m.popup_id),popup=popups[0];
+              return popups.length===1 && available(popup) && !dom.contains(popup,root) && dom.contains(popup,target) &&
+                ['menu','listbox'].includes(popup.getAttribute('role')) && target.matches('button') && target.type==='button' &&
+                !target.hasAttribute('formaction') && ['menuitem','menuitemradio','option'].includes(target.getAttribute('role')) &&
+                text(target)===p.option && !/^(?:submit|apply|send|finish)(?:\\b|$)/i.test(text(target));
+            })('''+json.dumps(payload)+')')
+            if native is not True:
+                raise Refused('FIELD_CONTRACT','The current DOM does not prove a bounded non-submitting menu action.')
+        def click(target):
+            self.authorize_write()
+            item=fresh()
+            validate_target(item,target)
+            self._command('click',target)
+            self.wait_settled(inspect_choices=False)
+        if choose is not None and choose==before and not item['choice']['expanded']:
+            validate_target(item,selector)
+            if not item['choice'].get('inspected'):
+                raise Refused('BUTTON_MENU_UNPROVEN','The closed menu has no current complete item proof.')
+            return  # The selection phase is already set; discovery is separate.
+        try:
+            if not item['choice']['expanded']:click(selector)
+            deadline=time.monotonic()+self.timing('choice_seconds')
+            previous,quiet=None,None
+            while True:
+                item=fresh();choice=item['choice'];options=choice['live']
+                labels=[o['label'] for o in options]
+                if len(set(labels))!=len(labels):raise Refused('FORM_UNREADABLE','Menu option labels must be unique.')
+                stamp=json.dumps(options,sort_keys=True);instant=time.monotonic()
+                if choice['expanded'] and choice['ready'] and not choice['loading'] and options:
+                    if stamp!=previous:quiet=instant
+                    elif quiet is not None and instant-quiet>=self.timing('choice_stable_seconds'):break
+                else:quiet=None
+                if instant>=deadline:raise Refused('FORM_UNREADABLE','The owned menu did not expose stable native options.')
+                previous=stamp;time.sleep(self.timing('poll_seconds'))
+            self.state.setdefault('choice_catalog',{})[selector]=dict(kind='button-menu',label=field['name'],menu=owner,options=deepcopy(options))
+            if choose is not None and choose not in labels:
+                raise Refused('OPTION_MISMATCH','No exact observed menu item matches the selected answer.')
+            click(selector if choose is None else next(o['selector'] for o in options if o['label']==choose))
+            actual=fresh()
+            if actual['choice']['expanded'] or actual['value']!=(before if choose is None else choose):
+                raise Refused('READBACK_MISMATCH','The menu did not close with the exact expected button value.')
+            if not actual['choice'].get('inspected'):
+                raise Refused('BUTTON_MENU_UNPROVEN','The closed menu no longer exposes its complete checked item inventory.')
+            write_json(self._path(self.state['handle']),self.state)
+        finally:
+            # A changed owner cannot receive a speculative cleanup click.
+            try:
+                item=fresh()
+                if item['choice']['expanded']:click(selector)
+            except Refused:
+                pass
 
     def read(self, *, transition=False, refresh_choices=False, inspect_choices=True):
         if self.state and self.state.get('purpose')=='application-pending':

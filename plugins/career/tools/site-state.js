@@ -91,6 +91,87 @@
     if (field.visible === false) continue;
     if (typeof field.label !== 'string' || !field.label.trim()) { problem(field, 'missing question label'); continue; }
     const refs = field.refs || {};
+    const menuBindings = Array.isArray(observation.menu_bindings) ? observation.menu_bindings : [];
+    const menuMatches = refs.button ? menuBindings.filter(item => item && reference(item.button) === reference(refs.button)) : [];
+    if (menuMatches.length) {
+      const binding=menuMatches[0], button=reference(refs.button), root=reference(binding.root), label=reference(binding.label);
+      const popup=binding.popup?reference(binding.popup):null, owner=binding.owner, display=binding.display;
+      const nativeForm=button && dom.closest(button,'form');
+      const exact=ref=>ref && (typeof ref==='string' || ref.nth==null);
+      const available=el=>el && visible(el) && !el.matches(':disabled') && !dom.closest(el,'[inert],[aria-disabled=true]');
+      const action=el=>available(el) && el.matches('button') && el.type==='button' && !el.hasAttribute('formaction');
+      const roleItem=el=>['menuitem','menuitemradio','option'].includes(el.getAttribute('role'));
+      const sensitive=el=>stopped(el) || /\b(?:password|passphrase|passcode|captcha|authenticator|otp|totp|2fa|mfa|one[- ]time|verification code|security question)\b/i.test(
+        [text(el),el.getAttribute('aria-label'),el.getAttribute('autocomplete'),el.id].join(' '));
+      if (menuMatches.length!==1 || rows.filter(row=>reference(row?.refs?.button)===button).length!==1 ||
+          field.widget!=='select' || ![refs.button,binding.root,binding.label,...(binding.popup?[binding.popup]:[])].every(exact) ||
+          !root || !label || !button || root.matches('form,body,html') || dom.root(root)!==document || dom.root(button)!==document ||
+          !nativeForm || !dom.contains(nativeForm,root) ||
+          !dom.contains(root,button) || !dom.contains(root,label) || !available(root) || !action(button) ||
+          !owner || typeof owner.attribute!=='string' || !/^(?:aria-controls|data-[a-z0-9-]+)$/.test(owner.attribute) ||
+          typeof owner.value!=='string' || !owner.value || button.getAttribute(owner.attribute)!==owner.value ||
+          dom.all('button').filter(el=>el.getAttribute(owner.attribute)===owner.value).length!==1 ||
+          !display || typeof display.raw_text!=='string' || typeof display.value!=='string' ||
+          text(button)!==display.raw_text || field.value!==display.value ||
+          (display.value!==display.raw_text && !(display.value==='' && display.empty_text===display.raw_text)) ||
+          !Array.isArray(binding.items)) {
+        problem(field,'button-menu needs exact native ownership and a non-submitting button'); continue;
+      }
+      const matchingPopups=dom.all('[id]').filter(el=>el.id===owner.value);
+      const nativeMembers=dom.all('input,select,textarea',root);
+      if (nativeMembers.some(el=>!el.matches('select') || el.getAttribute('aria-hidden')!=='true' || visible(el) || el.options.length) ||
+          dom.all('button,a[href]',root).some(el=>el!==button)) {
+        problem(field,'button-menu root contains another native field or action'); continue;
+      }
+      if (matchingPopups.length>(popup?1:0) || popup && (matchingPopups[0]!==popup || dom.root(popup)!==document ||
+          dom.contains(popup,root) || !['menu','listbox'].includes(popup.getAttribute('role')))) {
+        problem(field,'ambiguous button-menu popup ownership'); continue;
+      }
+      const opened=!!popup && visible(popup), live=[];
+      let invalid=false;
+      for (const item of binding.items) {
+        const el=reference(item?.ref);
+        if (!item || !exact(item.ref) || !popup || !el || !dom.contains(popup,el) || !roleItem(el) || !action(el) ||
+            text(el)!==item.text || !item.text || dom.all('input,select,textarea,a[href],button',el).length) { invalid=true; break; }
+        live.push({label:item.text,selector:selector(el),key:el.id || '',enabled:true});
+      }
+      const allItems=popup?dom.all('[role=menuitem],[role=menuitemradio],[role=option]',popup):[];
+      const shown=allItems.filter(visible);
+      if (invalid || popup && dom.all('button,input,select,textarea,a[href]',popup).some(el=>!allItems.includes(el)) ||
+          (!opened && live.length) || opened && (shown.length!==live.length ||
+          shown.some(el=>!live.some(item=>resolve(item.selector)===el))) ||
+          new Set(live.map(item=>item.label)).size!==live.length || new Set(live.map(item=>item.selector)).size!==live.length) {
+        problem(field,'button-menu items need complete unique native button identities'); continue;
+      }
+      const menu={root_selector:selector(root),button_selector:selector(button),label_selector:selector(label),
+        form_selector:selector(nativeForm),popup_id:owner.value,owner:{attribute:owner.attribute,value:owner.value},label_text:text(label),empty_text:display.empty_text};
+      const cached=observation.choice_catalog?.[selector(button)];
+      const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+      const stored=Array.isArray(cached?.options)?cached.options:[];
+      const cachedValid=cached?.kind==='button-menu' && cached.label===field.label && equal(cached.menu,menu) && !!popup &&
+        stored.length===allItems.length && stored.length>0 && new Set(stored.map(item=>item.label)).size===stored.length &&
+        stored.every((item,index)=>resolve(item.selector)===allItems[index] && text(allItems[index])===item.label &&
+          allItems[index].matches('button') && allItems[index].type==='button' && !allItems[index].disabled &&
+          !allItems[index].hasAttribute('formaction'));
+      const options=opened?live:cachedValid?stored:[];
+      const found={name:field.label,visible_name:field.label,id:button.id || '',selector:selector(button),
+        form:dom.closest(button,'form')?selector(dom.closest(button,'form')):null,type:'select',
+        required:!!field.required || root.getAttribute('aria-required')==='true' || button.getAttribute('aria-required')==='true',
+        value:display.value,options:options.map(item=>item.label),context:field.section || '',
+        human_only:sensitive(button) || sensitive(label) || sensitive(root) || allItems.some(sensitive),
+        write:{command:'inspect-choice'},compare:{mode:'exact'},
+        choice:{kind:'button-menu',label:field.label,open_selector:selector(button),requires_search:false,
+          expanded:opened,live,loading:!![root,popup].filter(Boolean).find(el=>el.getAttribute('aria-busy')==='true'),
+          ready:opened,inspected:cachedValid,menu,display:{raw_text:display.raw_text,empty_text:display.empty_text}}};
+      found.choice_identity={kind:'button-menu',menu};
+      if (typeof found.selector!=='string' || options.some(item=>typeof item.selector!=='string')) {
+        problem(field,'rooted button-menu actions are not supported'); continue;
+      }
+      // Only these exact observed nodes are accounted. Descendant fields and
+      // unrelated unknowns keep their own native contracts and safety inventory.
+      account([root,label,button,...(popup?[popup]:[]),...allItems],found);
+      continue;
+    }
     if (field.widget === 'date') {
       const units = ['month', 'day', 'year'].filter(unit => refs[unit]);
       const parts = units.map(unit => reference(refs[unit]));

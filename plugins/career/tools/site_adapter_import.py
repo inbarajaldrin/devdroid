@@ -229,7 +229,50 @@ def _page_parts(source, module):
     return '', None, scripts
 
 
-def _page_program(source, module, rules=None):
+def _menu_observation(source, module):
+    """Compose one reviewed source read closure; this emits observations only."""
+    if module != 'bamboohr_page':
+        return None
+    pins = {
+        'BAMBOO_JS':'522bfc74324a89bd4c26b8839cd55c1eee29d9f0e0db8a2d3f47f4e1dc076e20',
+        'STATE':'ce3dcbdc88b2d7299eb0e615a42cbcdcde2ddc116e871381a5590ff8daee741c',
+        'MENU':'9e2cd6bea4b4edb58142a00dc0d81b21150eeac6c41257d91bb6c58866c47cf5',
+        'MENU_VALUE':'bfd2c984eaf5a72da6b65d2d0e9d4d3675541b928aa75733b3ce383baac06955'}
+    try:
+        scripts={name:source.constant(module,name) for name in pins}
+        base=source.constant('form_page','BASE')
+        fields=source.constant('form_page','FIELDS')
+        prelude,_,local_scripts=_page_parts(source,module)
+        rows=source.module('apply_bamboohr')['tree']
+        menu=next(node for node in rows.body if isinstance(node,ast.FunctionDef) and node.name=='menu_rows')
+        if (any(not isinstance(scripts[name],str) or digest(scripts[name].encode())!=sha for name,sha in pins.items()) or
+                not isinstance(base,str) or digest(base.encode())!='b5bad2efc15e37ef75c4bf7c76fafa76806c7de4ede284f50523c4e6295e6285' or
+                not isinstance(fields,str) or digest(fields.encode())!='44f200c8673c408593b1e01e18b23de38a8ee985bc39e0a7d0a9b1b57270445c' or
+                prelude!=base+scripts['BAMBOO_JS'] or local_scripts.get('FIELDS',fields)!=fields or
+                digest(ast.unparse(menu).encode())!='4e65a2d92b7721b053b23a09a5264973773b25247a6ce2b36385ab0beb2a2731'):
+            return None
+    except (KeyError,ValueError,TypeError,FileNotFoundError,StopIteration):
+        return None
+    return '''((observation, catalog) => {
+      const readMenu=(__MENU__), readValue=(__MENU_VALUE__);
+      const fields=[...observation.fields], bindings=[];
+      for(const m of observation.state.menus || []) {
+        const matches=m.button && m.button.nth==null ? document.querySelectorAll(m.button.sel) : [];
+        const button=matches.length===1?matches[0]:null;
+        const roots=ROOT()?[...ROOT().querySelectorAll('[data-fabric-component~="SelectField"]')].filter(w=>w.querySelector('button[data-menu-id]')===button):[];
+        const root=roots.length===1?roots[0]:null, label=root?.querySelector('label'), popup=document.getElementById(m.menu);
+        const got=readMenu(m.menu), display=readValue(m.menu);
+        fields.push({label:m.label,widget:'select',required:m.required,fid:'menu:'+m.menu,aid:m.menu,
+          options:got.items.map(item=>({text:item.text})),value:m.value || '',refs:{button:m.button}});
+        bindings.push({button:m.button,root:REF(root),label:REF(label),popup:REF(popup),
+          owner:{attribute:'data-menu-id',value:m.menu},items:got.items,
+          display:{raw_text:T(button),value:display.v,empty_text:'–Select–'}});
+      }
+      return {...observation,fields,menu_bindings:bindings,choice_catalog:catalog};
+    })'''.replace('__MENU__',scripts['MENU']).replace('__MENU_VALUE__',scripts['MENU_VALUE'])
+
+
+def _page_program(source, module, rules=None, *, _observation_transform=None):
     prelude, state, scripts = _page_parts(source, module)
     if not state:
         return None
@@ -241,8 +284,11 @@ def _page_program(source, module, rules=None):
             pass
     field_call = '('+fields+')()' if fields and ARROW.match(fields) else 'Array.isArray(state) ? state : []'
     site = module.removesuffix('_page').replace('_','-')
+    observation='{platform:'+json.dumps(site)+',state,fields:'+field_call+',rules:'+json.dumps(rules or [])+'}'
+    if _observation_transform is not None:
+        observation='('+_observation_transform+')('+observation+',typeof catalog === "object" ? catalog : {})'
     return ('(() => {' + prelude + '\nconst state = (' + state + ')();\n'
-            'return {platform:'+json.dumps(site)+',state,fields:'+field_call+',rules:'+json.dumps(rules or [])+'};})')
+            'return '+observation+';})')
 
 
 def reader_extensions(*extensions):
@@ -483,7 +529,8 @@ def convert(source_tools, destination_clis, *, domains=None, binding_catalog=Non
         if unresolved:
             pending.append(dict(site=site, source=row['path'], reason='Python helpers require a port onto the shared career engine', definitions=unresolved))
         if module.endswith('_page'):
-            program = _page_program(source, module, state.get('field_rules'))
+            program = _page_program(source, module, state.get('field_rules'),
+                _observation_transform=_menu_observation(source,module))
             dismiss=render_dismiss_controls(source,site)
             bootstrap=render_bootstrap(source,site)
             reader_pending=dismiss['pending']+bootstrap['pending']
