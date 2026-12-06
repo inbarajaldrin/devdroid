@@ -49,7 +49,7 @@ def test_all_ios_sources_strict_typecheck_only(tmp_path):
     subprocess.run(['xcrun', 'swiftc', '-typecheck', '-parse-as-library', '-swift-version', '5',
         '-strict-concurrency=complete', '-warnings-as-errors', '-sdk', sdk,
         '-target', 'arm64-apple-ios17.0-simulator', '-module-cache-path', str(tmp_path/'modules'),
-        *map(str, sorted((APP/'Sources').glob('*.swift')))], check=True, capture_output=True, text=True)
+        *map(str, sorted(p for p in (APP/'Sources').rglob('*.swift') if 'ShareExtension' not in p.parts))], check=True, capture_output=True, text=True)
 
 
 def test_declared_entitlements_require_explicit_environment_and_keep_existing_identity():

@@ -18,7 +18,9 @@ targets:
     platform: iOS
     sources:
       - path: Sources
+        excludes: [ShareExtension]
       - path: Resources
+        excludes: [ShareExtension]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ${BUNDLE_ID_PREFIX}.careerapp

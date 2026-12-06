@@ -16,6 +16,7 @@ struct CareerApp: App {
 struct RootView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.scenePhase) private var scenePhase
+    @StateObject private var incoming = IncomingLinks()
     /// While the app is in front the data is checked this often; `GET /stamp` costs next to nothing.
     private static let poll: Duration = .seconds(15)
 
@@ -95,6 +96,15 @@ struct RootView: View {
             }
         }
         .animation(.easeInOut(duration: 0.2), value: store.toast)
+        .task { await store.importSharedLinks(incoming) }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await store.importSharedLinks(incoming) } }
+        }
+        .onChange(of: store.pairing) { _, _ in Task { await store.importSharedLinks(incoming) } }
+        .alert("Shared links", isPresented: $incoming.showNotice) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(incoming.notice) }
+
     }
 }
 

@@ -28,6 +28,7 @@ enum APIError: LocalizedError {
 /// Closure-based client (see apple-dev-docs guides/swiftui/components/lightweight-clients.md):
 /// URL building and decoding live here, state lives in AppStore.
 struct APIClient {
+    var forwardedIntake: @Sendable (String) async throws -> Data
     var health: @Sendable () async throws -> Health
     var stamp: @Sendable () async throws -> DataStamp
     var list: @Sendable () async throws -> [Posting]
@@ -184,10 +185,10 @@ extension APIClient {
             return r
         }
 
-        @Sendable func send(_ r: URLRequest) async throws -> Data {
+        @Sendable func send(_ r: URLRequest, using custom: URLSession? = nil) async throws -> Data {
             try gate.check()                      // a shut gate sends nothing: no more failed sign-ins
             let (data, resp): (Data, URLResponse)
-            do { (data, resp) = try await session.data(for: r) }
+            do { (data, resp) = try await (custom ?? session).data(for: r) }
             catch { throw APIError.transport(error.localizedDescription) }
             let http = resp as? HTTPURLResponse
             let code = http?.statusCode ?? 0
@@ -210,6 +211,11 @@ extension APIClient {
         let images = ImageCache()
 
         return APIClient(
+            forwardedIntake: { url in
+                let transport = IncomingLinkHTTP.session()
+                defer { transport.invalidateAndCancel() }
+                return try await send(try request("intake", method: "POST", body: ["url": url, "channel": "forwarded"]), using: transport)
+            },
             health: { try decode(Health.self, try await send(try request("health"))) },
             stamp: { try decode(DataStamp.self, try await send(try request("stamp"))) },
             list: { try decode([Posting].self, try await send(try request("postings"))) },

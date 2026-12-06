@@ -120,9 +120,19 @@ final class AppStore {
 
     // MARK: pairing
 
+    func importSharedLinks(_ incoming: IncomingLinks) async {
+        let before = incoming.imported
+        await incoming.receive(pairing: pairing) { url in
+            guard let client else { throw APIError.notPaired }
+            return try await client.forwardedIntake(url)
+        }
+        if incoming.imported > before { tab = .inbox; await refresh() }
+    }
+
     func pair(_ p: Pairing) {
-        if !PairingStore.save(p) {
-            flash(.error, "Keychain refused the token; you will have to pair again after the next launch.")
+        guard PairingStore.save(p) else {
+            flash(.error, "Keychain refused the pairing. The previous pairing was kept.")
+            return
         }
         AuthGate.forget()
         authProblem = nil

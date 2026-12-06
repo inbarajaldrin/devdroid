@@ -57,6 +57,7 @@ struct ShellView: View {
     @State private var sharing = false
     @StateObject private var notifications = PhoneNotifications.shared
     @State private var notificationAlert = false
+    @StateObject private var incoming = IncomingLinks()
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
@@ -108,8 +109,12 @@ struct ShellView: View {
         }
         .task { await connect() }
         .task(id: phase) {
-            if phase == .active { await notifications.refresh() }
+            if phase == .active { await notifications.refresh(); await importSharedLinks() }
         }
+        .alert("Shared links", isPresented: $incoming.showNotice) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(incoming.notice) }
+        .onChange(of: incoming.imported) { _, _ in fragment = "#/inbox" }
         .onChange(of: notifications.notice) { _, message in
             if !message.isEmpty { notificationAlert = true }
         }
@@ -130,14 +135,22 @@ struct ShellView: View {
         }
     }
 
+    @MainActor private func importSharedLinks() async {
+        await incoming.receive(pairing: pairing) { url in
+            guard ready, let pairing else { throw ShareError.server("Connect to your server to import the saved link.") }
+            return try await IncomingLinkHTTP.post(url, request: pairing.request("intake"))
+        }
+    }
+
     @MainActor private func connect() async {
         notifications.attach(pairing)
-        guard let pairing else { return }
+        guard let pairing else { await importSharedLinks(); return }
         busy = true; defer { busy = false }
         do {
             try await pairing.checkProtocol()
             guard self.pairing == pairing else { return }
             ready = true; error = ""
+            await importSharedLinks()
             if let route = notifications.pendingRoute { fragment = route.fragment; notifications.consumeRoute() }
         }
         catch { ready = false; self.error = error.localizedDescription }
@@ -166,6 +179,7 @@ struct ShellView: View {
             guard PairingStore.save(saved) else { throw ShellError.keychain }
             notifications.attach(saved)
             pairing = saved; ready = true; link = ""; error = ""
+            await importSharedLinks()
         } catch { self.error = error.localizedDescription }
     }
 

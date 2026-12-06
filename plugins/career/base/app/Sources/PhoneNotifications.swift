@@ -14,7 +14,7 @@ final class PhoneNotifications: ObservableObject {
     private var configuration: PhonePushConfiguration?
     private var revision = 0
     private var reportRegistration = false
-    private let session = URLSession(configuration: .ephemeral, delegate: PhonePushRedirectDelegate(), delegateQueue: nil)
+    private let session = URLSession(configuration: .ephemeral, delegate: PairedRedirectDelegate(), delegateQueue: nil)
 
     private var service: String? { Bundle.main.bundleIdentifier.map { $0 + ".push" } }
     private func fingerprint(_ pairing: Pairing) -> String {
@@ -194,13 +194,5 @@ final class PhoneApplicationDelegate: NSObject, UIApplicationDelegate {
     }
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
         PhoneNotifications.shared.registrationFailed()
-    }
-}
-
-
-final class PhonePushRedirectDelegate: NSObject, URLSessionTaskDelegate {
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        completionHandler(nil) // A paired endpoint cannot forward tokens or bearer headers to another route.
     }
 }

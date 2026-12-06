@@ -88,12 +88,24 @@ def push_build(tmp_path, monkeypatch):
                 app_source = kwargs['cwd']
                 info = plistlib.loads((app_source / 'Resources/Info.plist').read_bytes())
                 entitlement = plistlib.loads((app_source / 'Resources/Push.entitlements').read_bytes())
-                self.archives.append(dict(argv=argv, info=info, entitlement=entitlement, env=kwargs['env']))
+                self.archives.append(dict(argv=argv, info=info, entitlement=entitlement, env=kwargs['env'],
+                    spec=__import__('yaml').safe_load((app_source/'project.yml').read_text()),
+                    host_entitlement=plistlib.loads((app_source/'Resources/Host.entitlements').read_bytes()) if (app_source/'Resources/Host.entitlements').exists() else {}))
                 archive = Path(argv[argv.index('-archivePath') + 1]) / 'Products/Applications/Career.app'
                 archive.mkdir(parents=True)
                 info.update(CFBundleIdentifier=kwargs['env']['BUNDLE_ID_PREFIX']+'.careerapp', CFBundleShortVersionString='1.0')
                 if self.wrong_environment is not None: info['CareerAPNSEnvironment']=self.wrong_environment
                 (archive/'Info.plist').write_bytes(plistlib.dumps(info))
+                if info.get('CareerShareAppGroup'):
+                    extension = archive/'PlugIns/CareerShare.appex'
+                    extension.mkdir(parents=True)
+                    (extension/'Info.plist').write_bytes(plistlib.dumps(dict(
+                        CFBundleIdentifier=kwargs['env']['BUNDLE_ID_PREFIX']+'.careerapp.share',
+                        CareerShareAppGroup=info['CareerShareAppGroup'])))
+                    self.archives[-1]['share_spec'] = __import__('yaml').safe_load(
+                        (app_source/'Sources/ShareExtension/project.yml').read_text())
+                    self.archives[-1]['share_entitlement'] = plistlib.loads(
+                        (app_source/'Resources/ShareExtension/Share.entitlements').read_bytes())
             elif '-exportArchive' in argv:
                 options=plistlib.loads(Path(argv[argv.index('-exportOptionsPlist')+1]).read_bytes())
                 assert options['teamID'] == kwargs['env']['APPLE_TEAM_ID']
@@ -116,7 +128,10 @@ def test_explicit_push_build_selects_actual_contract_and_scratch_templates(push_
     result=build(root,run=boundary)
     capture=boundary.archives[0]
     assert 'CAREER_APNS_ENVIRONMENT='+environment in capture['argv']
-    assert 'CODE_SIGN_ENTITLEMENTS=Resources/Push.entitlements' in capture['argv']
+    assert not any(arg.startswith('CODE_SIGN_ENTITLEMENTS=') for arg in capture['argv'])
+    spec = capture['spec']
+    assert spec['targets']['Career']['settings']['base']['CODE_SIGN_ENTITLEMENTS'] == 'Resources/Host.entitlements'
+    assert capture['host_entitlement'] == {'aps-environment': environment}
     assert capture['env']['APPLE_TEAM_ID']=='TEAMTEST01' and capture['env']['BUNDLE_ID_PREFIX']=='org.fixture'
     assert capture['env']['CAREER_APNS_ENVIRONMENT']==environment and 'CODE_SIGN_ENTITLEMENTS' not in capture['env']
     assert capture['info']['CareerAPNSEnvironment']==capture['entitlement']['aps-environment']==environment

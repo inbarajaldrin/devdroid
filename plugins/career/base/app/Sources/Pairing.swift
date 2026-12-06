@@ -28,6 +28,8 @@ enum PairingStore {
     private static let service = Bundle.main.bundleIdentifier ?? "careerapp.starterkit"
     private static let account = "api_token"
 
+    static var revision: Int { UserDefaults.standard.integer(forKey: "pairing.revision") }
+
     static func load() -> Pairing? {
         guard let host = UserDefaults.standard.string(forKey: hostKey), !host.isEmpty,
               let token = Keychain.read(service: service, account: account), !token.isEmpty else { return nil }
@@ -39,10 +41,12 @@ enum PairingStore {
     static func save(_ p: Pairing) -> Bool {
         guard Keychain.write(service: service, account: account, value: p.token) == errSecSuccess else { return false }
         UserDefaults.standard.set(p.host, forKey: hostKey)
+        UserDefaults.standard.set(revision + 1, forKey: "pairing.revision")
         return true
     }
 
     static func clear() {
+        UserDefaults.standard.set(revision + 1, forKey: "pairing.revision")
         UserDefaults.standard.removeObject(forKey: hostKey)
         Keychain.delete(service: service, account: account)
     }

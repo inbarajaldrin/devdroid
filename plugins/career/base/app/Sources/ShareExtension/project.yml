@@ -1,0 +1,23 @@
+targets:
+  Career:
+    dependencies:
+      - target: CareerShare
+        embed: true
+        link: false
+  CareerShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Sources/ShareExtension
+        excludes: [project.yml]
+      - path: Sources/Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ${BUNDLE_ID_PREFIX}.careerapp.share
+        PRODUCT_NAME: CareerShare
+        INFOPLIST_FILE: Resources/ShareExtension/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Resources/ShareExtension/Share.entitlements
+        APPLICATION_EXTENSION_API_ONLY: true
+        SKIP_INSTALL: true
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_STRICT_CONCURRENCY: complete

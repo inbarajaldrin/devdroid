@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "setting": "phone_share",
+  "app_group_template": "group.${BUNDLE_ID_PREFIX}.careerapp",
+  "extension_bundle_template": "${BUNDLE_ID_PREFIX}.careerapp.share",
+  "project_path": "Sources/ShareExtension/project.yml",
+  "info_path": "Resources/ShareExtension/Info.plist",
+  "entitlements_path": "Resources/ShareExtension/Share.entitlements",
+  "route": "/api/intake",
+  "channel": "forwarded",
+  "shared_data": [
+    "version",
+    "id",
+    "url",
+    "createdAt"
+  ],
+  "requires_reviewed_rebuild": true
+}
