@@ -924,6 +924,11 @@ class Workflow:
             fingerprint['source_policies']={role:_select_source(self,rec,role,config_map[role],config_map)[1]
                 for role in ('resume','portfolio') if isinstance(config_map.get(role),dict) and
                 config_map[role].get('mode')=='source-policy'}
+            stage_roles=[role for role in ('resume','portfolio','cover_letter')
+                         if isinstance(config_map.get(role),dict) and config_map[role].get('mode')=='source-stage']
+            if stage_roles and isinstance(rec.get('id'),str) and rec['id']:
+                from application_materials import stage_fingerprint
+                fingerprint['source_stages']={role:stage_fingerprint(self,rec,role) for role in stage_roles}
         if any(isinstance(config_map.get(role),dict) and config_map[role].get('mode')=='generate' for role in ('resume','portfolio','cover_letter')):
             from roles import RoleCatalog
             selected_role=RoleCatalog(self.root,self.settings).get('drafter')
