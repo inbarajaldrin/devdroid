@@ -166,6 +166,7 @@ def _verify(root, receipt_id, source, stack):
         if earlier['kind']!=kind or earlier['seen']!=reference['seen']:
             raise Refused('CV_SETUP_RECEIPT', 'A referenced CV setup receipt changed.')
     if receipt['kind']=='tools':
+        cv.verify_source_files(receipt['result']['toolchain'])
         for name, recipe in receipt['result']['toolchain'].items():
             if name in ('pdf','latex'):
                 cv.validate_recipe(recipe,output_format='text' if name=='pdf' else 'pdf')
@@ -209,6 +210,8 @@ def _operate(root, kind, source, capture, action, *, optional_source=False):
         receipt['result'] = result
         with locked(root):
             _check_context(root,receipt,source)
+            if kind=='tools':
+                cv.verify_source_files(result['toolchain'])
             for ref_kind, ref in references.items():
                 current = _required(root,ref['id'],ref_kind,source)
                 if current['seen']!=ref['seen']:

@@ -65,6 +65,15 @@ guided = cv_setup.guidance(home, extraction_id=extracted['id'],
   it executes no tool, installs nothing and chooses no model or strategy. A
   caller selecting that technical receipt passes its id to `extract`/`guidance`.
   There is no separate final approval flow for technical configuration.
+  Multi-file LaTeX inputs accept an explicit closure, for example
+  `source_files={'parts/work.tex': '/chosen/original/work.tex'}`. Each key is a
+  safe path inside the existing extraction snapshot; each value is an explicit
+  absolute original path. The tool receipt retains `toolchain.files` for the
+  existing copier and `toolchain.source_files` pins containing each dependency's
+  `selected_path`, resolved `path` and `sha256`. The shared pure
+  `cv_documents.verify_source_files` checks them before extraction and on every
+  later receipt verification. Editing bytes or retargeting an alias requires a
+  fresh technical receipt. No source directory is scanned for dependencies.
 - `extract(home, *, tools_id=None, source=None, run=None)` delegates to the
   existing extraction module. UTF-8 text needs no binary. PDF/LaTeX needs the
   selected pinned tools. Outputs remain under `resume/extractions`; originals
@@ -89,6 +98,10 @@ intake copy. An unanswered or unapplied intake file is not a default. An explici
 `source` is allowed, but subsequent calls must pass that current explicit choice
 again, or have the same source selected in settings. The sidecar never falls back
 to an old receipt's path. Tools may be proposed without a source before intake.
+The intake copy remains the main source even when the original TeX file uses
+companions. Supplying `source_files` does not replace that source or copy its
+parent directory. `source.tex` and extraction output paths are reserved; include
+the complete closure under distinct relative names such as `parts/work.tex`.
 
 ## Receipt protocol
 

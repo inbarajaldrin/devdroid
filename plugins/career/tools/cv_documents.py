@@ -220,6 +220,47 @@ def latex_document(text, recipe):
 
 
 @_typed
+def verify_source_files(toolchain):
+    """Read-only validation of declared snapshot names and optional original pins.
+
+    Raw legacy ``files`` maps remain supported. Technical proposals also carry
+    ``source_files`` pins binding each selected alias, resolved path and bytes.
+    """
+    if not isinstance(toolchain, dict):
+        raise Refused('CV_INPUT', 'Supply a document toolchain object.')
+    files = toolchain.get('files', {})
+    if not isinstance(files, dict):
+        raise Refused('CV_INPUT', 'Supply LaTeX dependencies as an explicit relative-path snapshot.')
+    reserved = {'source.tex', 'source.pdf', 'build.log', 'source.fls', 'source.aux',
+                'source.log', 'pdf-text', 'receipt.json'}
+    for relative, original in files.items():
+        if (not isinstance(relative, str) or not relative or '\\' in relative or '\0' in relative
+                or Path(relative).is_absolute() or Path(relative).as_posix() != relative
+                or any(part in ('.', '..') for part in relative.split('/'))
+                or relative.split('/')[0] in reserved
+                or not isinstance(original, str) or not original or '\0' in original):
+            raise Refused('CV_INPUT', 'Snapshot files need distinct safe relative names and explicit source paths.')
+    if any(other.startswith(relative+'/') for relative in files for other in files if other != relative):
+        raise Refused('CV_INPUT', 'A snapshot file cannot also be a dependency directory.')
+    if 'source_files' not in toolchain:
+        return copy.deepcopy(files)
+    pins = toolchain['source_files']
+    if not isinstance(pins, dict) or set(pins) != set(files):
+        raise Refused('CV_INPUT', 'Each declared dependency needs its selected path, resolved path and SHA256 pin.')
+    for relative, original in files.items():
+        pin = pins[relative]
+        if (not Path(original).is_absolute() or not isinstance(pin, dict)
+                or pin.get('selected_path') != original or not isinstance(pin.get('path'), str)
+                or not isinstance(pin.get('sha256'), str) or not re.fullmatch('[0-9a-f]{64}', pin['sha256'])):
+            raise Refused('CV_INPUT', 'Dependency pins must describe the exact absolute selected source.')
+        path = Path(original)
+        if (not path.is_file() or str(path.resolve()) != pin['path']
+                or file_hash(path) != pin['sha256']):
+            raise Refused('CV_SOURCE_CHANGED', 'A selected document dependency path or its bytes changed.')
+    return copy.deepcopy(files)
+
+
+@_typed
 def extract(source, *, destination, toolchain=None, run=None):
     """Extract an immutable text snapshot without executing any original module."""
     selected_source = Path(source).expanduser().absolute()
@@ -229,6 +270,7 @@ def extract(source, *, destination, toolchain=None, run=None):
     tools = copy.deepcopy(toolchain or {})
     if not isinstance(tools, dict):
         raise Refused('CV_TOOLCHAIN', 'Choose an extraction toolchain object.')
+    supplied = verify_source_files(tools)
     files = {str(source):hashlib.sha256(raw).hexdigest()}
     source_choices = {str(selected_source):str(source)}
     work = Path(tempfile.mkdtemp(prefix='extract-', dir=_private_directory(destination)))
@@ -242,14 +284,9 @@ def extract(source, *, destination, toolchain=None, run=None):
             pdf.write_bytes(raw)
         else:
             recipe = validate_recipe(tools.get('latex'))
-            supplied = tools.get('files', {})
-            if not isinstance(supplied, dict):
-                raise Refused('CV_INPUT', 'Supply LaTeX dependencies as an explicit relative-path snapshot.')
             for relative, original in supplied.items():
                 target = work/relative
-                if (not isinstance(relative, str) or Path(relative).is_absolute() or '..' in Path(relative).parts
-                        or relative in ('source.tex', 'source.pdf', 'build.log', 'source.fls', 'source.aux', 'source.log', 'pdf-text')
-                        or not target.resolve().is_relative_to(work.resolve())):
+                if not target.resolve().is_relative_to(work.resolve()):
                     raise Refused('CV_INPUT', 'Snapshot files need distinct safe relative paths.')
                 origin = Path(original).expanduser().resolve()
                 source_choices[str(Path(original).expanduser().absolute())] = str(origin)
@@ -257,6 +294,9 @@ def extract(source, *, destination, toolchain=None, run=None):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(value)
                 files[str(origin)] = hashlib.sha256(value).hexdigest()
+                if 'source_files' in tools and files[str(origin)] != tools['source_files'][relative]['sha256']:
+                    raise Refused('CV_SOURCE_CHANGED', 'A selected document dependency changed while copying its snapshot.')
+            verify_source_files(tools)
             tex = work/'source.tex'; tex.write_bytes(raw)
             pdf, built = run_recipe(recipe, tex, work, run=run)
             evidence.append(built)
@@ -268,6 +308,7 @@ def extract(source, *, destination, toolchain=None, run=None):
     if not text.strip() or '\0' in text or len(text.encode()) > MAX_BYTES:
         raise Refused('CV_TEXT', 'The chosen source contains no usable text; select an OCR/text source explicitly.')
     verify_files(files)
+    verify_source_files(tools)
     from application_materials import _publish
     identity = digest(dict(source_files=files, source_choices=source_choices, text_sha256=hashlib.sha256(text.encode()).hexdigest(), toolchain=tools,
                            toolchain_files=[built['files'] for built in evidence]))
@@ -304,6 +345,7 @@ def verify_extraction(receipt):
     if receipt.get('material') != expected:
         raise Refused('CV_RECEIPT', 'The material snapshot does not match its extracted bytes.')
     tools = receipt.get('toolchain', {})
+    verify_source_files(tools)
     for name in ('pdf', 'latex'):
         if name in tools:
             validate_recipe(tools[name], output_format='text' if name=='pdf' else 'pdf')
@@ -405,16 +447,27 @@ def guided_choices(*, strategy, source, recipe=None, extraction=None, instructio
 
 
 @_typed
-def toolchain_proposal(*, pdf_extractor=None, latex_compiler=None, resource_roots=None, template=None, discover=False):
+def toolchain_proposal(*, pdf_extractor=None, latex_compiler=None, resource_roots=None, template=None,
+                       source_files=None, discover=False):
     """Inspect explicit tools, or offer available paths when discovery is requested.
 
     Nothing is installed or executed, and no personal selection is written.
-    TeX resource roots and a rendering template still need explicit choices.
+    TeX resource roots, a rendering template and any source closure are explicit
+    choices. source_files maps snapshot-relative names to absolute originals.
     """
     if discover:
         pdf_extractor = pdf_extractor or shutil.which('pdftotext')
         latex_compiler = latex_compiler or shutil.which('pdflatex')
     tools, needed = {}, []
+    if source_files is not None:
+        verify_source_files({'files':source_files})
+        if any(not Path(original).expanduser().is_absolute() for original in source_files.values()):
+            raise Refused('CV_INPUT', 'Choose an absolute original path for every document dependency.')
+        tools['files'] = {relative:str(Path(original).expanduser().absolute())
+                          for relative, original in source_files.items()}
+        tools['source_files'] = {relative:dict(selected_path=original, path=str(Path(original).resolve()),
+                                             sha256=file_hash(original))
+                                 for relative, original in tools['files'].items()}
     if pdf_extractor:
         program = str(Path(pdf_extractor).expanduser().absolute())
         tools['pdf'] = validate_recipe(dict(source_format='pdf',argv=[program,'-enc','UTF-8','-nopgbrk','{source}','{output}'],
@@ -434,4 +487,5 @@ def toolchain_proposal(*, pdf_extractor=None, latex_compiler=None, resource_root
         needed.append('latex_compiler_and_resource_roots')
     if not template:
         needed.append('latex_render_template')
+    verify_source_files(tools)
     return dict(toolchain=tools,needed_choices=needed,requires_confirmation=True)

@@ -110,6 +110,58 @@ def test_actual_latex_snapshot_compiles_and_extracts_only_supplied_files(tmp_pat
     with pytest.raises(Refused):CV.verify_extraction(extracted)
 
 
+@pytest.mark.parametrize('relative',['', '.', '../work.tex', '/work.tex', 'a/../work.tex', 'a//work.tex',
+    './work.tex', 'parts\\work.tex', 'source.tex', 'source.tex/work', 'source.pdf', 'pdf-text/work.tex', 'receipt.json'])
+def test_source_file_proposals_reject_unsafe_or_reserved_snapshot_names(tmp_path,relative):
+    original = tmp_path/'work.tex'; original.write_text(TEXT)
+    with pytest.raises(Refused) as error:CV.toolchain_proposal(source_files={relative:str(original)})
+    assert error.value.code=='CV_INPUT'
+
+
+def test_source_file_proposals_require_explicit_absolute_originals_and_nonconflicting_names(tmp_path):
+    original = tmp_path/'work.tex'; original.write_text(TEXT)
+    for mapping in ({'work.tex':'relative.tex'}, {'parts':str(original),'parts/work.tex':str(original)},
+                    {'work.tex':None}, []):
+        with pytest.raises(Refused) as error:CV.toolchain_proposal(source_files=mapping)
+        assert error.value.code=='CV_INPUT'
+
+
+@pytest.mark.parametrize('change',['missing-pin','extra-pin','files-path','pin-alias','resolved-path','hash'])
+def test_dependency_pin_map_is_exact_and_readonly(tmp_path,monkeypatch,change):
+    original = tmp_path/'work.tex'; original.write_text(TEXT)
+    toolchain = CV.toolchain_proposal(source_files={'parts/work.tex':str(original)})['toolchain']
+    pin = toolchain['source_files']['parts/work.tex']
+    if change=='missing-pin':toolchain['source_files'].clear()
+    elif change=='extra-pin':toolchain['source_files']['extra.tex']=copy.deepcopy(pin)
+    elif change=='files-path':toolchain['files']['parts/work.tex']=str(tmp_path/'other.tex')
+    elif change=='pin-alias':pin['selected_path']=str(tmp_path/'other.tex')
+    elif change=='resolved-path':pin['path']=str(tmp_path/'other.tex')
+    else:pin['sha256']='0'*64
+    monkeypatch.setattr('subprocess.run',lambda *a,**k:pytest.fail('Pin verification must be pure.'))
+    before = original.read_bytes()
+    with pytest.raises(Refused):CV.verify_source_files(toolchain)
+    assert original.read_bytes()==before
+
+
+def test_pinned_snapshot_bytes_are_rechecked_before_compiler(tmp_path,tools,monkeypatch):
+    source = tmp_path/'original.tex'; source.write_text('\\input{work}')
+    companion = tmp_path/'work.tex'; companion.write_text(TEXT)
+    proposal = CV.toolchain_proposal(source_files={'work.tex':str(companion)})['toolchain']
+    toolchain = dict(tools[0],**proposal)
+    original = CV.read_bytes
+    reads = []
+    def read(path):
+        if Path(path)==companion:
+            reads.append(path)
+            if len(reads)==2:return (TEXT+' changed during copy').encode()
+        return original(path)
+    monkeypatch.setattr(CV,'read_bytes',read)
+    with pytest.raises(Refused) as error:
+        CV.extract(source,destination=tmp_path/'extracts',toolchain=toolchain,
+                   run=lambda *a,**k:pytest.fail('Changed dependency bytes cannot reach a compiler.'))
+    assert error.value.code=='CV_SOURCE_CHANGED' and len(reads)==2
+
+
 @pytest.mark.parametrize('strategy',['as-is','latex','master','per-role','per-application'])
 def test_guided_strategies_reach_real_public_preparation_and_same_byte_verification(case,tmp_path,tools,strategy):
     workflow,rec,paths=case;configured(workflow,tmp_path)

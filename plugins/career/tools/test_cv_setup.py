@@ -50,6 +50,111 @@ def tool_options(document_tools):
                 resource_roots=selected['latex']['resource_roots'],template=renderer['template']['path'])
 
 
+def two_file_intake(workflow, tmp_path):
+    source = tmp_path/'original.tex'
+    source.write_text('\\documentclass{article}\n\\begin{document}\n\\input{parts/work}\n\\end{document}\n')
+    companion = tmp_path/'parts/work.tex'
+    companion.parent.mkdir()
+    companion.write_text(TEXT)
+    interview(workflow,source)
+    return source, companion
+
+
+def test_public_two_file_tex_tools_extract_guidance_and_exact_prepared_bytes(case,tmp_path,document_tools,monkeypatch):
+    from application_materials import prepare, choose
+    from test_cv_documents import select
+    workflow,rec,_ = case; root = workflow.root
+    source,companion = two_file_intake(workflow,tmp_path)
+    originals = {path:path.read_bytes() for path in (source,companion)}
+    before = {name:(root/name).read_bytes() for name in ('settings.json','.private/onboarding.json')}
+    chosen = S.tools(root,source_files={'parts/work.tex':str(companion)},**tool_options(document_tools))
+    toolchain = chosen['result']['toolchain']
+    assert toolchain['files']=={'parts/work.tex':str(companion)}
+    assert toolchain['source_files']=={'parts/work.tex':dict(selected_path=str(companion),
+        path=str(companion.resolve()),sha256=CV.file_hash(companion))}
+    extracted = S.extract(root,tools_id=chosen['id'])
+    intake = Path(read_json(root/'settings.json')['resume_source'])
+    assert extracted['result']['source']['path']==str(intake) and intake!=source
+    assert not (intake.parent/'parts/work.tex').exists()
+    assert TEXT in extracted['result']['material']['texts']['source.txt']
+    assert extracted['result']['source_files'][str(companion)]==CV.file_hash(companion)
+    assert len(extracted['result']['builds'])==2  # Actual TeX compiler and PDF extractor.
+    guided = S.guidance(root,extraction_id=extracted['id'],tools_id=chosen['id'])
+    choice = guided['result']['settings']['application_materials']['resume']
+    assert choice['mode']=='ready' and choice['source']==extracted['result']['pdf']['path']
+    assert not guided['result']['needed_choices'] and guided['result']['ready'] is False
+    assert all((root/name).read_bytes()==data for name,data in before.items())
+    monkeypatch.setattr('subprocess.run',lambda *a,**k:pytest.fail('Verification/guidance cannot start a process.'))
+    pure_before = snapshot(root)
+    for receipt in (chosen,extracted,guided):
+        assert S.verify(root,receipt['id'])==receipt
+    packet = attach(root,guided=guided)
+    assert 'profile_answer' not in packet and snapshot(root)==pure_before
+    # Apply the returned choices only in this disposable fixture, through the
+    # existing material entrance; no model or second compiler may be needed.
+    select(workflow,guided['result'])
+    rec['materials'].pop('resume_pdf')
+    prepared = prepare(workflow,rec,roles=['resume'])
+    entry = choose(prepared,'resume')
+    assert Path(entry['path']).read_bytes()==Path(extracted['result']['pdf']['path']).read_bytes()
+    assert entry['sha256']==extracted['result']['pdf']['sha256'] and entry['mode']=='ready'
+    assert all(path.read_bytes()==data for path,data in originals.items())
+
+
+@pytest.mark.parametrize('change',['bytes','alias'])
+def test_public_dependency_changes_refuse_before_extract_or_pure_attachment(case,tmp_path,document_tools,monkeypatch,change):
+    workflow,_,_ = case; root = workflow.root
+    _,companion = two_file_intake(workflow,tmp_path)
+    selected = companion
+    if change=='alias':
+        selected = tmp_path/'selected-work.tex'; selected.symlink_to(companion)
+    chosen = S.tools(root,source_files={'parts/work.tex':str(selected)},**tool_options(document_tools))
+    extracted = S.extract(root,tools_id=chosen['id'])
+    guided = S.guidance(root,extraction_id=extracted['id'],tools_id=chosen['id'])
+    if change=='bytes':
+        companion.write_text(TEXT+' changed')
+    else:
+        replacement = tmp_path/'other-work.tex'; replacement.write_bytes(companion.read_bytes())
+        selected.unlink(); selected.symlink_to(replacement)
+    before = snapshot(root)
+    monkeypatch.setattr('subprocess.run',lambda *a,**k:pytest.fail('Stale dependencies must hold without execution.'))
+    for receipt in (chosen,extracted,guided):
+        with pytest.raises(Refused) as error:S.verify(root,receipt['id'])
+        assert error.value.code=='CV_SOURCE_CHANGED'
+    with pytest.raises(Refused):CV.verify_extraction(extracted['result'])
+    with pytest.raises(Refused):attach(root,guided=guided)
+    with pytest.raises(Refused):S.extract(root,tools_id=chosen['id'])
+    assert snapshot(root)==before
+
+
+def test_public_tex_does_not_find_undeclared_companion_in_original_parent(case,tmp_path,document_tools):
+    workflow,_,_ = case; root = workflow.root
+    _,companion = two_file_intake(workflow,tmp_path)
+    chosen = S.tools(root,**tool_options(document_tools))
+    with pytest.raises(Refused):S.extract(root,tools_id=chosen['id'])
+    assert companion.read_text()==TEXT
+    failures = [read_json(path) for path in (root/'.private/cv-setup/receipts').glob('*.json')
+                if read_json(path).get('state')=='failed']
+    assert len(failures)==1 and failures[0]['kind']=='extraction'
+
+
+def test_tools_recheck_dependency_pins_before_complete_receipt(case,tmp_path,monkeypatch):
+    workflow,_,_ = case; root = workflow.root
+    companion = tmp_path/'work.tex'; companion.write_text(TEXT)
+    original = CV.toolchain_proposal
+    def propose(**kwargs):
+        result = original(**kwargs)
+        companion.write_text(TEXT+' concurrent change')
+        return result
+    monkeypatch.setattr(CV,'toolchain_proposal',propose)
+    monkeypatch.setattr('subprocess.run',lambda *a,**k:pytest.fail('Technical proposals do not execute tools.'))
+    settings = (root/'settings.json').read_bytes()
+    with pytest.raises(Refused) as error:S.tools(root,source_files={'work.tex':str(companion)})
+    assert error.value.code=='CV_SOURCE_CHANGED' and (root/'settings.json').read_bytes()==settings
+    stored = list((root/'.private/cv-setup/receipts').glob('*.json'))
+    assert len(stored)==1 and read_json(stored[0])['state']=='failed'
+
+
 def receipts(workflow,tmp_path, *, guidance=True):
     confirmed_role(workflow,tmp_path)
     extracted=S.extract(workflow.root)

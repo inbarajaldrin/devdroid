@@ -15,6 +15,7 @@ tools = cv.toolchain_proposal(
     latex_compiler="/chosen/bin/pdflatex",
     resource_roots=["/chosen/texlive"],
     template="/chosen/resume-template.tex",
+    source_files={"parts/work.tex": "/chosen/original/work.tex"},  # If needed.
 )
 # Present tools; save/use them only after the user selects them.
 extracted = cv.extract(
@@ -60,6 +61,26 @@ recipe, and LaTeX extraction needs both a compiler and a PDF extractor. A LaTeX
 source can declare `toolchain.files` as `{safe_relative_name: original_path}` for
 its supplied source closure. Originals are read and hashed, then copied into a
 private build directory. Paths cannot escape that snapshot.
+
+For public technical proposals, pass `source_files` to `toolchain_proposal` (or
+`cv_setup.tools`). Values must name explicit absolute originals. The proposal
+produces the existing `toolchain.files` mapping plus `toolchain.source_files`:
+
+```text
+{ "parts/work.tex": {selected_path: "/chosen/original/work.tex",
+                     path: "/resolved/original/work.tex", sha256: "..."} }
+```
+
+`verify_source_files(toolchain)` is pure and shared by tool receipts, extraction
+and extraction verification. It binds the declared alias, resolved path and bytes
+and rejects drift even before the first extraction. Snapshot names must be safe,
+distinct relative paths; `source.tex`, build outputs and `pdf-text` are reserved.
+The closure is entirely supplied by the caller, without scanning the original
+directory or inferring sibling files. An omitted dependency holds at compile time.
+Legacy raw `toolchain.files` remains accepted without proposal pins; extraction
+still records and rechecks its original hashes and selected paths. The extraction
+receipt's top-level `source_files` is the existing absolute-path-to-hash inventory,
+distinct from the proposal's relative-name pin records.
 
 The returned version-1 receipt contains:
 
