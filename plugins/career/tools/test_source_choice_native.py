@@ -71,7 +71,15 @@ def native(consumer,reader,monkeypatch,request):
             fn=mutate['fn'];mutate['fn']=None;fn()
         return result
     owner.browser=OpenCLIBrowser(settings,root=owner.root,runner=run)
-    def fill():return owner.dispatch('fill','job-one')
+    outcome={}
+    def fill():
+        try:
+            result=owner.dispatch('fill','job-one')
+            outcome['state']='filled'
+            return result
+        except Refused as error:
+            outcome.update(code=error.code,message=str(error))
+            raise
     def effects():return reader.command('eval','window.fixtureEffects')
     try:
         yield dict(owner=owner,adapter=adapter,calls=calls,native_calls=native_calls,reader=reader,fill=fill,effects=effects,mutate=mutate,
@@ -82,7 +90,7 @@ def native(consumer,reader,monkeypatch,request):
             fixture='original recorded proxy negative' if getattr(request,'param',None)=='original-proxy' else 'synthetic single-input native choice',
             source_snapshot_sha256=capture['snapshot_sha256'],source_files=capture['source_files'],
             public_attempts='public-data-attempts.json',native_io='native-io.json',
-            fill=owner.fill('job-one'),review=owner.review('job-one'),posts=reader.posts))
+            outcome=outcome,fill=owner.fill('job-one'),review=owner.review('job-one'),posts=reader.posts))
         assert final_effects['submits']==0 and not reader.posts
 
 
@@ -121,17 +129,23 @@ def test_cached_source_alternative_reaches_actual_current_request_final_prefligh
 @pytest.mark.parametrize('change',['duplicates','unknown','auth','material','source'])
 def test_native_late_mutation_retains_one_query_zero_selection_or_submit(native,change):
     owner=native['owner'];reader=native['reader']
-    if change=='duplicates':
-        reader.command('eval',"window.fixtureOptions=['Riverton, ES','RIVERTON ES'];true")
-    else:
-        def mutate():
-            if change=='unknown':reader.command('eval',"document.querySelector('form').insertAdjacentHTML('beforeend','<div role=slider tabindex=0 aria-label=Unmapped aria-valuemin=0 aria-valuemax=10 aria-valuenow=2></div>');true")
-            elif change=='auth':reader.command('eval',"document.querySelector('form').insertAdjacentHTML('beforeend','<label>Password<input type=password autocomplete=current-password></label>');true")
-            elif change=='material':(owner.root/'resume.txt').write_text('Changed source material during query')
-            elif change=='source':(native['adapter']/'bound-answers.py').write_text('# changed data helper')
-        native['mutate']['fn']=mutate
+    def mutate():
+        if change=='duplicates':reader.command('eval',"document.querySelector('#fixture-option-1').textContent='RIVERTON ES';true")
+        elif change=='unknown':reader.command('eval',"document.querySelector('form').insertAdjacentHTML('beforeend','<div role=slider tabindex=0 aria-label=Unmapped aria-valuemin=0 aria-valuemax=10 aria-valuenow=2></div>');true")
+        elif change=='auth':reader.command('eval',"document.querySelector('form').insertAdjacentHTML('beforeend','<label>Password<input type=password autocomplete=current-password></label>');true")
+        elif change=='material':(owner.root/'resume.txt').write_text('Changed source material during query')
+        elif change=='source':(native['adapter']/'bound-answers.py').write_text('# changed data helper')
+    native['mutate']['fn']=mutate
     with pytest.raises(Refused) as error:native['fill']()
-    assert error.value.code in ('ADAPTER_CHOICE_REQUIRED','FORM_UNREADABLE','HUMAN_SIGN_IN','SENSITIVE_FIELD','MATERIAL_CHANGED','ADAPTER_RESOLVER_CHANGED')
+    assert error.value.code==dict(duplicates='ADAPTER_CHOICE_REQUIRED',unknown='FORM_UNREADABLE',
+        auth='HUMAN_SIGN_IN',material='MATERIAL_CHANGED',source='ADAPTER_RESOLVER_CHANGED')[change]
+    if change=='duplicates':
+        attempts=read_json(owner.root/'public-data-attempts.json')
+        choices=[attempt for attempt in attempts if '--helper' in attempt['argv'] and
+                 attempt['argv'][attempt['argv'].index('--helper')+1]=='resolve-choice']
+        assert len(choices)==1
+        args=choices[0]['argv'];context=json.loads(args[args.index('--context')+1])
+        assert context['fields'][0]['options']==['Riverton, ES','RIVERTON ES']
     effects=native['effects']()
     assert effects==dict(queries=['Riverton'],selections=[],submits=0)
     assert not (owner.adir('job-one')/'submit-intent.json').exists()
