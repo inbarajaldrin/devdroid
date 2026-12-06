@@ -38,3 +38,15 @@ Conversion installs one `application-routing` company layer named
 emitted file hashes, short-note hashes, raw source closure and scoped proof rows.
 This proposal does not activate settings, infer another adapter or install a
 platform resolver. The parent material consumer owns validation and activation.
+
+Filesystem v1 remains closed-universe DATA for fixtures. Filesystem v2 replaces
+root-wide completeness with exact positive entries, exact negative lookups, and
+ordered complete observations of one queried glob. A missing observation returns
+`needs-observation` with the next `is_file` or `rglob` request, input/context digest,
+and ordered read trace. Constructing an unused CWD/HOME path needs no observation.
+The source-owned `material-readset.json` is hashed in the proposal's `readset`
+reference; it describes queries, never host admission. A host must intersect each
+request with explicit private forward origins and admit actual false observations
+only from native stat. An unbound path or escaping link must hold, not become a
+negative lookup. A selected v2 response still declares snapshot metadata only;
+the host rechecks the full query, origin association and actual selected bytes.

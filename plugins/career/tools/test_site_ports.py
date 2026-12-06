@@ -48,6 +48,8 @@ def test_material_policy_proposal_is_hashed_public_data_without_retiring_source_
     assert proposal['adapter']=='application-routing' and proposal['company']=='material-policy'
     assert proposal['operations']==['resume','portfolio']
     assert proposal['files']==prepared['file_hashes']
+    assert proposal['readset']==prepared['material_readset']
+    assert proposal['readset']['sha256']==proposal['files'][proposal['readset']['path']]
     assert proposal['notes']==[{'path':'MATERIAL_POLICY.md','sha256':proposal['files']['MATERIAL_POLICY.md']}]
     assert proposal['source_files']['apply.py']==hashlib.sha256((source/'apply.py').read_bytes()).hexdigest()
     assert all(row['scope']=='material-selection-policy' and row['subset'] for row in proposal['proof'])
@@ -71,12 +73,14 @@ def test_material_policy_proposal_rejects_authority_metadata_and_missing_executa
     from site_material_policy import render_material_policy
     source=tmp_path/'source';shutil.copytree(FIXTURES/'site-material-policy',source);model=Source(source)
     rendered=render_material_policy(model)
-    for change in ('authority','namespace','browser','missing-runtime','retirement'):
+    for change in ('authority','namespace','browser','missing-runtime','retirement','readset-hash','readset-missing'):
         candidate=copy.deepcopy(rendered)
         if change=='authority':candidate['material_resolver']['grant']=True
         elif change=='namespace':candidate['material_resolver']['adapter']='other'
         elif change=='browser':candidate['command']['browser']=True
         elif change=='missing-runtime':candidate['files']['material-policy.js']="import './missing.mjs';\n"+candidate['files']['material-policy.js']
+        elif change=='readset-hash':candidate['material_readset']['sha256']='0'*64
+        elif change=='readset-missing':candidate['files'].pop(candidate['material_readset']['path'])
         else:candidate['replacements']={'apply.py':['pick_resume']}
         with pytest.raises(Refused):prepare_port(model,'application-routing','material-policy',candidate)
 

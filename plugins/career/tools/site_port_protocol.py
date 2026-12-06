@@ -167,6 +167,13 @@ def _prepare_port(source,site,variant,rendered,*,browser=False):
                 not isinstance(material['context_schema'],dict) or command.get('access')!='read'):
             raise Refused('ADAPTER_PORT_FORMAT','Material selection is an explicit public data reference, never source or browser authority.')
         validate_port_artifacts(files,commands={'detail':dict(command,site=site)})
+    material_readset=rendered.get('material_readset')
+    if material_readset is not None:
+        if (material is None or not isinstance(material_readset,dict) or
+                set(material_readset)!={'path','sha256'} or
+                material_readset.get('path') not in hashes or
+                material_readset.get('sha256')!=hashes[material_readset['path']]):
+            raise Refused('ADAPTER_PORT_FORMAT','The material readset must reference an exact emitted artifact.')
     observer=rendered.get('observer_descriptor')
     observer_spec=None
     if observer is not None:
@@ -183,7 +190,7 @@ def _prepare_port(source,site,variant,rendered,*,browser=False):
         raise Refused('ADAPTER_PORT_FORMAT','Saved-file role data belongs to an observed browser port.')
     return dict(site=site,variant=variant,files=files,file_hashes=hashes,command=dict(command) if command else None,commands=commands,notes=notes,
         dependencies=rendered.get('dependencies',[]),context_schema=rendered.get('context_schema'),
-        field_resolver=rendered.get('field_resolver'),schema_resolver=rendered.get('schema_resolver'),material_resolver=material,source_files=source_files,proof=proofs,
+        field_resolver=rendered.get('field_resolver'),schema_resolver=rendered.get('schema_resolver'),material_resolver=material,material_readset=material_readset,source_files=source_files,proof=proofs,
         entry_resolver=rendered.get('entry_resolver'),entry_rules=rendered.get('entry_rules',[]),normalizations=rendered.get('normalizations',[]),
         observer_descriptor=observer,observer_spec=observer_spec,stored_file_binding=binding,
         field_rules=rendered.get('field_rules',[]),replacements=replacements,pending=pending)

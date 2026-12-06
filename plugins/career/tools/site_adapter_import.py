@@ -590,6 +590,7 @@ def convert(source_tools, destination_clis, *, domains=None, binding_catalog=Non
             proposed_source_policy=dict(port['material_resolver'],files=port['file_hashes'],
                 notes=[dict(path=name,sha256=port['file_hashes'][name]) for name in port['notes']],
                 source_files=port['source_files'],proof=port['proof'])
+            if port.get('material_readset'):proposed_source_policy['readset']=dict(port['material_readset'])
         if port['field_rules']:
             rules=state.setdefault('field_rules',[])
             rules.extend(rule for rule in port['field_rules'] if rule not in rules)

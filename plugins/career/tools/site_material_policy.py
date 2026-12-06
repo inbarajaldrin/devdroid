@@ -7,6 +7,7 @@ Only the admitted snapshot is visible to the generated source functions.
 from __future__ import annotations
 
 import ast
+import copy
 import hashlib
 import json
 
@@ -36,6 +37,18 @@ _CONTEXT_SCHEMA = dict(type='object',required=['filesystem'],additionalPropertie
                 required=['root','pattern','paths'],properties={'root':dict(type='string'),'pattern':dict(type='string'),
                     'paths':dict(type='array',items=dict(type='string'))}))},
         description='Complete admitted virtual roots and ordered file metadata; glob observations are required only when read.')})
+_FS_V1=_CONTEXT_SCHEMA['properties']['filesystem']
+_FS_V2=copy.deepcopy(_FS_V1)
+_FS_V2['required']=['version','readset_sha256','roots','entries','lookup_observations']
+_FS_V2['properties'].pop('complete')
+_FS_V2['properties']['version']={'const':2}
+_FS_V2['properties']['readset_sha256']=dict(type='string',pattern='^[0-9a-f]{64}$')
+_FS_V2['properties']['lookup_observations']=dict(type='array',items=dict(type='object',additionalProperties=False,
+    required=['path','kind'],properties={'path':dict(type='string'),'kind':dict(enum=['absent','directory'])}))
+_FS_V2['properties']['glob_observations']['items']['required'].append('complete')
+_FS_V2['properties']['glob_observations']['items']['properties']['complete']={'const':True}
+_FS_V2['description']='Exact query observations only; missing observations request data, never establish root-wide absence.'
+_CONTEXT_SCHEMA['properties']['filesystem']={'oneOf':[_FS_V1,_FS_V2]}
 
 
 _RUNTIME = r'''
@@ -45,6 +58,9 @@ from types import SimpleNamespace
 
 class ContextRequired(Exception):
     pass
+
+class ObservationRequired(Exception):
+    def __init__(self,request):self.request=request
 
 def need(message):
     raise ContextRequired(message)
@@ -62,9 +78,13 @@ def absolute(value, name):
 
 class Inventory:
     def __init__(self,value):
-        if (not isinstance(value,dict) or set(value)-{'version','complete','roots','entries','glob_observations'} or
-            type(value.get('version')) is not int or value['version']!=1 or value.get('complete') is not True):
-            need('Supply a complete version 1 filesystem inventory')
+        if not isinstance(value,dict) or type(value.get('version')) is not int or value['version'] not in (1,2):
+            need('Supply a supported explicit filesystem snapshot version')
+        self.version=value['version'];self.trace=[]
+        allowed={'version','roots','entries','glob_observations'}|({'complete'} if self.version==1 else {'readset_sha256','lookup_observations'})
+        if set(value)-allowed:need('The filesystem snapshot contains unsupported fields')
+        if self.version==1 and value.get('complete') is not True:need('Supply a complete version 1 filesystem inventory')
+        if self.version==2 and value.get('readset_sha256')!=READSET_SHA:need('Use this command\'s exact source-owned readset digest')
         roots=value.get('roots')
         if not isinstance(roots,dict) or set(roots)!={'career','harness','cwd','home'}:
             need('Supply every explicit legacy virtual root')
@@ -80,7 +100,8 @@ class Inventory:
             if not isinstance(row,dict) or set(row)!={'path','canonical','logical_path','mtime','size','sha256'}:
                 need('Every file needs exact path/canonical/logical/mtime/size/sha256 metadata')
             path=absolute(row['path'],'file path');resolved=absolute(row['canonical'],'canonical file')
-            if '..' in resolved.parts or not self.admitted(resolved) or resolved in self.roots.values() or path in self.roots.values():
+            if ('..' in resolved.parts or self.version==1 and not self.admitted(resolved) or
+                resolved in self.roots.values() or path in self.roots.values()):
                 need('Canonical files must stay inside admitted directory roots')
             key=row['logical_path']
             if (not isinstance(key,str) or not key or '\\' in key or '\0' in key or PurePosixPath(key).is_absolute() or
@@ -95,25 +116,52 @@ class Inventory:
             self.entries[str(path)]=dict(row)
         self.canonical={}
         for row in self.entries.values():self.canonical[row['canonical']]=row
+        self.negatives={}
+        if self.version==2:
+            observations=value.get('lookup_observations')
+            if not isinstance(observations,list):need('Supply exact lookup observations, including an empty list when none exist')
+            for observation in observations:
+                if (not isinstance(observation,dict) or set(observation)!={'path','kind'} or
+                    observation['kind'] not in ('absent','directory')):need('Negative lookup observations need an exact path and native non-file kind')
+                path=str(absolute(observation['path'],'lookup observation'))
+                if path in self.negatives or path in self.entries or path in self.canonical:
+                    need('Positive and negative observations cannot conflict or repeat')
+                self.negatives[path]=observation['kind']
         self.globs=value.get('glob_observations')
 
     def admitted(self,path):
         return any(path.is_relative_to(root) for root in self.roots.values())
 
-    def row(self,path):
+    def record(self,op,path,state,**extra):
+        if self.version==2:self.trace.append(dict(op=op,path=str(path),state=state,**extra))
+
+    def demand(self,op,path,**extra):
+        self.record(op,path,'unobserved',**extra)
+        raise ObservationRequired(dict(op=op,path=str(path),**extra))
+
+    def row(self,path,op='is_file'):
         key=str(path)
-        if key in self.entries:return self.entries[key]
-        if key in self.canonical:return self.canonical[key]
+        row=self.entries.get(key) or self.canonical.get(key)
+        if row is not None:
+            self.record(op,path,'file',canonical=row['canonical']);return row
+        if self.version==2:
+            if key in self.negatives:
+                self.record(op,path,self.negatives[key]);return None
+            self.demand('is_file',path)
         if '..' in path.parts or not self.admitted(path):need('This path resolution was not observed in the complete admitted inventory')
         return None
 
     def glob(self,root,pattern):
+        if self.globs is None and self.version==2:self.demand('rglob',root,pattern=pattern)
         if not isinstance(self.globs,list):need('Supply the observed glob only when the source fallback reads it')
         found=[]
         for observation in self.globs:
-            if not isinstance(observation,dict) or set(observation)!={'root','pattern','paths'}:
+            expected={'root','pattern','paths'}|({'complete'} if self.version==2 else set())
+            if not isinstance(observation,dict) or set(observation)!=expected:
                 need('Glob observations need exact root, pattern and ordered paths')
+            if self.version==2 and observation['complete'] is not True:need('A supplied glob observation must cover its complete exact query')
             if observation['root']==str(root) and observation['pattern']==pattern:found.append(observation)
+        if not found and self.version==2:self.demand('rglob',root,pattern=pattern)
         if len(found)!=1 or not isinstance(found[0]['paths'],list):need('This exact ordered glob observation is missing or ambiguous')
         paths=found[0]['paths']
         if len(paths)!=len(set(paths)):need('An observed glob cannot repeat a file')
@@ -123,6 +171,7 @@ class Inventory:
             if not path.is_relative_to(root) or str(path) not in self.entries or not path.match(pattern):
                 need('Glob paths must be exact admitted matching file entries under their observed root')
             result.append(MemoryPath(value))
+        self.record('rglob',root,'observed',pattern=pattern,paths=list(paths))
         return result
 
 class MemoryPath:
@@ -145,13 +194,13 @@ class MemoryPath:
         if value.startswith('~'):need('The referenced user home was not explicitly observed')
         return self
     def absolute(self):return self.path if self.path.is_absolute() else FS.roots['cwd']/self.path
-    def is_file(self):return FS.row(self.absolute()) is not None
+    def is_file(self):return FS.row(self.absolute(),'is_file') is not None
     def resolve(self):
-        row=FS.row(self.absolute())
+        row=FS.row(self.absolute(),'resolve')
         if row is None:need('Canonical resolution requires an explicitly observed file')
         return MemoryPath(row['canonical'])
     def stat(self):
-        row=FS.row(self.absolute())
+        row=FS.row(self.absolute(),'stat')
         if row is None:need('File mtime was not observed')
         return SimpleNamespace(st_mtime=row['mtime'])
     def rglob(self,pattern):return FS.glob(self.absolute(),pattern)
@@ -178,19 +227,26 @@ def run(payload):
     if record.get('materials') is not None and not isinstance(record['materials'],dict):need('Legacy materials must be an object when present')
     company=record.get('company')
     if company is not None and not isinstance(company,str):need('Legacy company must be a string or null')
-    if kind=='resume':path,how=pick_resume(args.get('resume_arg'),record)
-    else:
-        resume=args.get('resume')
-        if resume is not None and not Path(resume).is_file():need('The explicit resume comparison path was not observed')
-        path=portfolio_pdf(record,Path(resume) if resume is not None else None)
-        how='materials.portfolio_pdf' if path else 'no admissible portfolio in the explicit source inventory'
-    row=FS.row(path.absolute()) if path else None
+    try:
+        if kind=='resume':path,how=pick_resume(args.get('resume_arg'),record)
+        else:
+            resume=args.get('resume')
+            if resume is not None and not Path(resume).is_file():need('The explicit resume comparison path was not observed')
+            path=portfolio_pdf(record,Path(resume) if resume is not None else None)
+            how='materials.portfolio_pdf' if path else 'no admissible portfolio in the explicit source inventory'
+        row=FS.row(path.absolute(),'selected-entry') if path else None
+    except ObservationRequired as demand:
+        return dict(version=1,status='needs-observation',kind=kind,requests=[demand.request],
+            inventory_digest=data_digest(dict(context=context,input=args)),read_trace=list(FS.trace),source=SOURCES[kind],
+            pending_effects=['stage-copy','submission-source-refresh'])
     name=submission_name(kind,None if args.get('generic',False) else company) if row else None
-    return dict(version=1,status='selected' if row else 'unavailable',kind=kind,
+    result=dict(version=1,status='selected' if row else 'unavailable',kind=kind,
         logical_path=row['logical_path'] if row else None,how=how,submission_name=name,
         sha256=row['sha256'] if row else None,size=row['size'] if row else None,
         inventory_digest=data_digest(dict(context=context,input=args)),source=SOURCES[kind],
         pending_effects=['stage-copy','submission-source-refresh'])
+    if FS.version==2:result['read_trace']=list(FS.trace)
+    return result
 
 if __name__=='__main__':
     try:
@@ -283,23 +339,42 @@ def render_material_policy(source, site='application-routing'):
     selected={'resolve_path','submission_name'}|({'pick_resume'} if 'resume' in operations else set())|({'portfolio_pdf'} if 'portfolio' in operations else set())
     sources={kind:dict(source='apply.py',symbol='pick_resume' if kind=='resume' else 'portfolio_pdf',
         source_sha256=hashlib.sha256(ast.unparse(nodes['pick_resume' if kind=='resume' else 'portfolio_pdf']).encode()).hexdigest()) for kind in operations}
+    readset=dict(version=1,filesystem_version=2,helper='select-material',operations={},
+        root_layout={'here':'source-module-parent','harness':'here.parent','career':'harness.parent',
+                     'cwd':'explicit-context-or-unbound','home':'explicit-context-or-unbound'},
+        sources=sources,naming={'person':person,'kinds':kinds})
+    if 'resume' in operations:
+        default=next(node.value.right.value for node in nodes['pick_resume'].body if isinstance(node,ast.Assign) and
+            any(isinstance(target,ast.Name) and target.id=='default' for target in node.targets))
+        readset['operations']['resume']=dict(lookup_refs=['input.resume_arg','record.materials.resume_pdf'],
+            literal_files=[dict(anchor='career',parts=['base','cv','flavors',default])],
+            glob_queries=[dict(anchor='career',parts=['base','cv','flavors'],pattern='*.pdf')])
+    if 'portfolio' in operations:
+        readset['operations']['portfolio']=dict(lookup_refs=['record.materials.portfolio_pdf','input.resume',
+            'record.materials.resume_pdf','record.materials.resume_source'],literal_files=[],glob_queries=[])
+    readset_text=json.dumps(readset,sort_keys=True,separators=(',',':'))+'\n'
+    readset_sha=hashlib.sha256(readset_text.encode()).hexdigest()
     program='from __future__ import annotations\n'+_RUNTIME+'\n'
-    program+='SUBMIT_PERSON = '+repr(person)+'\nSUBMIT_KINDS = '+repr(kinds)+'\nOPERATIONS = '+repr(operations)+'\nSOURCES = '+repr(sources)+'\n'
+    program+='SUBMIT_PERSON = '+repr(person)+'\nSUBMIT_KINDS = '+repr(kinds)+'\nOPERATIONS = '+repr(operations)+'\nSOURCES = '+repr(sources)+'\nREADSET_SHA = '+repr(readset_sha)+'\n'
     program+='\n\n'.join(ast.unparse(nodes[name]) for name in sorted(selected))+'\n'+_DISPATCH
     metadata=dict(site=site,name='material-policy',browser=False,access='read',description=_DESCRIPTION)
     js="import {cli} from '@jackwener/opencli/registry';\nimport {spawnSync} from 'node:child_process';\nimport {fileURLToPath} from 'node:url';\n"
     js+='cli({...'+json.dumps(metadata)+",args:[{name:'helper',default:'select-material'},{name:'input',default:'{}'},{name:'context',default:'{}'}],func:async(args)=>{\n"
     js+="const child=spawnSync('python3',['-I',fileURLToPath(new URL('./material-policy.py',import.meta.url))],{input:JSON.stringify(args),encoding:'utf8',maxBuffer:16*1024*1024});\n"
     js+="let body;try{body=JSON.parse(child.stdout||'{}');}catch{};if(child.error||child.status!==0||!body||!Object.hasOwn(body,'data'))throw Object.assign(new Error(body?.error?.message||'Material policy requires its explicit inventory'),{code:body?.error?.code||'ADAPTER_CONTEXT_REQUIRED'});return body.data;}});\n"
-    notes=('Material selection reads an explicit complete virtual inventory only. Its ordered glob observation is required only for the source fallback. '
+    notes=('Material selection reads explicit virtual inventory data only. Filesystem v1 is a closed-universe DATA fixture, never a partial host scan. '
+        'Filesystem v2 requests exact missing lookup/glob observations; roots are namespace labels, not admission or absence proof. '
+        'material-readset.json is source-owned query data; the host must intersect requests with its private admitted mapping. '
+        'Its ordered glob observation is required only for the source fallback. '
         'SHA/size/mtime are declared snapshot evidence, not a new observation or file-content proof. No original initializer, host path, copy or upload runs. '
         'The parent must bind fresh source inventory and staging/native bytes. Source stage_for_submission, pick_submission_resume and Workday delegates remain pending. '
         'Unknown user homes, unobserved path resolutions and absent glob coverage hold with ADAPTER_CONTEXT_REQUIRED.\n')
     proof=[dict(source='apply.py',symbol=name,source_sha256=hashlib.sha256(ast.unparse(nodes[name]).encode()).hexdigest(),
         status='verified',scope='material-selection-policy',subset='explicit-inventory-data-only',
         proof=['test_site_material_policy.py']) for name in sorted(selected)]
-    return dict(files={'material-policy.py':program,'material-policy.js':js,'MATERIAL_POLICY.md':notes},
+    return dict(files={'material-policy.py':program,'material-policy.js':js,'MATERIAL_POLICY.md':notes,'material-readset.json':readset_text},
         command=dict(name='material-policy',site=site,browser=False,access='read',transport='public',help=_DESCRIPTION),
+        material_readset=dict(path='material-readset.json',sha256=readset_sha),
         material_resolver=dict(version=1,enabled=True,adapter=site,company='material-policy',arguments=['--helper','select-material'],
             operations=operations,context_schema=_CONTEXT_SCHEMA),
         source_modules=['apply.py'],proof=proof,replacements={},pending=pending,context_schema=_CONTEXT_SCHEMA)

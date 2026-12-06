@@ -40,6 +40,16 @@ def snapshot(rows=(),glob_paths=None):
     return dict(filesystem=fs)
 
 
+def snapshot_v2(source,rows=(),lookups=(),globs=None):
+    rendered=render_material_policy(source)
+    context=snapshot(rows)
+    context['filesystem'].pop('complete')
+    context['filesystem'].update(version=2,readset_sha256=hashlib.sha256(rendered['files']['material-readset.json'].encode()).hexdigest(),
+        lookup_observations=list(lookups))
+    if globs is not None:context['filesystem']['glob_observations']=globs
+    return context
+
+
 def execute_rendered(source,tmp_path,args,context):
     rendered=render_material_policy(source)
     target=tmp_path/'generated';target.mkdir(exist_ok=True)
@@ -283,3 +293,112 @@ def test_module_namespace_or_function_mutation_cannot_supply_unverified_helper_c
     path=source.root/'apply.py';path.write_text(path.read_text()+'\n'+binding+'\n')
     rendered=render_material_policy(Source(source.root))
     assert not set(rendered.get('material_resolver',{}).get('operations',[]))&affected
+
+
+def test_v2_relative_resolution_requests_exact_observations_in_original_order(source,tmp_path):
+    context=snapshot_v2(source);args={'record':{'materials':{'resume_pdf':'unused-fallback.pdf'}},'resume_arg':'choice.pdf'}
+    for path,kind in [('/career/choice.pdf','absent'),('/career/harness/choice.pdf','directory'),('/cwd/choice.pdf','absent')]:
+        status,body=execute_rendered(source,tmp_path,args,context)
+        assert status==0 and body['data']['status']=='needs-observation',body
+        assert body['data']['requests']==[{'op':'is_file','path':path}]
+        assert 'logical_path' not in body['data'] and 'submission_name' not in body['data']
+        context['filesystem']['lookup_observations'].append(dict(path=path,kind=kind))
+    status,body=execute_rendered(source,tmp_path,args,context)
+    assert status==0 and body['data']['status']=='unavailable',body
+    assert '--resume choice.pdf not found'==body['data']['how']
+    assert [row['path'] for row in body['data']['read_trace']]==['/career/choice.pdf','/career/harness/choice.pdf','/cwd/choice.pdf']
+    assert not any('unused-fallback' in row['path'] or row['op']=='rglob' for row in body['data']['read_trace'])
+
+
+def test_v2_does_not_require_unread_cwd_home_or_fallback_for_a_positive_fastpath(source,tmp_path):
+    context=snapshot_v2(source,[entry('/career/choice.pdf')])
+    context['filesystem']['roots'].update(cwd='/__unbound__/cwd',home='/__unbound__/home')
+    status,body=execute_rendered(source,tmp_path,dict(record={},resume_arg='choice.pdf'),context)
+    assert status==0 and body['data']['status']=='selected',body
+    assert body['data']['logical_path']=='resume/choice.pdf'
+    assert all('/__unbound__/' not in row['path'] and row['op']!='rglob' for row in body['data']['read_trace'])
+    assert not {'requests','complete'}&set(body['data'])
+
+
+def test_v2_unobserved_absolute_path_outside_roots_is_a_demand_never_false_absence(source,tmp_path):
+    args=dict(record={},resume_arg='/unbound-external/resume.pdf')
+    status,body=execute_rendered(source,tmp_path,args,snapshot_v2(source))
+    assert status==0 and body['data']['status']=='needs-observation'
+    assert body['data']['requests']==[dict(op='is_file',path='/unbound-external/resume.pdf')]
+    assert body['data']['read_trace']==[dict(op='is_file',path='/unbound-external/resume.pdf',state='unobserved')]
+    # Host admission is deliberately not fabricated by this DATA renderer.
+    assert 'logical_path' not in body['data'] and 'sha256' not in body['data']
+
+
+def test_v2_named_default_then_exact_complete_glob_are_separate_demands(source,tmp_path):
+    context=snapshot_v2(source);args=dict(record={})
+    _,body=execute_rendered(source,tmp_path,args,context)
+    assert body['data']['requests']==[dict(op='is_file',path=DEFAULT)]
+    context['filesystem']['lookup_observations'].append(dict(path=DEFAULT,kind='absent'))
+    _,body=execute_rendered(source,tmp_path,args,context)
+    assert body['data']['requests']==[dict(op='rglob',path='/career/base/cv/flavors',pattern='*.pdf')]
+    context['filesystem']['glob_observations']=[dict(root='/career/base/cv/flavors',pattern='*.pdf',paths=[],complete=True)]
+    status,body=execute_rendered(source,tmp_path,args,context)
+    assert status==0 and body['data']['status']=='unavailable'
+    assert body['data']['read_trace'][-1]==dict(op='rglob',path='/career/base/cv/flavors',state='observed',pattern='*.pdf',paths=[])
+
+
+@pytest.mark.parametrize('order',[['first.pdf','second.pdf'],['second.pdf','first.pdf']])
+def test_v2_glob_uses_only_observed_native_members_and_preserves_tie_order(source,tmp_path,order):
+    prefix='/career/base/cv/flavors/'
+    rows=[entry(prefix+name,20) for name in order]+[entry(prefix+'linked-dir/never-enumerated.pdf',200)]
+    context=snapshot_v2(source,rows,[dict(path=DEFAULT,kind='absent')],
+        [dict(root=prefix.rstrip('/'),pattern='*.pdf',paths=[prefix+name for name in order],complete=True)])
+    status,body=execute_rendered(source,tmp_path,dict(record={}),context)
+    assert status==0 and body['data']['status']=='selected',body
+    assert body['data']['logical_path']=='resume/'+order[0]
+    assert not any(row['path']==rows[-1]['path'] for row in body['data']['read_trace'])
+
+
+@pytest.mark.parametrize('change',['root-complete','readset','no-lookups','duplicate','positive-negative','kind','partial-glob','glob-no-complete'])
+def test_v2_malformed_coverage_never_claims_selection_or_new_observation(source,tmp_path,change):
+    context=snapshot_v2(source,lookups=[dict(path=DEFAULT,kind='absent')],
+        globs=[dict(root='/career/base/cv/flavors',pattern='*.pdf',paths=[],complete=True)])
+    fs=context['filesystem']
+    if change=='root-complete':fs['complete']=True
+    elif change=='readset':fs['readset_sha256']='0'*64
+    elif change=='no-lookups':fs.pop('lookup_observations')
+    elif change=='duplicate':fs['lookup_observations'].append(dict(fs['lookup_observations'][0]))
+    elif change=='positive-negative':fs['entries'].append(entry(DEFAULT))
+    elif change=='kind':fs['lookup_observations'][0]['kind']='unadmitted'
+    elif change=='partial-glob':fs['glob_observations'][0]['complete']=False
+    else:fs['glob_observations'][0].pop('complete')
+    status,body=execute_rendered(source,tmp_path,dict(record={}),context)
+    assert status==1 and body['error']['code']=='ADAPTER_CONTEXT_REQUIRED'
+    assert 'data' not in body
+
+
+def test_v2_trace_and_digest_bind_each_accumulated_snapshot_without_altering_source_nodes(source,tmp_path):
+    context=snapshot_v2(source);args=dict(record={},resume_arg='cv.pdf')
+    _,initial=execute_rendered(source,tmp_path,args,context)
+    context['filesystem']['entries'].append(entry('/career/cv.pdf',size=99))
+    _,selected=execute_rendered(source,tmp_path,args,context)
+    assert initial['data']['inventory_digest']!=selected['data']['inventory_digest']
+    expected=hashlib.sha256(json.dumps(dict(context=context,input=args),sort_keys=True,separators=(',',':')).encode()).hexdigest()
+    assert selected['data']['inventory_digest']==expected
+    assert selected['data']['sha256']==context['filesystem']['entries'][0]['sha256'] and selected['data']['size']==99
+    rendered=render_material_policy(source)
+    parsed=json.loads(rendered['files']['material-readset.json'])
+    assert parsed['filesystem_version']==2
+    assert parsed['operations']['resume']['glob_queries']==[dict(anchor='career',parts=['base','cv','flavors'],pattern='*.pdf')]
+    assert parsed['root_layout']['cwd']=='explicit-context-or-unbound'
+    assert not rendered['replacements'] and all(row.get('subset') for row in rendered['proof'])
+
+
+def test_v2_same_pinned_public_entrance_returns_demands_then_selected_data(source,tmp_path,public_runtime):
+    api,descriptor,prepared=public(source,tmp_path)
+    context=snapshot_v2(source);args=dict(record={},resume_arg='cv.pdf')
+    def invoke():
+        return api.invoke(descriptor['adapter'],'detail',[*descriptor['arguments'],'--input',json.dumps(args),
+            '--context',json.dumps(context)],company=descriptor['company'])['result']['data']
+    result=invoke()
+    assert result['status']=='needs-observation' and result['requests']==[dict(op='is_file',path='/career/cv.pdf')]
+    context['filesystem']['entries'].append(entry('/career/cv.pdf'))
+    result=invoke()
+    assert result['status']=='selected' and result['logical_path']=='resume/cv.pdf' and result['read_trace']
+    assert 'material-readset.json' in prepared['file_hashes']
