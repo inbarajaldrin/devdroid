@@ -257,7 +257,8 @@ def test_publication_failure_keeps_active_and_does_not_replay_event(tmp_path, mo
     refused('COMPANY_JOURNAL_CALLBACK', lambda: h.finish(first, notes=['Keep Q6 context.']))
     held = h.workers.receipt(first['scope']['dispatch_id'])
     assert held['state'] == 'held'
-    assert h.workers.record_result(first['scope'], held['result']) == held
+    refused('COMPANY_JOURNAL_CALLBACK', lambda: h.workers.record_result(first['scope'], held['result']))
+    assert h.workers.receipt(first['scope']['dispatch_id']) == held
     assert len(count) == 1 and len(h.cli.calls) == 1
     refused('COMPANY_BUSY', lambda: h.dispatch('role-b'))
 

@@ -573,7 +573,7 @@ class CompanyWorkers:
             record = self._read(self._file('dispatches', dispatch_id))
             if not record or record.get('scope') != scope:
                 raise Refused('COMPANY_SCOPE', 'Result scope must match every saved opaque scope field.')
-            if recovery and record.get('verified') and record.get('error', {}).get('code') == 'COMPANY_JOURNAL_CALLBACK':
+            if record.get('verified') and record.get('error', {}).get('code') == 'COMPANY_JOURNAL_CALLBACK':
                 raise Refused('COMPANY_JOURNAL_CALLBACK', 'Inspect the failed result projection without replaying its callback.')
             work_receipt = record.get('work_receipt')
             actual_state = work_receipt.get('state') if isinstance(work_receipt, dict) else None

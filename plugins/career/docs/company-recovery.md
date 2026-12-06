@@ -62,8 +62,10 @@ Both result entrances use the SAME result validation, journal and pointer-releas
 implementation. The event remains `result` with exact `scope`, input `result`
 and actual `work_receipt`. The actual result is persisted and the synchronous
 parent journal callback completes before the company active pointer clears.
-Failed projection preserves the active pointer and actual receipt; subsequent
-recovery refuses `COMPANY_JOURNAL_CALLBACK` rather than replaying the callback.
+Failed projection preserves the active pointer and actual receipt. Both ordinary
+`record_result` and recovery refuse a recorded `COMPANY_JOURNAL_CALLBACK` before
+duplicate-result handling; repeating ordinary finish cannot close admission or
+replay the callback.
 A previously recorded terminal result with an uncleared active pointer gives
 `COMPANY_RESULT_RECORDED` for inspection, not an assumed projection success.
 
