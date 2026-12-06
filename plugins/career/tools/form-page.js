@@ -259,6 +259,8 @@
       field.value='';
       if(field.choice)field.choice.search='';
     }
+    if(!field.human_only && ['text','textarea','email','tel','url','search'].includes(field.type) &&
+        field.write.command==='fill')field.text_limit=dom.textLimit(el);
     fields.push(field);
   }
   for(const el of dom.all('[role=combobox],[role=listbox],[role=checkbox],[role=switch],[role=textbox],[role=searchbox],[role=radio],[role=slider],[role=spinbutton],[contenteditable],[aria-required=true],iframe')){

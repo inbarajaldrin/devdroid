@@ -28,6 +28,7 @@ def root_source():
 _ACTION = r'''async (dom, request) => {
   const fail = code => { const error = new Error(code); error.code = code; throw error; };
   const conditional = Object.prototype.hasOwnProperty.call(request,'expected_value');
+  const constrained = Object.prototype.hasOwnProperty.call(request,'expected_text_limit');
   let conditionalWriteStarted = false;
   const text = el => (el?.innerText || el?.textContent || '').replace(/\s+/g, ' ').trim();
   const labelText = el => {
@@ -107,6 +108,10 @@ _ACTION = r'''async (dom, request) => {
       validate(target,request.type);
       fail('FIELD_CONTRACT');
     }
+    if (constrained && !conditional) {
+      validate(target,request.type);
+      fail('FIELD_CONTRACT');
+    }
     if (request.type === 'radio' || request.type === 'multiselect') {
       const type = request.type === 'radio' ? 'radio' : 'checkbox';
       const pairs = Object.entries(request.options || {}).map(([label,locator]) => ({label,locator,el:dom.resolve(locator)}));
@@ -161,6 +166,16 @@ _ACTION = r'''async (dom, request) => {
       } else {
         if (!['text','textarea','email','tel','url','search','number','date','month','time','datetime-local','week','color','range'].includes(request.type) || typeof request.value!=='string') fail('ROOT_ACTION_UNSUPPORTED');
         if (conditional) {
+          if (constrained) {
+            const packet=request.expected_text_limit, limit=packet?.maxlength;
+            if (!packet || typeof packet!=='object' || Array.isArray(packet) ||
+                Object.keys(packet).length!==2 || !Object.hasOwn(packet,'version') || packet.version!==1 || !Object.hasOwn(packet,'maxlength') ||
+                !limit || typeof limit!=='object' || Array.isArray(limit) || Object.keys(limit).length!==3 ||
+                !['present','raw','property'].every(key=>Object.hasOwn(limit,key)) || typeof limit.present!=='boolean' ||
+                (limit.present ? typeof limit.raw!=='string' : limit.raw!==null) || !Number.isSafeInteger(limit.property)) fail('FIELD_CONTRACT');
+            const actual=dom.textLimit(target).maxlength;
+            if (actual.present!==limit.present || actual.raw!==limit.raw || actual.property!==limit.property) fail('TEXT_LIMIT_CHANGED');
+          }
           if (target.value!==request.expected_value) fail('FIELD_NOT_EMPTY');
           conditionalWriteStarted = true;
         }
@@ -172,12 +187,12 @@ _ACTION = r'''async (dom, request) => {
     }
     return {verified:true,locator:request.locator,type:request.type,value};
   } catch(error) {
-    return {verified:false,code:conditionalWriteStarted && error.code==='FIELD_NOT_EMPTY' ? 'ROOT_ACTION_FAILED' : error.code || 'ROOT_ACTION_FAILED'};
+    return {verified:false,code:conditionalWriteStarted && (error.code==='FIELD_NOT_EMPTY' || constrained && error.code==='TEXT_LIMIT_CHANGED') ? 'ROOT_ACTION_FAILED' : error.code || 'ROOT_ACTION_FAILED'};
   }
 }'''
 
 
-def write_root_field(browser, field, value, kind=None, *, expected_value=_EXPECTED_VALUE_UNSET):
+def write_root_field(browser, field, value, kind=None, *, expected_value=_EXPECTED_VALUE_UNSET, expected_text_limit=_EXPECTED_VALUE_UNSET):
     """Write one freshly validated field; never retries an uncertain mutation.
 
     ``field.locator`` (or ``selector``) is CSS or {roots: [...], selector: ...}.
@@ -201,6 +216,24 @@ def write_root_field(browser, field, value, kind=None, *, expected_value=_EXPECT
                 not isinstance(value,str) or not isinstance(expected_value,str)):
             raise Refused('FIELD_CONTRACT', 'Conditional writes need a native text fill and exact observed string value.')
         payload['expected_value']=expected_value
+    if expected_text_limit is not _EXPECTED_VALUE_UNSET:
+        packet=expected_text_limit
+        limit=packet.get('maxlength') if isinstance(packet,dict) else None
+        if (expected_value is _EXPECTED_VALUE_UNSET or not isinstance(packet,dict) or set(packet)!={'version','maxlength'} or
+                type(packet['version']) is not int or packet['version']!=1 or
+                not isinstance(limit,dict) or set(limit)!={'present','raw','property'} or type(limit['present']) is not bool or
+                (not isinstance(limit['raw'],str) if limit['present'] else limit['raw'] is not None) or
+                type(limit['property']) is not int or abs(limit['property'])>9007199254740991):
+            raise Refused('FIELD_CONTRACT','Use the exact typed native text-limit packet with a conditional text write.')
+        if 'text_limit' not in field:
+            raise Refused('FIELD_CONTRACT','The current native field has no text-limit observation.')
+        try:
+            matches=json.dumps(field['text_limit'],sort_keys=True,allow_nan=False)==json.dumps(packet,sort_keys=True,allow_nan=False)
+        except (TypeError,ValueError):
+            raise Refused('FIELD_CONTRACT','The native text-limit observation is malformed.') from None
+        if not matches:
+            raise Refused('TEXT_LIMIT_CHANGED','The native text-limit observation changed before dispatch; no write was dispatched.')
+        payload['expected_text_limit']=packet
     if kind in ('radio', 'multiselect'):
         options = field.get('option_selectors')
         if not isinstance(options, dict) or list(options) != field.get('options'):
@@ -228,7 +261,8 @@ def write_root_field(browser, field, value, kind=None, *, expected_value=_EXPECT
         receipt = browser._command('eval', expression)
     except Refused as error:
         # A transport exception cannot certify the conditional action's zero-setter ACK.
-        code = 'ROOT_ACTION_FAILED' if expected_value is not _EXPECTED_VALUE_UNSET and error.code == 'FIELD_NOT_EMPTY' else error.code
+        code = ('ROOT_ACTION_FAILED' if expected_value is not _EXPECTED_VALUE_UNSET and error.code == 'FIELD_NOT_EMPTY' or
+                expected_text_limit is not _EXPECTED_VALUE_UNSET and error.code == 'TEXT_LIMIT_CHANGED' else error.code)
         raise Refused(code, 'OpenCLI refused the native field action; no action was retried.') from None
     except Exception:
         # Dependency exception messages can contain argv, including file bytes.
@@ -238,6 +272,7 @@ def write_root_field(browser, field, value, kind=None, *, expected_value=_EXPECT
         allowed = {'SENSITIVE_FIELD','FIELD_CONTRACT','FIELD_UNAVAILABLE','ROOT_ACTION_UNSUPPORTED','ROOT_LOCATOR',
                    'ROOT_AMBIGUOUS','ROOT_INACCESSIBLE','OPTION_MISMATCH','READBACK_MISMATCH','UPLOAD_RECEIPT'}
         if expected_value is not _EXPECTED_VALUE_UNSET:allowed.add('FIELD_NOT_EMPTY')
+        if expected_text_limit is not _EXPECTED_VALUE_UNSET:allowed.add('TEXT_LIMIT_CHANGED')
         raise Refused(code if code in allowed else 'ROOT_ACTION_FAILED', 'The selected native field did not produce a verified write receipt; no action was retried.')
     if receipt.get('locator') != locator or receipt.get('type') != kind:
         raise Refused('READBACK_MISMATCH', 'The write receipt described a different native field.')

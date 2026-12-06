@@ -97,5 +97,13 @@
     }
     return value===null?'':value;
   };
-  return {all, locator, resolve, parent, closest, contains, root, fieldAttribute};
+  const textLimit = el => {
+    if (!(el?.tagName==='TEXTAREA' || el?.tagName==='INPUT' &&
+        ['text','email','tel','url','search'].includes(el.type))) fail('FIELD_CONTRACT','Text limits require a native plaintext control.');
+    const present=el.hasAttribute('maxlength'), raw=el.getAttribute('maxlength'), property=el.maxLength;
+    if (typeof present!=='boolean' || (present ? typeof raw!=='string' : raw!==null) ||
+        !Number.isSafeInteger(property)) fail('FIELD_CONTRACT','The native text-limit observation is malformed.');
+    return {version:1,maxlength:{present,raw,property}};
+  };
+  return {all, locator, resolve, parent, closest, contains, root, fieldAttribute, textLimit};
 }

@@ -16,6 +16,7 @@ from pathlib import Path
 
 from runtime import CODE, HOME, Refused, read_json, write_json, locked
 from field_policy import upload_field
+from root_actions import _EXPECTED_VALUE_UNSET
 from ask_location import locate_ask, AskMissing
 
 
@@ -1519,14 +1520,21 @@ class OpenCLIBrowser:
         if any(personal_control(field) and not field.get("human_completed") for field in page.get("fields", [])):
             raise Refused("SENSITIVE_FIELD", "Handle authentication or explicitly reserved fields before resuming.")
 
-    def fill(self, name, value, kind, *, only_if_empty=False):
+    def fill(self, name, value, kind, *, only_if_empty=False, expected_text_limit=_EXPECTED_VALUE_UNSET):
+        if expected_text_limit is not _EXPECTED_VALUE_UNSET:
+            if only_if_empty is not True:
+                raise Refused('FIELD_CONTRACT','A text-limit precondition requires an explicit conditional fill.')
+            expected_text_limit=deepcopy(expected_text_limit)
         if only_if_empty is not False:
             parent=deepcopy(self.state)
             view,_=self._lease_view()
             command=self.__dict__.get('_command')
             if getattr(command,'__self__',None) is self:
                 view._command=command.__func__.__get__(view,type(view))
-            result=view._adapter('formfill', lambda request,context=None: view._fill(name,value,kind,only_if_empty=only_if_empty))
+            if expected_text_limit is not _EXPECTED_VALUE_UNSET:
+                result=view._adapter('formfill', lambda request,context=None: view._fill(name,value,kind,only_if_empty=only_if_empty,expected_text_limit=expected_text_limit))
+            else:
+                result=view._adapter('formfill', lambda request,context=None: view._fill(name,value,kind,only_if_empty=only_if_empty))
             if self.state != parent:
                 raise Refused('SURFACE_PARENT_CHANGED','The application lease changed before conditional readback handoff.')
             for key in ('choice_url','choice_catalog'):
@@ -1535,7 +1543,9 @@ class OpenCLIBrowser:
             return result
         return self._adapter('formfill', lambda request,context=None: self._fill(name,value,kind))
 
-    def _fill(self, name, value, kind, *, only_if_empty=False):
+    def _fill(self, name, value, kind, *, only_if_empty=False, expected_text_limit=_EXPECTED_VALUE_UNSET):
+        if expected_text_limit is not _EXPECTED_VALUE_UNSET and only_if_empty is not True:
+            raise Refused('FIELD_CONTRACT','A text-limit precondition requires an explicit conditional fill.')
         self.authorize_write(upload=kind == 'file')
         field = self._field(name)
         if field.get('saved_file') and only_if_empty is False:
@@ -1564,11 +1574,15 @@ class OpenCLIBrowser:
         if isinstance(selector, dict) or only_if_empty is True:
             from root_actions import write_root_field
             if only_if_empty is True:
-                receipt = write_root_field(self, field, value, kind, expected_value=field['value'])
+                if expected_text_limit is not _EXPECTED_VALUE_UNSET:
+                    receipt = write_root_field(self, field, value, kind, expected_value=field['value'],expected_text_limit=expected_text_limit)
+                else:
+                    receipt = write_root_field(self, field, value, kind, expected_value=field['value'])
             else:
                 receipt = write_root_field(self, field, value, kind)
             actual = self._field(name)
             keys = ('name', 'type', 'selector', 'required', 'write', 'compare', 'options', 'context')
+            if expected_text_limit is not _EXPECTED_VALUE_UNSET:keys+=('text_limit',)
             if any(actual.get(key) != field.get(key) for key in keys):
                 raise Refused('FIELD_CONTRACT', 'The root-scoped field changed during its write.')
             from field_policy import compare_value
