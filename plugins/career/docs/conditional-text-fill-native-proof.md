@@ -7,8 +7,9 @@ a disposable headless Chrome profile and an HTTPS loopback fixture. Sign-in
 grant and display responses remain explicit fakes. It neither proves account
 authorization nor submits a form.
 
-The fixture is prepared for a separately allocated browser batch. Collection
-and syntax checks have run; the native cases have not executed.
+The fixture requires a separately allocated browser batch. Collection and syntax
+checks do not establish native behavior; native proof requires the allocated
+run's retained command, tested commit, result receipts and cleanup record.
 
 ```sh
 python -m pytest --collect-only -q plugins/career/tools/test_conditional_fill_native.py
