@@ -1,0 +1,30 @@
+<!doctype html><title>Synthetic source material consumer</title>
+<h1>Application</h1>
+<form id="application">
+  <label for="email">Email</label><input id="email" type="email" required>
+  <label for="resume">Resume</label><input id="resume" type="file" accept="application/pdf" required>
+  <button id="submit" type="submit">Submit application</button>
+</form>
+<script>
+window.fixtureEffects={uploads:0,submitClicks:0,submits:0,fileIdentitySwaps:0};
+document.querySelector('#resume').addEventListener('change',()=>window.fixtureEffects.uploads++);
+document.querySelector('#submit').addEventListener('click',()=>window.fixtureEffects.submitClicks++);
+document.querySelector('#application').addEventListener('submit',event=>{
+  event.preventDefault();window.fixtureEffects.submits++;
+});
+// Fault stimulus only: replace the File object, preserving its name, metadata and bytes.
+// The production reader and guard are unchanged; normal uploads use real stock OpenCLI.
+const nativeArrayBuffer=File.prototype.arrayBuffer;
+let replaceDuringHash=false;
+window.fixtureArmIdentitySwap=()=>{replaceDuringHash=true;};
+File.prototype.arrayBuffer=async function(){
+  const bytes=await nativeArrayBuffer.call(this),input=document.querySelector('#resume');
+  if(replaceDuringHash && input.files.length===1 && input.files[0]===this){
+    replaceDuringHash=false;
+    const replacement=new File([this],this.name,{type:this.type,lastModified:this.lastModified});
+    const transfer=new DataTransfer();transfer.items.add(replacement);input.files=transfer.files;
+    window.fixtureEffects.fileIdentitySwaps++;
+  }
+  return bytes;
+};
+</script>
