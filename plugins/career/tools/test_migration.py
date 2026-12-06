@@ -370,6 +370,21 @@ def test_forward_mapping_prefers_explicit_nested_source_without_inverse_destinat
     with pytest.raises(Refused):migration._mapped_relative(plan,Path('../outside.pdf'))
 
 
+@pytest.mark.parametrize('same_bytes',[False,True])
+def test_overlapping_resume_destinations_refuse_before_preview_or_effects(move,same_bytes):
+    source,target,ops,calls=move
+    old=source/'harness/resume/legacy/main.pdf'
+    old.parent.mkdir(parents=True)
+    old.write_bytes((source/'base/cv/main.pdf').read_bytes() if same_bytes else b'%PDF selected ORIGINAL HARNESS resume')
+    record=source/'harness/data/postings/acme--robot-intern.json'
+    rec=read_json(record);rec['materials']['resume_source']=str(old)
+    record.write_text(json.dumps(rec))
+    before=snapshot(source)
+    with pytest.raises(Refused) as error:preview(source)
+    assert error.value.code=='MIGRATION_COLLISION'
+    assert not calls and not target.exists() and snapshot(source)==before
+
+
 def test_resume_outside_source_refuses_without_outside_reads(move, tmp_path):
     source, target, ops, calls = move
     outside = tmp_path / 'outside.pdf'

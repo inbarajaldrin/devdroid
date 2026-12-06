@@ -130,6 +130,21 @@ def _mapped_relative(plan, relative):
     return target
 
 
+def _check_destination_paths(files, mappings):
+    """Directory merges cannot make two original files own one active path."""
+    destinations={}
+    for mapping in mappings:
+        prefix=Path(mapping['source'])
+        for row in files:
+            original=Path(row['path'])
+            if original!=prefix and not original.is_relative_to(prefix):continue
+            target=Path(mapping['target'])/original.relative_to(prefix)
+            prior=destinations.get(target)
+            if prior and (prior['kind']!='directory' or row['kind']!='directory') and prior['path']!=row['path']:
+                raise Refused('MIGRATION_COLLISION','Distinct source entries map to the same active destination: '+target.as_posix())
+            destinations[target]=row
+
+
 def preview(source, *, destination=None, require_phone=True, operations=None, mail_account=None, mail_query=None,
             company_templates=None, site_mapping=None, binding_catalog=None):
     source, destination = _roots(source, destination or standard_home())
@@ -138,6 +153,7 @@ def preview(source, *, destination=None, require_phone=True, operations=None, ma
     counts = Workspace(source).inspect()['counts']
     files = inventory(source)
     mappings = _mappings(source, harness)
+    _check_destination_paths(files,mappings)
     for row in files:
         if row['kind'] == 'symlink' and any(row['path'] == m['source'] or row['path'].startswith(m['source'] + '/') for m in mappings):
             raise Refused('MIGRATION_LINK', 'Active job data must not follow links; retain and resolve: ' + row['path'])
