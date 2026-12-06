@@ -11,7 +11,7 @@ import hashlib
 import json
 
 from site_adapters import identifier
-from site_helper_port import BUILTINS, _import_paths
+from site_helper_port import BUILTINS, _import_paths, stdlib_shadowed
 from site_helper_extensions import _Locals
 
 
@@ -191,13 +191,20 @@ def _regex_bindings(tree, selected):
     return bindings.safe
 
 
-def _board_closure(tree):
+def _schema_bindings(source,module,selected):
+    tree=source.module(module)['tree']
+    implicit=('re',) if any(isinstance(node,ast.Name) and node.id=='re'
+        for selected_node in selected for node in ast.walk(selected_node)) else ()
+    return not stdlib_shadowed(source.root,tree,implicit=implicit) and _regex_bindings(tree,selected)
+
+
+def _board_closure(tree,*,root):
     definitions=_definitions(tree)
     selected={name:definitions.get(name) for name in _BOARD_HASHES}
     try:
         if any(node is None or _fingerprint(node)!=_BOARD_HASHES[name] for name,node in selected.items()):return None
     except (ValueError,TypeError):return None
-    if not _regex_bindings(tree,selected.values()):return None
+    if stdlib_shadowed(root,tree,implicit=('re',)) or not _regex_bindings(tree,selected.values()):return None
     watched={'norm','greenhouse_board_for','str'}
     flags={'I','IGNORECASE','A','ASCII','L','LOCALE','M','MULTILINE','S','DOTALL','X','VERBOSE','U','UNICODE','NOFLAG','T','TEMPLATE','DEBUG'}
     methods={'compile','sub','search','match','fullmatch','findall','finditer','split','escape'}
@@ -296,9 +303,9 @@ def render_site_reads(source, site):
         return output
     for module in _SITES[site]:
         selected=[node for (owner,_),node in nodes.items() if owner==module]
-        if not _regex_bindings(source.module(module)['tree'],selected):
+        if not _schema_bindings(source,module,selected):
             output['pending'].append(dict(site=site,source=module+'.py',definitions=list(_SITES[site][module]),
-                reason='The shared regex bindings used by this schema closure are modified or escape their recognized environment.'))
+                reason='The schema closure has modified, escaped or locally shadowed standard-library bindings.'))
     if output['pending']:
         return output
     core_nodes = {}
@@ -315,7 +322,7 @@ def render_site_reads(source, site):
                 core_ready = False
             else:
                 core_nodes[module, name] = node
-    core_ready = core_ready and all(_regex_bindings(source.module(module)['tree'],
+    core_ready = core_ready and all(_schema_bindings(source,module,
         [node for (owner,_),node in core_nodes.items() if owner==module]) for module in _CORE.get(site,{}))
     if core_ready:
         # ashby_prefill also includes fetching and logging. Its recognized merge
@@ -346,14 +353,14 @@ def render_site_reads(source, site):
                 policy_ready = False
             else:
                 policy_nodes[module, name] = node
-    policy_ready = policy_ready and all(_regex_bindings(source.module(module)['tree'],
+    policy_ready = policy_ready and all(_schema_bindings(source,module,
         [node for (owner,_),node in policy_nodes.items() if owner==module]) for module in _POLICY_SOURCES.get(site,{}))
     policy = dict(_POLICIES[site], definition_key_transform=dict(op='strip-suffix', suffix='[]')) if policy_ready else None
     if policy is not None and site == 'greenhouse' and _fingerprint(policy_nodes['apply', 'greenhouse_prefill']) == _CURRENT_GREENHOUSE_PREFILL:
         policy['prefill'] = dict(policy['prefill'], url='current', fallback='record')
     if policy is not None:
         output['schema_resolver']['policy'] = json.loads(json.dumps(policy))
-    board_nodes=_board_closure(source.module('apply')['tree']) if site=='greenhouse' else None
+    board_nodes=_board_closure(source.module('apply')['tree'],root=source.root) if site=='greenhouse' else None
     values = {}
     for (module, name), node in nodes.items():
         if isinstance(node, (ast.Assign, ast.AnnAssign)):

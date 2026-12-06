@@ -24,6 +24,31 @@ METHODS = {'get', 'items', 'keys', 'values', 'append', 'extend', 'add', 'update'
            'dumps', 'loads', 'sha256', 'hexdigest', 'encode', 'decode', 'get_close_matches', 'ratio'}
 
 
+def stdlib_shadowed(root, tree, *, implicit=()):
+    """Inspect importable local stdlib candidates without resolving or loading them.
+
+    Source, sourceless, extension and package paths share the same check. Links
+    are candidates even when dangling. ``implicit`` names explicit dependencies
+    of a detached closure that a partial source fixture may omit importing.
+    """
+    from importlib.machinery import all_suffixes
+    from pathlib import Path
+    import sys
+    names=list(implicit)
+    for node in ast.walk(tree):
+        names.extend([alias.name for alias in node.names] if isinstance(node,ast.Import) else
+                     [node.module] if isinstance(node,ast.ImportFrom) and not node.level and node.module else [])
+    seen=set()
+    for name in names:
+        top=name.split('.')[0]
+        if top not in sys.stdlib_module_names or top in seen:continue
+        seen.add(top)
+        for suffix in all_suffixes():
+            for candidate in (Path(root)/(top+suffix),Path(root)/top/('__init__'+suffix)):
+                if candidate.exists() or candidate.is_symlink():return True
+    return False
+
+
 def _imports(node):
     if isinstance(node, ast.Import):
         if all(v.name in SAFE_IMPORTS for v in node.names):
