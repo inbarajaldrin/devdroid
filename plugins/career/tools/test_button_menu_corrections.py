@@ -17,13 +17,13 @@ from test_button_menu_component import Component, WANTED, projected, reader_prog
 
 
 @pytest.mark.parametrize('phase,key,click_count,error',[
-    ('raw-read','tab',0,'SURFACE_PARENT_CHANGED'),
-    ('grant','context',0,'SURFACE_PARENT_CHANGED'),
-    ('validator-open','origin',0,'SURFACE_PARENT_CHANGED'),
-    ('open-click','tab',1,'SURFACE_PARENT_CHANGED'),
-    ('settle','purpose',1,'SURFACE_PARENT_CHANGED'),
-    ('validator-close','context',1,'SURFACE_PARENT_CHANGED'),
-    ('finally','tab',1,'OPTION_MISMATCH'),
+    ('raw-read','tab',0,'BUTTON_MENU_UNCERTAIN'),
+    ('grant','context',0,'BUTTON_MENU_UNCERTAIN'),
+    ('atomic-reply','origin',1,'BUTTON_MENU_UNCERTAIN'),
+    ('open-invocation','tab',1,'BUTTON_MENU_UNCERTAIN'),
+    ('settle','purpose',1,'BUTTON_MENU_UNCERTAIN'),
+    ('close-reply','context',2,'BUTTON_MENU_UNCERTAIN'),
+    ('finally','tab',2,'BUTTON_MENU_UNCERTAIN'),
 ])
 def test_one_lease_survives_every_menu_phase(reader_program,tmp_path,monkeypatch,phase,key,click_count,error):
     _,program=reader_program
@@ -63,24 +63,23 @@ def test_one_lease_survives_every_menu_phase(reader_program,tmp_path,monkeypatch
         verb=argv[6];events.append(dict(verb=verb,tab=argv[argv.index('--tab')+1],
             context=argv[2],handle=argv[5],target=argv[7] if verb=='click' else None))
         if verb=='eval':
-            result=projected(program,opened=browser.opened,value=browser.value,
-                catalog=browser.state['choice_catalog'],check=argv[7])['checked']
-            assert result is True
+            observed=browser.evaluate(argv[7]);result=observed['checked']
+            assert observed['check_error'] is None and result.get('invoked') is True
             ordinal=sum(row['verb']=='eval' for row in events)
-            if (phase=='validator-open' and ordinal==1 or
-                    phase in ('validator-close','finally') and ordinal==2):change()
+            # A process reply now follows the owned DOM invocation, rather
+            # than authorizing a later stock click. Keep both counts explicit.
+            if (phase in ('atomic-reply','open-invocation') and ordinal==1 or
+                    phase in ('close-reply','finally') and ordinal==2):change()
         else:
-            assert verb=='click'
-            Component._command(browser,'click',argv[7])
-            result=True
-            if phase=='open-click':change()
+            raise AssertionError('The atomic menu mode cannot dispatch a stock click')
         return json.dumps(dict(ok=True,data=result))
     browser.runner=runner
     with pytest.raises(Refused) as held:
         browser._inspect_choice(field,choose='No such degree' if phase=='finally' else None)
     assert held.value.code==error
     assert changed and browser.state[key]=='changed-'+key
-    assert len([event for event in events if event['verb']=='click'])==click_count
+    assert all(event['verb']=='eval' for event in events)
+    assert len(browser.clicks())==click_count
     assert all(event['tab']==original['tab'] and event['context']==original['context'] and
         event['handle']==original['handle'] for event in events)
     assert browser.state['choice_catalog']=={}  # A failed view cannot publish its checked cache.

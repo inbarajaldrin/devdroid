@@ -1279,12 +1279,13 @@ class OpenCLIBrowser:
                 self._command('keys','Escape')
 
     def _inspect_button_menu(self, field, *, choose=None):
-        """Use the common owned click/read path for one explicit button menu."""
+        """Validate and invoke one non-final menu action in the same page task."""
         selector=field.get('selector')
         owner=deepcopy(field.get('choice',{}).get('menu'))
         keys=('name','selector','form','type','required','context','human_only','write','compare')
         expected={key:field.get(key) for key in keys}
         lease={key:self.state.get(key) for key in ('handle','tab','account','site','context','origin','purpose','posting_id')}
+        uncertain=False
         def current(page):
             self._safe(page)
             matches=[item for item in page.get('fields',[]) if item.get('selector')==selector]
@@ -1333,14 +1334,19 @@ class OpenCLIBrowser:
             if surface(page)!=outside:
                 raise Refused('FORM_CHANGED','A field, source observation or control outside this menu changed.')
             return item
-        def validate_target(item,target):
+        def validate_target(item,target,*,execute=False):
+            nonlocal uncertain
             allowed=[selector,*[o['selector'] for o in item['choice']['live'] if o.get('enabled') is True]]
             if target not in allowed:
                 raise Refused('OPTION_MISMATCH','Choose one current enabled menu control.')
             from root_actions import root_source
             payload=dict(menu=owner,target=target,button_text=item['choice']['display']['raw_text'],
-                option=next((o['label'] for o in item['choice']['live'] if o['selector']==target),None))
-            native=self._command('eval','''(p=>{
+                option=next((o['label'] for o in item['choice']['live'] if o['selector']==target),None),
+                options=item['choice']['live'],execute=execute)
+            if execute:
+                self.authorize_write()
+                uncertain=True
+            expression='''(p=>{
               const dom=('''+root_source()+''')(document),m=p.menu;
               const one=s=>{try{return dom.resolve(s);}catch{return null;}};
               const root=one(m.root_selector),button=one(m.button_selector),label=one(m.label_selector),target=one(p.target);
@@ -1348,6 +1354,7 @@ class OpenCLIBrowser:
               const available=e=>{if(!e?.getClientRects().length || e.disabled || e.matches(':disabled'))return false;
                 for(let n=e;n;n=dom.parent(n)){const s=getComputedStyle(n);if(n.hidden || n.inert || n.getAttribute('aria-hidden')==='true' ||
                   n.getAttribute('aria-disabled')==='true' || s.display==='none' || s.visibility==='hidden' || Number(s.opacity)===0)return false;}return true;};
+              const valid=()=>{
               if(!root || !button || !label || !target || root.matches('form,body,html') || dom.root(root)!==document ||
                 dom.root(button)!==document || !dom.contains(root,button) || !dom.contains(root,label) || !available(root) || !available(target) ||
                 one(m.form_selector)!==dom.closest(button,'form') || !dom.contains(one(m.form_selector),root) ||
@@ -1356,26 +1363,62 @@ class OpenCLIBrowser:
                 dom.all('button').filter(e=>e.getAttribute(m.owner.attribute)===m.owner.value).length!==1)return false;
               const terms=[text(label),text(target),target.getAttribute('aria-label'),target.id,target.getAttribute('autocomplete')].join(' ');
               if(/\\b(?:password|passphrase|passcode|captcha|authenticator|otp|totp|2fa|mfa|one[- ]time|verification code|security question)\\b/i.test(terms))return false;
-              if(target===button)return true;
               const popups=dom.all('[id]').filter(e=>e.id===m.popup_id),popup=popups[0];
-              return popups.length===1 && available(popup) && !dom.contains(popup,root) && dom.contains(popup,target) &&
+              if(popups.length!==1 || !['menu','listbox'].includes(popup.getAttribute('role')) || dom.contains(popup,root))return false;
+              const items=dom.all('[role=menuitem],[role=menuitemradio],[role=option]',popup).filter(available);
+              if(items.length!==p.options.length || items.some((el,i)=>one(p.options[i].selector)!==el ||
+                  text(el)!==p.options[i].label || p.options[i].enabled!==true || !el.matches('button') ||
+                  el.type!=='button' || el.hasAttribute('formaction')) ||
+                  dom.all('button,input,select,textarea,a[href]',popup).filter(available).some(el=>!items.includes(el)))return false;
+              if(target===button)return true;
+              return available(popup) && dom.contains(popup,target) &&
                 ['menu','listbox'].includes(popup.getAttribute('role')) && target.matches('button') && target.type==='button' &&
                 !target.hasAttribute('formaction') && ['menuitem','menuitemradio','option'].includes(target.getAttribute('role')) &&
                 text(target)===p.option && !/^(?:submit|apply|send|finish)(?:\\b|$)/i.test(text(target));
-            })('''+json.dumps(payload)+')')
-            if native is not True:
-                raise Refused('FIELD_CONTRACT','The current DOM does not prove a bounded non-submitting menu action.')
+              };
+              if(!valid())return p.execute?{version:1,kind:'button-menu',invoked:false,target:p.target,code:'FIELD_CONTRACT'}:false;
+              if(!p.execute)return true;
+              HTMLElement.prototype.click.call(target);
+              return {version:1,kind:'button-menu',invoked:true,target:p.target};
+            })('''+json.dumps(payload)+')'
+            try:
+                native=self._command('eval',expression)
+            except Exception as error:
+                if execute:raise Refused('BUTTON_MENU_UNCERTAIN','The menu invocation has no verified receipt; no action was retried.') from error
+                raise
+            if not execute:
+                if native is not True:raise Refused('FIELD_CONTRACT','The current DOM does not prove a bounded non-submitting menu action.')
+                return
+            common=(isinstance(native,dict) and type(native.get('version')) is int and native['version']==1 and
+                native.get('kind')=='button-menu' and native.get('target')==target)
+            if common and set(native)=={'version','kind','invoked','target','code'} and native.get('invoked') is False and native.get('code')=='FIELD_CONTRACT':
+                uncertain=False
+                raise Refused('FIELD_CONTRACT','The current DOM refused the menu action before invocation.')
+            if not (common and set(native)=={'version','kind','invoked','target'} and native.get('invoked') is True):
+                raise Refused('BUTTON_MENU_UNCERTAIN','The menu returned no exact invocation receipt; no action was retried.')
         def click(target):
+            nonlocal uncertain
             self.authorize_write()
             item=fresh()
-            validate_target(item,target)
-            self._command('click',target)
-            self.wait_settled(inspect_choices=False)
+            validate_target(item,target,execute=True)
+            try:
+                self.wait_settled(inspect_choices=False)
+                actual=fresh()
+                expanded=not item['choice']['expanded'] if target==selector else False
+                value=item['value'] if target==selector else next(o['label'] for o in item['choice']['live'] if o['selector']==target)
+                if actual['choice']['expanded']!=expanded or actual['value']!=value:
+                    raise Refused('READBACK_MISMATCH','The menu invocation did not produce its expected value and expansion state.')
+                if not expanded and not actual['choice'].get('inspected'):
+                    raise Refused('BUTTON_MENU_UNPROVEN','The closed menu lacks its complete checked item inventory.')
+            except Exception as error:
+                raise Refused('BUTTON_MENU_UNCERTAIN','The invoked menu action has no verified readback; no action was retried.') from error
+            uncertain=False
         if choose is not None and choose==before and not item['choice']['expanded']:
             validate_target(item,selector)
             if not item['choice'].get('inspected'):
                 raise Refused('BUTTON_MENU_UNPROVEN','The closed menu has no current complete item proof.')
             return  # The selection phase is already set; discovery is separate.
+        completed=False
         try:
             if not item['choice']['expanded']:click(selector)
             deadline=time.monotonic()+self.timing('choice_seconds')
@@ -1400,14 +1443,18 @@ class OpenCLIBrowser:
                 raise Refused('READBACK_MISMATCH','The menu did not close with the exact expected button value.')
             if not actual['choice'].get('inspected'):
                 raise Refused('BUTTON_MENU_UNPROVEN','The closed menu no longer exposes its complete checked item inventory.')
-            write_json(self._path(self.state['handle']),self.state)
+            completed=True
         finally:
-            # A changed owner cannot receive a speculative cleanup click.
-            try:
-                item=fresh()
-                if item['choice']['expanded']:click(selector)
-            except Refused:
-                pass
+            # Unacknowledged/unverified actions cannot trigger a cleanup replay.
+            if not uncertain:
+                try:
+                    item=fresh()
+                    if item['choice']['expanded']:click(selector)
+                except Refused as error:
+                    if uncertain:raise
+                    if completed:
+                        raise Refused('BUTTON_MENU_UNCERTAIN','The final menu observation could not be verified; no cache was retained.') from error
+        write_json(self._path(self.state['handle']),self.state)
 
     def read(self, *, transition=False, refresh_choices=False, inspect_choices=True):
         if self.state and self.state.get('purpose')=='application-pending':

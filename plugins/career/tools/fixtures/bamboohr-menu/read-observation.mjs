@@ -12,12 +12,21 @@ if(input.program) {
   if(input.alter_binding==='wrong-ref')observation.menu_bindings[0].root=observation.menu_bindings[0].button;
   const page=vm.runInNewContext('('+input.normalizer+')(core,observation)',
     {...recorded.globals,core:input.core,observation},{timeout:1000});
-  let checked=null;
-  if(input.check)checked=vm.runInNewContext(input.check,recorded.globals,{timeout:1000});
+  let checked=null,check_error=null;
+  // A stand-in for the browser's native HTMLElement method. The actual
+  // production expression invokes it; only these recorded nodes receive it.
+  recorded.globals.HTMLElement={prototype:{click(){
+    this.componentClicks=(this.componentClicks || 0)+1;
+    if(input.action_error)throw Error('Recorded failure after native invocation');
+  }}};
+  if(input.check)try{checked=vm.runInNewContext(input.check,recorded.globals,{timeout:1000});}
+    catch(error){check_error={name:error.name,message:error.message};}
+  const component_actions=[...recorded.nodes.values()].filter(node=>node.componentClicks).map(node=>({
+    target:'#'+node.id,count:node.componentClicks,tag:node.localName,type:node.type}));
   let guarded=null;
   if(input.guard)guarded=await vm.runInNewContext(input.guard,{...recorded.globals,
     __componentPage:input.guard_page || page,structuredClone},{timeout:1000});
-  process.stdout.write(JSON.stringify({observation,page,checked,guarded,component_submit_clicks:recorded.submit.componentClicks || 0}));
+  process.stdout.write(JSON.stringify({observation,page,checked,check_error,component_actions,guarded,component_submit_clicks:recorded.submit.componentClicks || 0}));
   process.exit(0);
 }
 const {BASE,BAMBOO_JS,STATE,MENU,MENU_VALUE}=source.scripts;

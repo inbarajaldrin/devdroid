@@ -49,9 +49,9 @@ def core(opened=False,value='–Select–',unknown=False):
         submission_terms='',submit_control=controls[1],identity_verified=True)
 
 
-def projected(program,*,opened=False,value='–Select–',catalog=None,change=None,unknown=False,check=None,alter_binding=None,guard=None,guard_page=None):
+def projected(program,*,opened=False,value='–Select–',catalog=None,change=None,unknown=False,check=None,alter_binding=None,guard=None,guard_page=None,action_error=False):
     args=dict(program=program,normalizer=normalizer_source(),open=opened,value=value,catalog=catalog or {},
-        core=core(opened,value,unknown),change=change,check=check,alter_binding=alter_binding,guard=guard,guard_page=guard_page)
+        core=core(opened,value,unknown),change=change,check=check,alter_binding=alter_binding,guard=guard,guard_page=guard_page,action_error=action_error)
     result=subprocess.run(['node',str(FIXTURE/'read-observation.mjs')],input=json.dumps(args),
         text=True,capture_output=True,timeout=15)
     assert result.returncode==0,result.stderr
@@ -158,7 +158,7 @@ class Component(OpenCLIBrowser):
         super().__init__({'live_browser_writes':'Enabled'},root=root)
         # Borrowed browser views observe one external page world. Its state
         # belongs to this transport fixture, not a copied browser lease.
-        self.world=dict(opened=False,value='–Select–',grants=0,change=None,unknown=False,after_click=None)
+        self.world=dict(opened=False,value='–Select–',grants=0,change=None,unknown=False,after_click=None,dom_actions=[])
         self.program=program;self.calls=[]
         self.state=dict(handle='owned',tab='tab',account='synthetic',site='fixture',context='context',
             origin=core()['url'],choice_url=core()['url'],purpose='application',posting_id='fixture',choice_catalog={})
@@ -178,16 +178,29 @@ class Component(OpenCLIBrowser):
     def _command(self,verb,*args,**kwargs):
         self.calls.append((verb,args))
         if verb=='eval':
-            return projected(self.program,opened=self.opened,value=self.value,catalog=self.state['choice_catalog'],
-                change=self.change,unknown=self.unknown,check=args[0])['checked']
+            result=self.evaluate(args[0])
+            if result['check_error']:raise Refused('OPENCLI_REFUSED','Recorded failure after native invocation')
+            return result['checked']
         assert verb=='click','No typing, End, Escape or private writer is a button-menu action'
-        if args[0]=='#education-button':self.opened=not self.opened
+        self._dom_click(args[0])  # Legacy transport recording; atomic mode cannot dispatch this command.
+    def _dom_click(self,target):
+        self.world['dom_actions'].append(target)
+        if target=='#education-button':self.opened=not self.opened
         else:
-            assert self.opened and args[0] in ['#degree-'+str(i) for i in range(4)]
-            self.value=['College - Bachelor of Science','College - Master of Arts',WANTED,'College - Doctorate'][int(args[0][-1])]
+            assert self.opened and target in ['#degree-'+str(i) for i in range(4)]
+            self.value=['College - Bachelor of Science','College - Master of Arts',WANTED,'College - Doctorate'][int(target[-1])]
             self.opened=False
-        if self.after_click:self.after_click(self,args[0])
-    def clicks(self):return [args[0] for verb,args in self.calls if verb=='click']
+        if self.after_click:self.after_click(self,target)
+    def evaluate(self,expression,*,action_error=False):
+        result=projected(self.program,opened=self.opened,value=self.value,catalog=self.state['choice_catalog'],
+            change=self.change,unknown=self.unknown,check=expression,action_error=action_error)
+        # Apply only actual recorded JS invocations, before its process reply;
+        # an ACK alone never manufactures a UI effect.
+        for action in result['component_actions']:
+            assert action['count']==1 and action['tag']=='button' and action['type']=='button'
+            self._dom_click(action['target'])
+        return result
+    def clicks(self):return list(self.world['dom_actions'])
 
 
 def test_common_inspector_discovery_toggle_and_exact_selection_readback(reader_program,tmp_path):
@@ -218,7 +231,7 @@ def test_unmounted_closed_popup_is_an_explicit_readback_hold(reader_program,tmp_
         if target=='#education-button' and not owner.opened:owner.change='missing-popup'
     browser.after_click=unmount
     with pytest.raises(Refused) as held:browser.read()
-    assert held.value.code=='BUTTON_MENU_UNPROVEN'
+    assert held.value.code=='BUTTON_MENU_UNCERTAIN'
     assert browser.clicks()==['#education-button','#education-button']
     assert browser.value=='–Select–'
 
