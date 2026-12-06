@@ -1,5 +1,6 @@
 """Read workspace records in place, without locks, migrations or delivery marks."""
 import json
+import hashlib
 from pathlib import Path
 import yaml
 
@@ -11,6 +12,20 @@ def company(root, rec):
     path = Path(root)/'companies.yml'
     rows = (yaml.safe_load(path.read_text()) or {}).get('companies', []) if path.is_file() else []
     return next((row for row in rows if row.get('name') == rec.get('company')), {})
+
+
+def company_identity(rec, configured):
+    return configured.get('id') or configured.get('key') or rec.get('company')
+
+
+def company_gate(root, key):
+    """Serialize new company work, personal transitions and request issuance."""
+    from integrations import Agents
+    from runtime import locked
+    if not isinstance(key,str) or not key.strip():
+        raise Refused('COMPANY_SCOPE','Use the owned explicit company identity.')
+    directory=Agents._private_path(Path(root).resolve(),'.private/company-management/'+hashlib.sha256(key.encode()).hexdigest())
+    return locked(directory,blocking=False)
 
 
 def proof_site(root, rec):

@@ -731,6 +731,22 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authed():
             return
         parts = [p for p in urllib.parse.urlsplit(self.path).path.split("/") if p]
+        if len(parts)==2 and parts[0]=='company-agents':
+            try:
+                from company_admin import CompanyAdmin
+                body=self._read_body()
+                if not isinstance(body,dict):return self._error(400,'Supply documented company actor arguments.')
+                by=self._followup_origin
+                if body.pop('by',by)!=by:raise Refused('PERSON_APPROVAL','The actor choice must match the authenticated personal surface.')
+                admin=CompanyAdmin(self.files_root)
+                if parts[1]=='transition-preview' and set(body)=={'company_key','choice'}:
+                    result=admin.transition_preview(body['company_key'],choice=body['choice'])
+                elif parts[1]=='transition' and set(body)=={'plan'}:
+                    result=admin.transition_apply(body['plan'],by=by)
+                else:return self._error(400,'Supply exactly company_key/choice for preview or plan for transition.')
+                return self._json(200,result)
+            except Refused as error:return self._json(409,dict(code=error.code,error=str(error)))
+            except (OSError,ValueError,TypeError,KeyError):return self._error(400,'Supply documented company actor arguments.')
         if len(parts)==2 and parts[0]=='cv-setup':
             try:
                 import cv_setup

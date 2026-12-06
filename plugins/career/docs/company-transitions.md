@@ -4,7 +4,39 @@ A company actor keeps its session until the person explicitly chooses reuse or
 replacement. Ordinary dispatch and tools retain all stale preference gates.
 Transitions do not launch an agent, call a provider, prepare materials, execute
 an engine attempt, release admission or change request/approval/Q6 state. The
-parent owns public person routes; these methods are not company-work agent tools.
+personal entrances below use the same sidecar methods. These are not company-work
+agent tool operations.
+
+## Personal entrances
+
+```sh
+python career.py --home WORKSPACE company-agent transition-preview COMPANY_KEY --choice reuse
+python career.py --home WORKSPACE company-agent transition --plan-file plan.json
+```
+
+Save the complete preview JSON as `plan.json`. The transition displays that exact
+plan and requires the person's terminal `yes`; piped input cannot confirm it.
+Choose `replace` explicitly in preview when a new native identity is wanted.
+Reuse cannot silently change a provider, model, effort, prompt or context.
+
+Authenticated web and native clients POST to `/company-agents/transition-preview`
+with exactly `{company_key, choice}`, then `/company-agents/transition` with
+exactly `{plan}`. The web mount is `/web/api`; the native mount is `/api`. The
+server derives `web` or `phone` from the original mount, and refuses contradictory
+`by` data. GET never applies a transition. As elsewhere, a UI bearer token is
+trusted by the server; it is not cryptographic proof of a physical person.
+
+`CompanyAdmin` retains a digest-bound local confirmation recording the actual
+personal surface. Its trusted sidecar callback rereads that record and checks
+the exact plan. A repeated already-applied plan returns its original receipt
+without another confirmation or agent launch.
+
+Personal transition, new dispatch and new current-request issuance share one
+company gate. Different companies retain separate gates. The parent checks for
+active durable reservations and pending, claimed or uncertain latest requests
+before adopting preferences. Resolve their actual outcomes first. It does not
+hold the CurrentRequests file lock while taking the sidecar company lock, and
+does not claim a transaction across arbitrary external data edits.
 
 ```python
 plan = workers.transition_preview(company_key, choice='reuse')  # or 'replace'
@@ -121,5 +153,7 @@ exercise verified completion, explicit reuse/replacement and newer dispatch
 admission before old readback. It also checks parent confirmation/CAS failures,
 legacy refusal, native-change holds, real durable admission still active after
 an actor finishes, and interrupted atomic updates. No Chrome, provider agent,
-account, network or source Career installation is used. Public person routing
-and broker terminal recovery are separate integrations.
+account, network or source Career installation is used. `test_company_admin.py`
+also exercises both authenticated listeners, the actual personal terminal CLI,
+same-session next-role dispatch and refusal of new same-company requests during
+confirmation. Broker terminal recovery has its own proof requirements.

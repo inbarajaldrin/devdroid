@@ -256,7 +256,7 @@ def execute(root, request_id, *, workflow_factory=None, queue=None, agent_runner
             workflow_factory = lambda application: Workflow(root, posting_id=application['id'])
         def callback(workflow, application, **kwargs):
             broker.bind(workflow, application['id'])
-            company = broker.workers.dispatch(application,current_request_id=request_id,
+            company = broker.dispatch(application,current_request_id=request_id,
                                               action=kwargs['action'])
             while True:
                 if company.get('verified') and company['state'] != 'uncertain':

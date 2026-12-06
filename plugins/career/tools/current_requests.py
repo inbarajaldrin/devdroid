@@ -1,5 +1,6 @@
 """One current user request names exactly what may be submitted once."""
 from copy import deepcopy
+from contextlib import ExitStack
 from pathlib import Path
 import re
 import uuid
@@ -66,7 +67,20 @@ class CurrentRequests:
                 rec = workflow.record(pid)
                 expected = {'id':pid, 'url':(rec.get('posting') or {}).get('apply_url') or rec.get('url')}
             entries[pid] = {'state':'pending', **expected}
-        with locked(self.directory):
+        from workspace import company, company_identity, company_gate
+        def identities():
+            result=set()
+            for pid in entries:
+                rec=workflow.record(pid)
+                key=company_identity(rec,company(self.root,rec))
+                if isinstance(key,str) and key.strip():result.add(key)
+            return result
+        keys=identities()
+        with ExitStack() as gates:
+            for key in sorted(keys):gates.enter_context(company_gate(self.root,key))
+            if identities()!=keys:
+                raise Refused('STALE_REQUEST','Company ownership changed while requesting these applications.')
+            gates.enter_context(locked(self.directory))
             latest = read_json(self.directory / 'latest.json', {})
             for pid in entries:
                 prior_id = latest.get(pid)

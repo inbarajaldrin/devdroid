@@ -20,6 +20,13 @@ def main(argv=None, *, action_dispatcher=None):
     command.add_argument('--attempt-nonce', default='initial')
     command.add_argument('--result-file', type=Path)
     command.add_argument('--input-file', type=Path)
+    command=commands.add_parser('company-agent',help='Inspect and personally confirm a persistent company actor transition')
+    actors=command.add_subparsers(dest='operation',required=True)
+    selected=actors.add_parser('transition-preview')
+    selected.add_argument('company_key')
+    selected.add_argument('--choice',choices=('reuse','replace'),required=True)
+    selected=actors.add_parser('transition')
+    selected.add_argument('--plan-file',type=Path,required=True)
     command = commands.add_parser('cv-setup', help='Extract the chosen CV and confirm source-backed profile or strategy proposals')
     cv_commands = command.add_subparsers(dest='operation',required=True)
     for operation in ('tools','extract','suggest','guidance','select'):
@@ -195,6 +202,21 @@ def main(argv=None, *, action_dispatcher=None):
         except (OSError, ValueError) as error:
             raise Refused('COMPANY_TOOL', 'Supply a readable JSON input or result file for the named operation.') from error
         print(json.dumps(run(root, **args),indent=2,ensure_ascii=False))
+        return 0
+    if action=='company-agent':
+        from company_admin import CompanyAdmin
+        admin=CompanyAdmin(root)
+        if args['operation']=='transition-preview':
+            result=admin.transition_preview(args['company_key'],choice=args['choice'])
+        else:
+            try:plan=json.loads(args['plan_file'].read_text())
+            except (OSError,ValueError) as error:raise Refused('COMPANY_TRANSITION_PLAN','Use the exact displayed JSON plan.') from error
+            print(json.dumps(plan,indent=2,ensure_ascii=False),file=sys.stderr)
+            print('Type yes to personally confirm this exact company transition: ',end='',file=sys.stderr)
+            if not sys.stdin.isatty() or input()!='yes':
+                raise Refused('PERSON_APPROVAL','Personally confirm this transition in the app or terminal.')
+            result=admin.transition_apply(plan,by='terminal-person')
+        print(json.dumps(result,indent=2,ensure_ascii=False))
         return 0
     if action == 'followups':
         from followups import Followups

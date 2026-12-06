@@ -58,9 +58,9 @@ class CompanyWork:
         rec = read_json(path)
         if not isinstance(rec, dict) or rec.get('id') != pid:
             raise Refused('NOT_FOUND', 'No owned application record.')
-        from workspace import company as company_for
+        from workspace import company as company_for, company_identity
         company = company_for(self.root, rec)
-        identity = company.get('id') or company.get('key') or rec.get('company')
+        identity = company_identity(rec,company)
         site = company.get('adapter') or rec.get('adapter') or rec.get('site')
         if not all(isinstance(v, str) and v.strip() for v in (identity, site)):
             raise Refused('COMPANY_SCOPE', 'The application needs an explicit company and adapter site.')
@@ -68,6 +68,14 @@ class CompanyWork:
         revision = fingerprint({'company':identity, 'name':rec.get('company'),
             'identity_revision':company.get('identity_revision')})
         return dict(id=pid, company_key=identity, company_revision=revision, site=site)
+
+    def dispatch(self, application, *, current_request_id, action):
+        from workspace import company_gate
+        owned=self.owned(current_request_id,application['id'],action)
+        with company_gate(self.root,owned['company_key']):
+            if self.owned(current_request_id,application['id'],action)!=owned:
+                raise Refused('COMPANY_SCOPE_STALE','Company ownership changed before dispatch.')
+            return self.workers.dispatch(application,current_request_id=current_request_id,action=action)
 
     def _attempt(self, dispatch_id, nonce):
         try:
