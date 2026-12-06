@@ -19,6 +19,43 @@ ROOTS = {
 _LINKEDIN_DECIDE_AST_SHA256 = '89888dc702ff972c3e68620cc9f12959a597056d268bd400053dcb86725279cd'
 _LINKEDIN_RUN_AST_SHA256 = '10f51b3c5bed16759f018cf5cc6baa7bd7896898a592cd9a787cd0015da2395d'
 CONTEXT_MODULE = '_career_bound_answer_context'
+# Complete parsed-module environments include imports, defaults, decorators,
+# captures and initializers. The two admitted shapes are the reviewed source
+# snapshot and its inert AST fixture. Unknown code withholds only this opt-in.
+_CHOICE_MODULES = {
+    'apply_linkedin': {'0d032ac2c94efd3adef8d61f1ad22e22c89b318c5a5861dc37b5c345bec71bf7', '3df0a662715e94a09f0113928d175a85612f710d1bbd5310de20d559aaaa7bec'},
+    'linkedin_page': {'91aa039b398f8e197cf9c5e0618ccafa9b8eaba5eeb5e2cfa3d25ba90e067037', 'c603cd247e42110c8870cb64313a07906cd23285093a57f4492a9ee08caa520a'},
+    'form_page': {'b4225d81584252a0e65e54961e01259d2e3af093efb55b81e21b778c4919bee9', 'e8578bfe1a2ab6df379f88a855fe7127fc8075a1734353787ea2bd129ab4be1a'},
+    'workday_page': {'c67dcfd57efd10108d992dfbd41825073c558654e6c0b423798d344691d9e9e1', 'd72f25bb492c0000c9d3bb791c13001fa9c3943a9b53acbd3df7657bb4d0cd52'},
+    'apply': {'5d772edb316bf5801f8620970aafe7ddb95d988bc1aac623b435f88bb6a0d3f0', 'bda2b683b104d8d4015df46509d3abe9b260f12a9e8bd60ef2470387bf61b753'},
+    'custom_apply': {'51d48a902e868afc8bd83c9d5ee21d7df0825593db67491b4c1050b9841a0233', '6ae6597421af0a92c5f91f276570b2e420cf698283296b3acdc5e44e2634f5ee'},
+    'apply_workday': {'0c21305cbbc1aeacae4d9340b73b20804a485869f11c769e203e540a53e1fad1', 'c78e97ffd277cdc03658b5c6917f8258c6064ac140cb49638e2a82637cca73dc'},
+    'answers_index': {'5efd58ab4825a826cfeee5ab0b11a84b1b2a6bd9d80c7ae1b2c5dd3c2fdad026', '76ce0a2274183af5f9446d9de5928bd5d573e66de5cdb0aa2998e40faa5b8596'},
+}
+
+
+def _choice_binding(source):
+    from site_schema_reads import _fingerprint
+    import sys
+    evidence = []
+    for module, accepted in _CHOICE_MODULES.items():
+        path = Path(source.root) / (module + '.py')
+        if not path.is_file() or _fingerprint(source.module(module)['tree']) not in accepted:
+            return None
+        # The shared compiler resolves local modules before stdlib imports.
+        # An added re.py (or captured decorator dependency) cannot silently
+        # replace the recognized matcher/import environment.
+        for node in ast.walk(source.module(module)['tree']):
+            names = ([item.name for item in node.names] if isinstance(node,ast.Import) else
+                     [node.module] if isinstance(node,ast.ImportFrom) and not node.level and node.module else [])
+            for name in names:
+                top = name.split('.')[0]
+                if top in sys.stdlib_module_names and ((Path(source.root)/(top+'.py')).exists() or
+                        (Path(source.root)/top/'__init__.py').exists()):
+                    return None
+        evidence.append(dict(source=module + '.py', source_module_sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+                             syntax_sha256=_fingerprint(source.module(module)['tree'])))
+    return evidence
 CONTEXT_SOURCE = '''
 SNAPSHOT = {}
 def required(name, kind):
@@ -69,8 +106,9 @@ class _Reads(ast.NodeTransformer):
 
 
 class _BoundSource:
-    def __init__(self, source):
+    def __init__(self, source, *, choice=False):
         self.source, self.root, self.modules, self.bindings = source, Path(source.root), {}, []
+        self.choice = choice
 
     def module(self, name):
         if name not in self.modules:
@@ -81,6 +119,12 @@ class _BoundSource:
                 data = dict(self.source.module(name))
                 transform = _Reads(name)
                 tree = transform.visit(deepcopy(data['tree']))
+                if self.choice and name == 'form_page':
+                    # The full decorated node and guarded binding were recognized
+                    # above. Valid string-only matching has no DriverError/IO.
+                    for node in tree.body:
+                        if isinstance(node, ast.FunctionDef) and node.name == 'exact_index':
+                            node.decorator_list = []
                 # Literal enumerate arithmetic is data, not a module initializer.
                 if name in ('custom_apply', 'apply_linkedin'):
                     for node in tree.body:
@@ -317,13 +361,65 @@ def linkedin_field(snapshot, field):
         raise ContextError('step_fields must retain observed widget and required facts')
     return dict(field, fid=row['fid'], label=row['label'], widget=row['widget'], required=row['required'])
 
-def resolve_field(snapshot, arguments):
+def choice_data(field, decision):
+    widget = field['widget']
+    route = ('checkbox-group' if widget == 'checkbox_group' else
+             'linkedin-typeahead' if (widget == 'typeahead' or decision.get('query')) and widget in ('typeahead','text') else
+             'form-field')
+    alternatives = decision.get('alternatives', [])
+    query, strict = decision.get('query'), decision.get('strict', False)
+    if not isinstance(alternatives, list) or query is not None and not isinstance(query, str) or type(strict) is not bool:
+        raise ContextError('Source choice metadata must retain its typed query, strict flag and alternatives')
+    return dict(version=1, query=query, strict=strict, source_widget=widget,
+                alternatives=alternatives, source_decision=decision, writer_route=route)
+
+def resolve_choice(field, source_field, decision, texts):
+    choice = choice_data(source_field, decision)
+    result = dict(version=1, matched=True, source_decision=decision)
+    if 'needs' in decision or decision.get('confirm') or 'blank' in decision or decision.get('value') in (None, ''):
+        result['missing'] = decision.get('needs') or 'The source choice needs a confirmed nonempty answer'
+        return result
+    widget = source_field['widget']
+    if choice['writer_route'] == 'checkbox-group' or widget not in ('typeahead','text','combobox','select','radio'):
+        result['missing'] = 'This source writer effect remains pending; it is not an option-selection result'
+        return result
+    if choice['writer_route'] == 'form-field' and widget == 'text':
+        result['missing'] = 'Ordinary text is not a source option-selection operation'
+        return result
+    exact = choice['writer_route'] == 'linkedin-typeahead' or widget == 'combobox' and choice['strict']
+    norm = BINDINGS['choice_norm'] if exact else BINDINGS['choice_norm_option']
+    normalized = [norm(text) for text in texts]
+    if len(set(normalized)) != len(normalized):
+        result['missing'] = 'Ambiguous normalized source option labels; retain the current native hold'
+        return result
+    if not texts:
+        result['missing'] = 'No observed native options; polling and plain-query no-list fallback remain pending'
+        return result
+    value, alternatives = str(decision['value']), choice['alternatives']
+    if choice['writer_route'] == 'linkedin-typeahead':
+        index = BINDINGS['choice_exact'](texts, [value] + alternatives)
+    else:
+        parts = value.split('|')
+        value, alternatives = parts[0].strip(), [part.strip() for part in parts[1:]] + alternatives
+        index = (BINDINGS['choice_exact'](texts, [value] + alternatives)
+                 if widget == 'combobox' and choice['strict'] else BINDINGS['choose'](texts, value, alternatives))
+    if index is None:
+        result['missing'] = 'No observed native option matches the preserved source route and candidates'
+    else:
+        result['value'] = texts[index]
+    return result
+
+def resolve_field(snapshot, arguments, choose=False):
     from types import SimpleNamespace
     field = arguments.get('field')
     if not isinstance(field, dict):
         raise ContextError('input.field')
     if _native_fid(snapshot,field) is None:
-        return dict(matched=False)
+        return dict(version=1, matched=False) if choose else dict(matched=False)
+    if choose:
+        current = next(item for item in required('fields',list) if _same_locator(item.get('selector'),field['selector']))
+        if 'options' not in current or any(field.get(key) != current.get(key) for key in ('name','type','selector','options','value','write','choice','id')):
+            raise ContextError('Choice input must equal the current native field contract and options')
     label = field.get('label') or field.get('name')
     if not isinstance(label, str) or not label.strip():
         raise ContextError('input.field.name or label')
@@ -374,15 +470,23 @@ def resolve_field(snapshot, arguments):
                     res = dict(value=field['value'], profile_key=key, source='profile: ' + key + ' (pre-filled; matches ' + hit[1] + ')')
                 else:
                     return dict(matched=True, meaning=label, missing=res['needs'] + '; observed value has no profile source')
+    if choose:
+        return resolve_choice(field, f, res, texts)
+    choice = (choice_data(f, res) if SITE == 'linkedin' and BINDINGS['choice_enabled'] and
+              (f['widget'] in ('typeahead','combobox','select','radio','checkbox_group') or res.get('query') or res.get('strict')) else None)
+    def response(**value):
+        if choice is not None:
+            value['choice'] = choice
+        return value
     meaning = res.get('profile_key') or key or label
     if 'needs' in res:
         known = bool(key) or str(res['needs']).startswith(('profile ', 'never auto-filled', 'sensitive question'))
-        return dict(matched=known, meaning=meaning, missing=res['needs'])
+        return response(matched=known, meaning=meaning, missing=res['needs'])
     if 'blank' in res:
-        return dict(matched=True, value='', meaning=meaning, source=res['blank'])
+        return response(matched=True, value='', meaning=meaning, source=res['blank'])
     value = res.get('value')
     if value in (None, ''):
-        return dict(matched=True, meaning=meaning, missing='The original binding has no value for this field')
+        return response(matched=True, meaning=meaning, missing='The original binding has no value for this field')
     if texts and widget in ('select', 'radio', 'checkbox_group'):
         parts = [part.strip() for part in __import__('re').split(r'[;|\\n]', str(value)) if part.strip()] if widget == 'checkbox_group' else [str(value).split('|')[0]]
         alternatives = list(res.get('alternatives') or [])
@@ -390,11 +494,13 @@ def resolve_field(snapshot, arguments):
             alternatives = [part.strip() for part in str(value).split('|')[1:]] + alternatives
         indices = [BINDINGS['choose'](texts, part, alternatives) for part in parts]
         if not parts or None in indices:
-            return dict(matched=True, meaning=meaning, missing='No unambiguous observed option matches the original answer')
+            return response(matched=True, meaning=meaning, missing='No unambiguous observed option matches the original answer')
         value = '; '.join(texts[index] for index in indices)
     result = dict(matched=True, value=value, meaning=meaning, source=res.get('source') or 'original site answer binding')
     if res.get('confirm'):
         result['missing'] = 'The original answer binding requires confirmation'
+    if choice is not None:
+        result['choice'] = choice
     return result
 
 class CoreContext(dict):
@@ -432,6 +538,10 @@ def run(payload):
     required('profile', dict)
     if operation == 'resolve-field':
         return resolve_field(snapshot, arguments)
+    if operation == 'resolve-choice':
+        if SITE != 'linkedin' or not BINDINGS['choice_enabled'] or set(arguments) != {'field'}:
+            raise ContextError('A recognized source choice closure and exactly the current field are required')
+        return resolve_field(snapshot, arguments, choose=True)
     if operation not in OPERATIONS:
         error = ValueError('Unknown bound answer operation')
         error.code = 'ADAPTER_OPERATION'
@@ -510,11 +620,17 @@ def render_answer_bindings(source, site):
         if function is None or _fingerprint(function) != _LINKEDIN_DECIDE_AST_SHA256:
             return dict(files={},command=None,source_modules=[root+'.py'],proof=[],replacements={},
                 pending=[dict(source=root+'.py',symbol='decide',reason='LinkedIn decide requires recognized full source AST')],context_schema=deepcopy(CONTEXT_SCHEMA))
-    bound = _BoundSource(source)
+    choice_evidence = _choice_binding(source) if site == 'linkedin' else None
+    bound = _BoundSource(source, choice=bool(choice_evidence))
     expansion = _Answers(bound, root)
     for operation in operations:
         expansion.reference(root, operation)
-    bindings = {'choose': ast.unparse(expansion.reference('apply', 'choose_option'))}
+    bindings = {'choose': ast.unparse(expansion.reference('apply', 'choose_option')),
+                'choice_enabled': repr(bool(choice_evidence))}
+    if choice_evidence:
+        bindings.update(choice_exact=ast.unparse(expansion.reference('form_page','exact_index')),
+                        choice_norm=ast.unparse(expansion.reference('apply','norm')),
+                        choice_norm_option=ast.unparse(expansion.reference('apply','norm_option')))
     if site in ('bamboohr', 'smartrecruiters', 'linkedin'):
         bindings['mask_company'] = ast.unparse(expansion.reference('answers_index', 'mask_company'))
     field_rules = []
@@ -574,6 +690,16 @@ def render_answer_bindings(source, site):
         proof.append(dict(source=root + '.py', symbol=operation,
             source_sha256=hashlib.sha256(ast.unparse(original).encode()).hexdigest(), status='verified', proof=tests))
     modules = sorted({name + '.py' for name, _ in (*expansion.functions, *expansion.constants) if name != CONTEXT_MODULE})
+    if choice_evidence:
+        modules = sorted(set(modules) | {item['source'] for item in choice_evidence})
+        for module, symbol in [('apply_linkedin','write'), ('linkedin_page','pick_typeahead'), ('form_page','fill_field'),
+                               ('form_page','exact_index'), ('workday_page','guarded')]:
+            original = next(node for node in source.module(module)['tree'].body
+                            if isinstance(node,ast.FunctionDef) and node.name == symbol)
+            proof.append(dict(source=module+'.py', symbol=symbol, source_sha256=hashlib.sha256(ast.unparse(original).encode()).hexdigest(),
+                status='verified', subset='data-only source route and option matcher provenance; no writer effects',
+                proof=['test_source_choice_data.py::test_source_choice_matrix_through_public_opencli'],
+                source_module_sha256=next(item['source_module_sha256'] for item in choice_evidence if item['source']==module+'.py')))
     result = dict(files={'bound-answers.py': code, 'bound-answers.js': _command(site, operations)},
         command=dict(name='bound-answers', site=site, browser=False, transport='public',
             help='Resolve answers from an explicit career data snapshot: ' + ', '.join(operations)),
@@ -581,6 +707,9 @@ def render_answer_bindings(source, site):
         context_schema=deepcopy(CONTEXT_SCHEMA), field_rules=field_rules,
         field_resolver=dict(version=1, enabled=True, company='answer-bindings', arguments=['--helper','resolve-field'],
                             context_schema=deepcopy(CONTEXT_SCHEMA),coverage=dict(version=1,arguments=['--helper','claims-field'],context_schema=deepcopy(COVERAGE_SCHEMA))))
+    if choice_evidence:
+        result['field_resolver']['choice_resolver'] = dict(version=1, arguments=['--helper','resolve-choice'])
+        result['choice_provenance'] = choice_evidence
     if site == 'linkedin':
         result['notes']=['BOUND_ANSWERS.md']
         result['files']['BOUND_ANSWERS.md']='''# LinkedIn answer data
@@ -618,6 +747,27 @@ This computational port replaces only apply_linkedin.decide. It does not retire
 write or retry_format, nor claim that the core consumes query/strict typeahead
 behavior. US-phone, blank, confirmation and sensitive/reuse branches remain
 source adapter logic. Data context grants no browser or submission authority.
+'''
+        result['files']['BOUND_ANSWERS.md'] += '''
+The optional nested choice_resolver is emitted only when complete source module
+AST environments match the recognized route/matcher closure. Import/global/default/
+decorator/capture changes withhold that optional helper; the ordinary resolver
+retains its existing behavior and dependency refusals. This gate is conservative
+about unrelated source edits.
+When present, resolve-field may retain choice metadata: version, query, strict,
+source_widget, ordered alternatives, full raw source_decision and writer_route.
+resolve-choice takes only the exact current native field plus the usual explicit
+context, recomputes the source decision, and returns a current option label or
+missing. It never accepts a caller's decision, locator, grant or action callback.
+Typeahead always uses the original whole-name A.norm matcher; combobox uses that
+matcher when strict and the source choose_option otherwise. Select/radio keep
+their source choose_option behavior. Normalized duplicate options remain held.
+No options remains missing: it does not certify that polling completed or that
+a query-enabled plain text field has no list. The plain-text no-list fallback,
+polling/closing, exact readback variants, checkbox-group effects, format retry
+state and caller navigation loop remain pending. No native action, request or
+writer/retry replacement is supplied by this data helper. Native consumption is
+separate integration work and the ordinary helper remains backward compatible.
 '''
         function=next((n for n in source.module(root)['tree'].body if isinstance(n,ast.FunctionDef) and n.name=='run'),None)
         if (function is not None and _fingerprint(function)==_LINKEDIN_RUN_AST_SHA256 and
