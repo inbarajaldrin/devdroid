@@ -1294,6 +1294,7 @@ class Workflow:
         classified_rules=read_json(self.answer_path('labels.json'),{})
         rows = []
         handled = set()
+        information_guard=None
         person_inputs = digest([answers, cache, old_review])
         def choice_material():
             if self.verified_materials(rec) != selected_files or self.material_digest(rec) != current_material:
@@ -1354,14 +1355,66 @@ class Workflow:
                 raise Refused('MATERIAL_CHANGED','The current application changed during source policy planning.')
             if any((getattr(self.browser,'state',None) or {}).get(key)!=value for key,value in lease.items()):
                 raise Refused('IDENTITY_OR_PAGE','The owned browser lease changed during source policy planning.')
-        def information_fresh(before,lease,record_digest):
+        def information_fresh(before,lease,record_digest,reader=None):
             information_context(lease,record_digest)
-            fresh=self.browser.read()
+            fresh=(reader if reader is not None else self.browser).read()
             if schema:fresh=schema.observe(fresh)
             if information_surface(fresh)!=before:
                 raise Refused('FORM_CHANGED','The complete current page changed during source policy planning.')
             information_context(lease,record_digest)
             return fresh
+        def information_view(lease,record_digest):
+            view,_=self.browser._lease_view()
+            if any(view.state.get(key)!=value for key,value in lease.items()):
+                raise Refused('IDENTITY_OR_PAGE','The captured writer differs from the frozen information lease.')
+            # An instance-bound command must follow the captured view too.
+            command=getattr(view,'_command',None)
+            if getattr(command,'__self__',None) is self.browser:
+                view._command=command.__func__.__get__(view,type(view))
+            information_context(lease,record_digest)
+            return view
+        def information_written(before,native,wanted,spec=None):
+            expected=copy.deepcopy(before)
+            if sum(item.get('selector')==native.get('selector') for item in expected['fields'])!=1:
+                raise Refused('ADAPTER_INFORMATION_CONTRACT','One exact native field must own the plaintext effect.')
+            target=next(item for item in expected['fields'] if item['name']==native['name'])
+            target['value']=wanted
+            for item in expected.get('safety_fields',[]):
+                if isinstance(item,dict) and item.get('selector')==native.get('selector'):
+                    if 'value' not in item or item['value']!=native['value']:
+                        raise Refused('ADAPTER_INFORMATION_CONTRACT','The exact native safety mirror must retain the observed plaintext value.')
+                    item['value']=wanted
+            if spec is not None:
+                # The helper already proved this one source container owns
+                # the target. Its other facts and references stay frozen.
+                mirrors=[item for item in expected.get('site_fields',[]) if isinstance(item,dict) and item.get('aid')==spec['aid']]
+                if len(mirrors)!=1:
+                    raise Refused('ADAPTER_INFORMATION_CONTRACT','The source policy needs one exact owned plaintext readback mirror.')
+            else:
+                # Mixed ordinary text writes may update only literal observed
+                # locator mirrors, never labels, inferred IDs or nth matches.
+                def refers(ref):
+                    locator=native.get('selector')
+                    if ref==locator:return True
+                    if not isinstance(ref,dict) or ref.get('nth') is not None:return False
+                    if isinstance(locator,str):return ref.get('sel')==locator and ref.get('roots',[])==[]
+                    return (isinstance(locator,dict) and ref.get('sel')==locator.get('selector') and
+                            ref.get('roots')==locator.get('roots'))
+                mirrors=[]
+                for item in expected.get('site_fields',[]):
+                    if not isinstance(item,dict):continue
+                    refs=list((item.get('refs') or {}).values())
+                    if item.get('selector') is not None:refs.append(item['selector'])
+                    refs=[ref for ref in refs if ref is not None]
+                    if any(refers(ref) for ref in refs):
+                        if not all(refers(ref) for ref in refs):
+                            raise Refused('ADAPTER_INFORMATION_UNSUPPORTED','Mixed source mirrors must identify only this exact native plaintext field.')
+                        mirrors.append(item)
+            for item in mirrors:
+                if 'value' not in item or item['value']!=native['value']:
+                    raise Refused('ADAPTER_INFORMATION_CONTRACT','An owned source mirror must retain the exact observed plaintext value.')
+                item['value']=wanted
+            return information_surface(expected)
         for name, field in fields.items():
             required=bool(field.get('required') or field.get('schema_required'))
             draft_attempted = False
@@ -1455,6 +1508,7 @@ class Workflow:
             packet=resolved.get('write_policy')
             if information_call and packet is not None:
                 spec=packet['spec']
+                post_browser=self.browser
                 native_name=field.get('field_name',name)
                 native=next(item for item in page['fields'] if item['name']==native_name)
                 source_information=dict(version=2,response=copy.deepcopy(resolved),native_before=copy.deepcopy(native),
@@ -1486,13 +1540,18 @@ class Workflow:
                             draft_note='The source preserves this existing value, which does not match its known wanted answer.'
                         else:source='adapter data'
                     else:
+                        expected=information_written(page,native,desired,spec)
                         if spec.get('only_if_empty'):
-                            self.browser.fill(native_name,desired,native['type'],only_if_empty=True)
-                        else:self.browser.fill(native_name,desired,native['type'])
-                        fresh=self.browser.read()
-                        if schema:fresh=schema.observe(fresh)
-                        information_surface(fresh)
-                        information_context(information_freeze[1],information_freeze[2])
+                            receipt=self.browser.fill(native_name,desired,native['type'],only_if_empty=True)
+                            if (not isinstance(receipt,dict) or receipt.get('verified') is not True or
+                                    receipt.get('locator')!=native.get('selector') or receipt.get('type')!=native['type'] or
+                                    receipt.get('value')!=desired):
+                                raise Refused('READBACK_MISMATCH','The conditional write needs its exact verified native receipt; no action was retried.')
+                            source_information['write_receipt']=copy.deepcopy(receipt)
+                        else:
+                            post_browser=information_view(information_freeze[1],information_freeze[2])
+                            post_browser.fill(native_name,desired,native['type'])
+                        fresh=information_fresh(expected,information_freeze[1],information_freeze[2],post_browser)
                         actual=next((item for item in fresh['fields'] if item['name']==native_name),None)
                         if actual is None or not compare_value(actual.get('value'),desired,native.get('compare')):
                             raise Refused('READBACK_MISMATCH','The source policy write did not produce its known wanted value.')
@@ -1501,6 +1560,7 @@ class Workflow:
                         value=actual['value'];page=fresh
                     source_information['native_after']=copy.deepcopy(next(item for item in page['fields'] if item['name']==native_name))
                     handled.add(name)
+                information_guard=(information_surface(page),information_freeze[1],information_freeze[2],post_browser)
             source_choice = None
             choice_data = resolved.get('choice')
             resolver = (material.get('site_knowledge') or {}).get('field_resolver') or {}
@@ -1662,6 +1722,20 @@ class Workflow:
                 continue
             empty_choice = (row.get('write') or {}).get('command') not in ('toggle-options','inspect-choice') and row.get("options") and row["value"] == "" and not row["required"]
             if not row.get("missing") and not row.get("human_completed") and row.get("source") != "existing optional" and not empty_choice and (not upload_field(row) or row["value"]):
+                if information_guard is not None:
+                    page=information_fresh(*information_guard)
+                    native_name=row.get('field_name',row['name'])
+                    native=next(item for item in page['fields'] if item['name']==native_name)
+                    if (native.get('type') not in ('text','textarea','email','tel','url','search') or
+                            native.get('write')!={'command':'fill'} or native.get('options') or native.get('choice') or
+                            not isinstance(native.get('value'),str) or not isinstance(row['value'],str)):
+                        raise Refused('ADAPTER_INFORMATION_UNSUPPORTED','Mixed writes alongside source information need one exact plaintext fill; no compound action was dispatched.')
+                    expected=information_written(page,native,row['value'])
+                    view=information_view(information_guard[1],information_guard[2])
+                    view.fill(native_name,row['value'],row['type'])
+                    page=information_fresh(expected,information_guard[1],information_guard[2],view)
+                    information_guard=(expected,information_guard[1],information_guard[2],view)
+                    continue
                 if upload_field(row):
                     role = row.get('material_role')
                     if role:
@@ -1686,8 +1760,10 @@ class Workflow:
                         raise Refused('UPLOAD_RECEIPT','The upload changed before its preview copy was saved.')
                     target.write_bytes(raw)
                     row['file_link'] = rel
-        after = self.browser.read()
-        if schema:after=schema.observe(after)
+        if information_guard is not None:after=information_fresh(*information_guard)
+        else:
+            after = self.browser.read()
+            if schema:after=schema.observe(after)
         current = self.page(after, url, prefix=prefix, allow_empty=True)
         for row in rows:
             actual = current.get(row['name'], {}).get('value')
@@ -1696,6 +1772,7 @@ class Workflow:
         self.verify(rows, current)
         if current_material != self.material_digest(rec):
             raise Refused('MATERIAL_CHANGED','Your material or field interpretations changed during this fill. Resume before approving.')
+        if information_guard is not None:information_context(information_guard[1],information_guard[2])
         write_json(plan_path, {'rows':list(planned.values()), 'material_digest':current_material})
         return rows, after
 

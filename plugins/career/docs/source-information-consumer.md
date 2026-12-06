@@ -61,6 +61,23 @@ Late personal answers, helper-byte changes, altered values, unsafe observations
 or lease changes hold before the write. Post-write source/context and native
 readback are checked; an unknown native outcome is not retried.
 
+After a source write, the complete page must match the frozen pre-write frame
+with only that exact native value and its proven existing safety/source mirrors
+updated. The source mirror is the unique container AID already proved by the
+policy helper. All IDs, locators, roots, references, unknown properties, terms,
+controls and other fields remain unchanged. A conditional write also retains
+its exact verified locator/type/value receipt. Unconditional source text writes
+use one existing captured browser lease view for both fill and fresh readback.
+
+The final read remains bound to the last verified whole frame and context.
+While a source-information receipt is active, ordinary mixed writes support
+only simple plaintext fills, with their exact native/safety and literal observed
+source-locator value mirrors accounted for through the same comparison. No
+label matching or inferred source ownership is used. Compound mixed operations
+hold before their dispatch; ordinary version 1 paths remain unchanged. All
+fresh reads recheck material, source, personal answers, record and parent lease
+before producing verified rows.
+
 ## Component proof
 
 ```sh

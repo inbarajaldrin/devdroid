@@ -36,6 +36,7 @@ class ConditionalModel(Browser,OpenCLIBrowser):
         self.source_aid='formField-emailAddress';self.page_changes={};self.before_conditional=None
         self.conditional=[];self.lost_ack=False;self.allowed=True
         self.on_read=None;self.reads=0
+        self.runner=lambda argv:None  # Lease capture only; this model has no native command transport.
 
     def read(self):
         self.reads+=1
@@ -238,6 +239,157 @@ def test_late_conditional_value_and_unknown_ack_model_never_retry(consumer):
     owner.browser.before_conditional=None;owner.browser.fields[0]['value']='';owner.browser.lost_ack=True
     with pytest.raises(Refused) as error:fill()
     assert error.value.code=='ROOT_ACTION_FAILED' and len(owner.browser.writes)==1
+
+
+@pytest.mark.parametrize('change,code',[
+    ('value-only',None),('identity','FORM_CHANGED'),('terms','FORM_CHANGED'),
+    ('source-ref','FORM_CHANGED'),('source-fact','FORM_CHANGED'),('safety','FORM_CHANGED'),
+    ('control','FORM_CHANGED'),('other-field','FORM_CHANGED'),('profile','MATERIAL_CHANGED'),
+    ('person','PERSONAL_ANSWER_CHANGED'),('record','MATERIAL_CHANGED'),('lease','IDENTITY_OR_PAGE'),
+    ('helper','ADAPTER_RESOLVER_CHANGED'),('ack-locator','READBACK_MISMATCH'),
+    ('ack-type','READBACK_MISMATCH'),('ack-value','READBACK_MISMATCH'),('ack-verified','READBACK_MISMATCH')])
+def test_postwrite_effect_keeps_the_entire_frozen_contract(consumer,change,code):
+    owner,directory,_,_,fill=consumer;browser=owner.browser;write=browser.fill;receipts=[]
+    if change=='other-field':
+        browser.fields.append(dict(name='Other email',selector='#other-email',type='email',value='untouched',
+            required=False,options=[],write={'command':'fill'},compare={'mode':'exact'}))
+    def write_then_change(name,value,kind,*,only_if_empty=False):
+        receipt=write(name,value,kind,only_if_empty=only_if_empty)
+        assert only_if_empty and receipt['verified'] is True
+        receipts.append(deepcopy(receipt))
+        if change=='identity':browser.fields[0].update(id='replacement',selector='#replacement')
+        elif change=='terms':browser.page_changes['submission_terms']='Changed after write'
+        elif change in ('source-ref','source-fact','safety','control'):
+            page=browser.read()
+            if change=='source-ref':page['site_fields'][0]['refs']['input']['facts']['id']='different-source-input'
+            elif change=='source-fact':page['site_fields'][0]['unaccounted_fact']='New source fact'
+            elif change=='safety':page['safety_fields'][0]['unaccounted_fact']='New native fact'
+            else:page['controls'][0]['enabled']=False
+            for key in ('site_fields','safety_fields','controls'):browser.page_changes[key]=page[key]
+        elif change=='other-field':browser.fields[1]['value']='unwanted collateral edit'
+        elif change=='profile':
+            profile=owner.profile();profile['contact']['email']='changed@example.invalid'
+            (owner.root/'profile.yml').write_text(yaml.safe_dump(profile))
+        elif change=='person':owner.remember_answer('job-one',LABEL,'person-after-write@example.invalid','phone',field=browser.fields[0])
+        elif change=='record':
+            rec=owner.record('job-one');rec['description']='Changed after write';owner.save(rec)
+        elif change=='lease':browser.state['tab']='changed-after-write'
+        elif change=='helper':(directory/'bound-answers.py').write_text('# changed after write')
+        elif change.startswith('ack-'):
+            key=change.removeprefix('ack-');receipt[key]=False if key=='verified' else 'wrong'
+        return receipt
+    browser.fill=write_then_change
+    if code:
+        with pytest.raises(Refused) as error:fill()
+        assert error.value.code==code
+    else:
+        rows,_=fill()
+        assert rows[0]['verified'] and rows[0]['source_information']['write_receipt']==receipts[0]
+    assert len(receipts)==1 and len(browser.conditional)==1
+    assert browser.writes==[(LABEL,'profile@example.invalid','email')] and not browser.clicks
+
+
+@pytest.mark.parametrize('change,code',[
+    ('terms','FORM_CHANGED'),('identity','FORM_CHANGED'),('person','PERSONAL_ANSWER_CHANGED'),
+    ('lease','IDENTITY_OR_PAGE'),('helper','ADAPTER_RESOLVER_CHANGED')])
+def test_final_read_cannot_replace_the_checked_source_frame(consumer,change,code):
+    owner,directory,_,_,fill=consumer;browser=owner.browser
+    def mutate(number):
+        if number!=5:return  # Initial/helper/prewrite/postwrite/final reads.
+        if change=='terms':browser.page_changes['submission_terms']='Changed at final read'
+        elif change=='identity':browser.fields[0].update(id='late-replacement',selector='#late-replacement')
+        elif change=='person':owner.remember_answer('job-one',LABEL,'late-person@example.invalid','phone',field=browser.fields[0])
+        elif change=='lease':browser.state['tab']='changed-at-final-read'
+        else:(directory/'bound-answers.py').write_text('# changed at final read')
+    browser.on_read=mutate
+    with pytest.raises(Refused) as error:fill()
+    assert error.value.code==code
+    assert browser.writes==[(LABEL,'profile@example.invalid','email')] and len(browser.conditional)==1
+
+
+@pytest.mark.parametrize('mode',['simple','source-mirror','compound','compound-mirror','collateral'])
+def test_mixed_person_write_keeps_source_frame_and_accounts_only_exact_plaintext(consumer,monkeypatch,mode):
+    owner,_,calls,_,fill=consumer;browser=owner.browser
+    other=dict(name='Alternate email',id='other-email',selector='#other-email',type='email',value='',required=True,
+               options=[],write={'command':'fill'},compare={'mode':'exact'})
+    if mode=='compound':other['write']={'command':'type'}
+    browser.fields.append(other)
+    profile=owner.profile();profile['contact']['other_email']='chosen-other@example.invalid'
+    (owner.root/'profile.yml').write_text(yaml.safe_dump(profile))
+    write_json(owner.answer_path('labels.json',write=True),{'Alternate email':dict(origin='person',
+        disposition='profile',profile_key='contact.other_email')})
+    original_read=ConditionalModel.read
+    def read(view):
+        page=original_read(view)
+        if mode in ('source-mirror','compound-mirror'):
+            refs={'input':{'sel':'#other-email','nth':None,'facts':{'tag':'input','type':'email'}}}
+            if mode=='compound-mirror':refs['other']={'sel':'#unproved-control','nth':None}
+            page['site_fields'].append(dict(aid='observed-other',value=view.fields[1]['value'],refs=refs))
+        return page
+    monkeypatch.setattr(ConditionalModel,'read',read)
+    write=ConditionalModel.fill
+    def fill_effect(view,name,value,kind,*,only_if_empty=False):
+        receipt=write(view,name,value,kind,only_if_empty=only_if_empty)
+        if name=='Alternate email' and mode=='collateral':view.page_changes['submission_terms']='Changed by mixed write'
+        return receipt
+    monkeypatch.setattr(ConditionalModel,'fill',fill_effect)
+    if mode in ('compound','compound-mirror','collateral'):
+        with pytest.raises(Refused) as error:fill()
+        assert error.value.code=={'compound':'ADAPTER_INFORMATION_UNSUPPORTED',
+            'compound-mirror':'ADAPTER_CONTEXT_REQUIRED','collateral':'FORM_CHANGED'}[mode]
+    else:
+        rows,_=fill()
+        assert all(row['verified'] for row in rows)
+        assert rows[1]['value']=='chosen-other@example.invalid' and 'source_information' not in rows[1]
+    if mode=='compound-mirror':
+        # The strict public DATA ownership gate refuses the unobserved extra
+        # reference before even the first source write; keep that earlier gate.
+        assert not browser.writes and not browser.conditional
+        return
+    expected=[(LABEL,'profile@example.invalid','email')]
+    if mode not in ('compound','compound-mirror'):expected.append(('Alternate email','chosen-other@example.invalid','email'))
+    assert browser.writes==expected and len(browser.conditional)==1
+    policy=[call for call in calls if call[call.index('--helper')+1]=='resolve-field-policy']
+    assert len(policy)==1 and json.loads(policy[0][policy[0].index('--input')+1])['field']['name']==LABEL
+
+
+@pytest.mark.parametrize('mode',['value-only','terms','lease','capture-drift'])
+def test_unconditional_source_text_uses_one_captured_view_for_fill_and_readback(consumer,monkeypatch,mode):
+    owner,_,_,_,fill=consumer;browser=owner.browser
+    browser.source_aid='formField-legalName--firstName';browser.fields[0]['type']='text'
+    profile=owner.profile();profile['name']={'first_name':'Chosen First'}
+    (owner.root/'profile.yml').write_text(yaml.safe_dump(profile))
+    observed=[];write=ConditionalModel.fill;read=ConditionalModel.read
+    def captured_write(view,name,value,kind,*,only_if_empty=False):
+        assert view is not browser and not only_if_empty
+        observed.append(('write',view.state['tab']))
+        result=write(view,name,value,kind,only_if_empty=only_if_empty)
+        if mode=='terms':view.page_changes['submission_terms']='Changed after unconditional write'
+        elif mode=='lease':browser.state['tab']='foreign-parent-tab'
+        return result
+    def captured_read(view):
+        if view is not browser:observed.append(('read',view.state['tab']))
+        return read(view)
+    monkeypatch.setattr(ConditionalModel,'fill',captured_write)
+    monkeypatch.setattr(ConditionalModel,'read',captured_read)
+    if mode=='capture-drift':
+        capture=browser._lease_view
+        def changed_capture():
+            browser.state['tab']='foreign-at-capture'
+            return capture()
+        monkeypatch.setattr(browser,'_lease_view',changed_capture)
+    if mode=='value-only':
+        rows,_=fill()
+        assert rows[0]['verified'] and rows[0]['wanted']=='Chosen First'
+        assert ('read','owned-tab') in observed
+    else:
+        with pytest.raises(Refused) as error:fill()
+        assert error.value.code==('FORM_CHANGED' if mode=='terms' else 'IDENTITY_OR_PAGE')
+    if mode=='capture-drift':
+        assert not observed and not browser.writes and not browser.conditional
+        return
+    assert observed[0]==('write','owned-tab') and all(tab=='owned-tab' for _,tab in observed)
+    assert browser.writes==[(LABEL,'Chosen First','text')] and not browser.conditional
 
 
 @pytest.mark.parametrize('change',['person','lease'])
