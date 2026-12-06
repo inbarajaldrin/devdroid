@@ -10,9 +10,11 @@ starts a replacement session silently.
 
 The guarded fill engine is an agent tool for known fields. The full agent handles
 unknown controls and questions and supplies user OpenCLI commands and notes for
-the same Q6 line and current-request final. It cannot verify its own completion,
-change authority, or publish adapter learning. Parent integration owns that tool,
-the Q6 projection, current-request final, scheduler, UI and publication policy.
+the same Q6 line and current-request final. It cannot verify its own completion
+or change authority. It can use the guarded public observation and local learning
+operations described in [company learning](company-learning.md). Parent
+integration owns the public tools, Q6 projection, current-request final,
+scheduler, UI and publication policy.
 
 ## Parent API
 
@@ -153,6 +155,12 @@ never an assumed non-delivery. Workspace settings use semantic material choices
 and otherwise remain fingerprinted apart from worker admission limits.
 Model, app, effort, prompt, context,
 company identity and other preference changes retain their stale holds.
+
+New company records include a semantic preference snapshot and unique actor
+epoch. [Explicit actor transitions](company-transitions.md) support local
+unchanged-native reuse or replacement after exact person confirmation verified
+by the parent. Existing opaque actors are not migrated. The public scope's eight
+fields and its captured selection remain unchanged.
 
 ## Shared transport and context
 

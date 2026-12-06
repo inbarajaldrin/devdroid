@@ -446,9 +446,10 @@ def test_cross_company_saved_session_is_refused_before_any_message(tmp_path, mon
     second = h.dispatch('role-c')
     h.finish(second)
     owner_a = read_json(h.workers._file('companies', 'owned:company/A'))
-    agent_b = read_json(h.workers._file('agents', 'owned:company/B'))
+    agent_path = h.workers._agent_path(read_json(h.workers._file('companies', 'owned:company/B')))
+    agent_b = read_json(agent_path)
     agent_b['session'] = owner_a['session']
-    write_json(h.workers._file('agents', 'owned:company/B'), agent_b)
+    write_json(agent_path, agent_b)
     refused('COMPANY_SESSION_CHANGED', lambda: h.dispatch('role-c', request='new user request'))
     assert len(h.cli.calls) == 2
 
@@ -456,7 +457,7 @@ def test_cross_company_saved_session_is_refused_before_any_message(tmp_path, mon
 def test_missing_saved_session_never_starts_replacement_agent(tmp_path, monkeypatch):
     h = Harness(tmp_path, monkeypatch)
     h.finish(h.dispatch())
-    h.workers._file('agents', 'owned:company/A').unlink()
+    h.workers._agent_path(read_json(h.workers._file('companies', 'owned:company/A'))).unlink()
     refused('COMPANY_SESSION_CHANGED', lambda: h.dispatch('role-b'))
     assert len(h.cli.calls) == 1
 
