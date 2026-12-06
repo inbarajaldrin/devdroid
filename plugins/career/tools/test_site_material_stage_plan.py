@@ -363,3 +363,43 @@ def test_stage_plan_post_copy_missing_observation_never_exposes_complete_effect_
     code,body=execute(source,tmp_path,args('pick_submission_resume'),ctx)
     assert code==0 and body['data']['requests']==[dict(op='resolve',path='/career',strict=False)]
     assert 'effects' not in body['data'] and 'result' not in body['data']
+
+
+@pytest.mark.parametrize('alias',[
+    'stager: object = stage_for_submission',
+    'stager = [stage_for_submission][0]',
+    'stager = {"stage": stage_for_submission}["stage"]',
+    'stager, = (stage_for_submission,)',
+    'stager = (lambda fn=stage_for_submission: fn)()',
+])
+def test_stage_plan_annotated_or_container_alias_mutation_withholds_capability(source,alias):
+    path=source.root/'apply.py';path.write_text(path.read_text()+'\n'+alias+'\nstager.__defaults__=("portfolio",None,True)\n')
+    rendered=render_material_policy(Source(source.root))
+    assert rendered['material_resolver'] and rendered['material_stage_plan'] is None
+
+
+@pytest.mark.parametrize('helper',['pick_resume','resolve_path','submission_name'])
+def test_stage_plan_shared_helper_captured_alias_is_also_checked(source,helper):
+    path=source.root/'apply.py';path.write_text(path.read_text()+f'\naliased: object=[{helper}][0]\naliased.__defaults__=None\n')
+    rendered=render_material_policy(Source(source.root))
+    assert rendered['material_resolver'] and rendered['material_stage_plan'] is None
+
+
+@pytest.mark.parametrize('kind,negative',[('directory','absent'),('absent','directory')])
+def test_stage_plan_canonical_kind_cannot_contradict_exact_negative_endpoint(source,tmp_path,kind,negative):
+    ctx=context(source);canonical='/real/application'
+    row=next(r for r in ctx['effect_observations']['resolutions'] if r['path']==ADIR)
+    row.update(canonical=canonical,kind=kind)
+    ctx['filesystem']['lookup_observations']=[dict(path=canonical,kind=negative)]
+    code,body=execute(source,tmp_path,args(),ctx)
+    assert code!=0 and body['error']['code']=='ADAPTER_CONTEXT_REQUIRED'
+
+
+@pytest.mark.parametrize('kind',['directory','absent'])
+def test_stage_plan_consistent_exact_canonical_endpoint_remains_usable(source,tmp_path,kind):
+    ctx=context(source);canonical='/real/application'
+    row=next(r for r in ctx['effect_observations']['resolutions'] if r['path']==ADIR)
+    row.update(canonical=canonical,kind=kind)
+    next(r for r in ctx['effect_observations']['resolutions'] if r['path']==DEST)['canonical']=canonical+'/'+NAME
+    ctx['filesystem']['lookup_observations']=[dict(path=canonical,kind=kind)]
+    assert planned(source,tmp_path,ctx=ctx)['result']['path']==DEST

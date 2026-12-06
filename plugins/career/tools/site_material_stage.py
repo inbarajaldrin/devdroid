@@ -25,8 +25,8 @@ def capability(source,tree,nodes,values,recognized,bindings,fs_schema):
     if any(os.path.lexists(source.root/path) for name in ('re','pathlib','shutil','datetime')
            for path in (name+'.py',name+'.pyc',name)):
         return None
-    bound=bindings(tree,helpers=set(HASHES),extra_globals={'shutil','datetime','APPLICATIONS'})
-    if (not required<=recognized or not all(name in bound and name in nodes and _fingerprint(nodes[name])==sha for name,sha in HASHES.items()) or
+    bound=bindings(tree,helpers=set(HASHES)|required,extra_globals={'shutil','datetime','APPLICATIONS'})
+    if (not required<=recognized or not required<=bound or not all(name in bound and name in nodes and _fingerprint(nodes[name])==sha for name,sha in HASHES.items()) or
             'APPLICATIONS' not in values or ast.dump(values['APPLICATIONS'])!=ast.dump(ast.parse("CAREER/'applications'",mode='eval').body)):
         return None
     source=[dict(source='apply.py',symbol=name,source_sha256=hashlib.sha256(ast.unparse(nodes[name]).encode()).hexdigest()) for name in sorted(required|set(HASHES))]
@@ -99,6 +99,8 @@ class _StagePlan:
             known=FS.entries.get(row['canonical']) or FS.canonical.get(row['canonical'])
             if other and (other['canonical']!=row['canonical'] or other['kind']!=row['kind']):need('Canonical resolution observations conflict')
             if known and row['kind']!='file':need('Non-file canonical resolution contradicts a positive file')
+            if row['canonical'] in FS.negatives and FS.negatives[row['canonical']]!=row['kind']:
+                need('Canonical resolution contradicts exact negative lookup')
         for table in (self.contents,self.metadata):
             by_canonical={}
             for path,row in table.items():

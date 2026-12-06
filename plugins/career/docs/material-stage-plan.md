@@ -115,3 +115,10 @@ plugins/career/tools/test_site_material_policy.py \
 plugins/career/tools/test_site_material_stage_plan.py \
 plugins/career/tools/test_site_ports.py -k 'material_policy or stage_plan'
 ```
+
+Stage binding checks include helper references captured through annotated,
+container, tuple and default-expression aliases, including shared selection
+helpers. A matching FunctionDef alone is insufficient when a captured function
+object can have its defaults changed. Resolution kind checks also consult exact
+negative observations at both the requested path and its canonical endpoint;
+an alias cannot turn an observed absent endpoint into an observed directory.

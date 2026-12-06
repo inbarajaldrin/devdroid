@@ -312,10 +312,10 @@ def _helper_bindings(tree,*,helpers=None,extra_globals=()):
                     node.func.id in ('globals','locals','vars') and not node.args and not node.keywords)
         def visit_Name(self,node):
             if isinstance(node.ctx,(ast.Store,ast.Del)):self.bind(node.id)
-            elif extra_globals and node.id in ('shutil','datetime'):
-                # Imported stage primitives are never read at module scope by
-                # the recognized closure. Alias capture can mutate the same
-                # imported object without rebinding its original name.
+            elif extra_globals and node.id in ({'shutil','datetime'}|helpers):
+                # Stage imports and helper objects are never captured at module
+                # scope by the recognized closure. Detect references inside
+                # annotations/containers too, before an alias can mutate them.
                 self.bind(node.id)
         def visit_Assign(self,node):
             if extra_globals and isinstance(node.value,ast.Name):self.bind(node.value.id)
