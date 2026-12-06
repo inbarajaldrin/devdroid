@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 import uuid
 
+from application_materials import semantic_choices
 from integrations import Agents
 from roles import RoleCatalog, context_configuration
 from runtime import CODE, Refused, assert_writable, locked, now, read_json, write_json
@@ -25,8 +26,13 @@ def _text(value, code='COMPANY_SCOPE'):
 
 
 def _execution_settings(settings, role_names):
-    """Exclude worker admission limits, retaining every other preference."""
+    """Keep semantic material choices and preferences apart from admission limits."""
     settings = deepcopy(settings)
+    if 'application_materials' in settings:
+        try:
+            settings['application_materials'] = semantic_choices(settings['application_materials'])
+        except (AttributeError, TypeError) as error:
+            raise Refused('MATERIAL_CONFIG', 'Material choices contain malformed extraction evidence.') from error
     for key in ('workers', 'same_site_workers'):
         settings.pop(key, None)
     roles = settings.get('roles', {})

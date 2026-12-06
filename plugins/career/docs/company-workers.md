@@ -123,6 +123,18 @@ named transport fingerprints model, app, effort, prompt and context rather than
 admission limits. The original scope must still be supplied exactly to
 `record_result`; scheduling changes never rewrite an active scope.
 
+When `application_materials` exists, its contribution uses the existing
+`application_materials.semantic_choices` projection. Re-extracting the same PDF
+with different attempt argv or proof evidence preserves the exact active scope
+and the company session for the next role. Source, mode, scope, instructions,
+recipe, toolchain and extraction input choices still participate. The settings
+file is not rewritten, and an absent key remains distinct from an explicit empty
+configuration. Malformed material objects or extraction evidence that cannot be
+normalized refuse with `MATERIAL_CONFIG` before dispatch or result verification.
+No other preference is excluded by this projection. An existing actor with an
+opaque prior digest remains stale when its digest differs; it is neither
+automatically migrated nor given a replacement session.
+
 A durable company active pointer rejects overlapping dispatches across threads,
 objects and processes (`COMPANY_BUSY`). The same request/application/action
 returns its original receipt. Lost ACK, missing/malformed evidence and interrupted
@@ -137,8 +149,9 @@ Private files live under `.private/company-workers/`: companies, agents,
 dispatches, request indexes and session bindings. All paths and lock files refuse
 symlinks/traversal. Do not remove these files to clear busy work. A partial write
 can retain an active pointer without a full dispatch; inspection is required,
-never an assumed non-delivery. Workspace settings apart from worker admission
-limits are fingerprinted conservatively. Model, app, effort, prompt, context,
+never an assumed non-delivery. Workspace settings use semantic material choices
+and otherwise remain fingerprinted apart from worker admission limits.
+Model, app, effort, prompt, context,
 company identity and other preference changes retain their stale holds.
 
 ## Shared transport and context
@@ -188,6 +201,7 @@ used as context limits.
 
 ```sh
 .venv/bin/python -m pytest -q plugins/career/tools/test_company_workers.py \
+  plugins/career/tools/test_company_material_preferences.py \
   plugins/career/tools/test_orchestration.py plugins/career/tools/test_worker_queue.py \
   plugins/career/tools/test_work_requests.py plugins/career/tools/test_roles.py
 ```
@@ -198,3 +212,11 @@ versioned acceptance, missing ACKs and failures. No real agent, account, network
 Chrome or recruiter action runs in these tests. They verify the sidecar and shared
 transport, not the parent-owned public CLI/scheduler integration or live provider
 context capacity.
+
+The material preference fixture builds a local PDF using an explicitly pinned
+TeX recipe and extracts it twice using pinned Poppler. It checks the actual
+receipts through CompanyWorkers and the same Agents transport, including active
+scope/result verification and the next role's exact session. It also checks
+stale holds for meaningful material changes and refuses opaque legacy digest
+migration. These local build/extraction tools must be available for that fixture;
+it does not execute a source Career installation or launch a browser.
