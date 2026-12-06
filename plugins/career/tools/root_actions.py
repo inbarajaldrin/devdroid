@@ -14,6 +14,9 @@ from pathlib import Path
 from field_policy import personal_control
 from runtime import Refused
 
+_EXPECTED_VALUE_UNSET = object()
+_TEXT_FILL_TYPES = ('text','textarea','email','tel','url','search')
+
 
 def root_source():
     """Pure JS function expression shared by the reader and guarded submit."""
@@ -24,6 +27,8 @@ def root_source():
 # the File object in the input so the submission guard can compare its identity.
 _ACTION = r'''async (dom, request) => {
   const fail = code => { const error = new Error(code); error.code = code; throw error; };
+  const conditional = Object.prototype.hasOwnProperty.call(request,'expected_value');
+  let conditionalWriteStarted = false;
   const text = el => (el?.innerText || el?.textContent || '').replace(/\s+/g, ' ').trim();
   const labelText = el => {
     const read = node => {
@@ -97,6 +102,11 @@ _ACTION = r'''async (dom, request) => {
   const hash = async file => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer()))).map(b=>b.toString(16).padStart(2,'0')).join('');
   try {
     let value;
+    if (conditional && (!['text','textarea','email','tel','url','search'].includes(request.type) ||
+        typeof request.expected_value!=='string' || typeof request.value!=='string')) {
+      validate(target,request.type);
+      fail('FIELD_CONTRACT');
+    }
     if (request.type === 'radio' || request.type === 'multiselect') {
       const type = request.type === 'radio' ? 'radio' : 'checkbox';
       const pairs = Object.entries(request.options || {}).map(([label,locator]) => ({label,locator,el:dom.resolve(locator)}));
@@ -150,6 +160,10 @@ _ACTION = r'''async (dom, request) => {
         nativeSet(target,'checked',request.value==='Yes');
       } else {
         if (!['text','textarea','email','tel','url','search','number','date','month','time','datetime-local','week','color','range'].includes(request.type) || typeof request.value!=='string') fail('ROOT_ACTION_UNSUPPORTED');
+        if (conditional) {
+          if (target.value!==request.expected_value) fail('FIELD_NOT_EMPTY');
+          conditionalWriteStarted = true;
+        }
         nativeSet(target,'value',request.value);
       }
       emit(target); retained();
@@ -158,16 +172,18 @@ _ACTION = r'''async (dom, request) => {
     }
     return {verified:true,locator:request.locator,type:request.type,value};
   } catch(error) {
-    return {verified:false,code:error.code || 'ROOT_ACTION_FAILED'};
+    return {verified:false,code:conditionalWriteStarted && error.code==='FIELD_NOT_EMPTY' ? 'ROOT_ACTION_FAILED' : error.code || 'ROOT_ACTION_FAILED'};
   }
 }'''
 
 
-def write_root_field(browser, field, value, kind=None):
+def write_root_field(browser, field, value, kind=None, *, expected_value=_EXPECTED_VALUE_UNSET):
     """Write one freshly validated field; never retries an uncertain mutation.
 
     ``field.locator`` (or ``selector``) is CSS or {roots: [...], selector: ...}.
     Choice groups carry exact ``option_selectors`` keyed by visible labels.
+    An explicit string ``expected_value`` adds a native text compare-and-set.
+    It is data, not write authority; the public fill caller decides blankness.
     The caller must read the resulting contract again before further actions.
     """
     if not isinstance(field, dict) or personal_control(field):
@@ -179,6 +195,12 @@ def write_root_field(browser, field, value, kind=None):
     if not locator:
         raise Refused('ROOT_LOCATOR', 'A write needs an exact root locator.')
     payload = {'locator': locator, 'type': kind, 'value': value}
+    if expected_value is not _EXPECTED_VALUE_UNSET:
+        action=field.get('write')
+        if (kind not in _TEXT_FILL_TYPES or not isinstance(action,dict) or action.get('command')!='fill' or action.get('option') or
+                not isinstance(value,str) or not isinstance(expected_value,str)):
+            raise Refused('FIELD_CONTRACT', 'Conditional writes need a native text fill and exact observed string value.')
+        payload['expected_value']=expected_value
     if kind in ('radio', 'multiselect'):
         options = field.get('option_selectors')
         if not isinstance(options, dict) or list(options) != field.get('options'):
@@ -213,6 +235,7 @@ def write_root_field(browser, field, value, kind=None):
         code = receipt.get('code') if isinstance(receipt, dict) else None
         allowed = {'SENSITIVE_FIELD','FIELD_CONTRACT','FIELD_UNAVAILABLE','ROOT_ACTION_UNSUPPORTED','ROOT_LOCATOR',
                    'ROOT_AMBIGUOUS','ROOT_INACCESSIBLE','OPTION_MISMATCH','READBACK_MISMATCH','UPLOAD_RECEIPT'}
+        if expected_value is not _EXPECTED_VALUE_UNSET:allowed.add('FIELD_NOT_EMPTY')
         raise Refused(code if code in allowed else 'ROOT_ACTION_FAILED', 'The selected native field did not produce a verified write receipt; no action was retried.')
     if receipt.get('locator') != locator or receipt.get('type') != kind:
         raise Refused('READBACK_MISMATCH', 'The write receipt described a different native field.')

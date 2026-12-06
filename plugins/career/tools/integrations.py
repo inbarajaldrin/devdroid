@@ -1472,13 +1472,15 @@ class OpenCLIBrowser:
         if any(personal_control(field) and not field.get("human_completed") for field in page.get("fields", [])):
             raise Refused("SENSITIVE_FIELD", "Handle authentication or explicitly reserved fields before resuming.")
 
-    def fill(self, name, value, kind):
+    def fill(self, name, value, kind, *, only_if_empty=False):
+        if only_if_empty is not False:
+            return self._adapter('formfill', lambda request,context=None: self._fill(name,value,kind,only_if_empty=only_if_empty))
         return self._adapter('formfill', lambda request,context=None: self._fill(name,value,kind))
 
-    def _fill(self, name, value, kind):
+    def _fill(self, name, value, kind, *, only_if_empty=False):
         self.authorize_write(upload=kind == 'file')
         field = self._field(name)
-        if field.get('saved_file'):
+        if field.get('saved_file') and only_if_empty is False:
             from workflow import Workflow
             from saved_file_fields import fill
             pid=self.state.get('posting_id') or getattr(self,'posting_id',None)
@@ -1489,10 +1491,24 @@ class OpenCLIBrowser:
         from workflow import personal_control
         if personal_control(field):
             raise Refused("SENSITIVE_FIELD", "The agent never writes a personal action, including a completed consent box.")
+        if only_if_empty is not False:
+            from root_actions import _TEXT_FILL_TYPES
+            action=field.get('write')
+            if (only_if_empty is not True or kind not in _TEXT_FILL_TYPES or field.get('saved_file') or
+                    not isinstance(action,dict) or action.get('command')!='fill' or action.get('option') or
+                    not isinstance(value,str) or not isinstance(field.get('value'),str)):
+                raise Refused('FIELD_CONTRACT', 'Conditional writes need a native text fill and observed string value.')
+            if field['value'].strip():
+                raise Refused('FIELD_NOT_EMPTY', 'The current field already has a value; no conditional write was dispatched.')
+            if field.get('options') and value not in field['options']:
+                raise Refused('OPTION_MISMATCH', 'Choose an exact visible option.')
         selector = field["selector"]
-        if isinstance(selector, dict):
+        if isinstance(selector, dict) or only_if_empty is True:
             from root_actions import write_root_field
-            receipt = write_root_field(self, field, value, kind)
+            if only_if_empty is True:
+                receipt = write_root_field(self, field, value, kind, expected_value=field['value'])
+            else:
+                receipt = write_root_field(self, field, value, kind)
             actual = self._field(name)
             keys = ('name', 'type', 'selector', 'required', 'write', 'compare', 'options', 'context')
             if any(actual.get(key) != field.get(key) for key in keys):
