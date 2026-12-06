@@ -49,10 +49,10 @@ Other cases cover aliases/effective person values before allocation, first-empty
 
 Still unsupported: zero-entry Add, multiple-row growth, newly added nonblank rows, open-list Escape/outside-heading closure, source failure continuation, populated dedicated write-policy effects, source refs without exact native identity, and mixed/partial/unowned/unknown row structures. These produce holds, not whole-helper retirement. Native filling, grants, current-request checks, Workflow dispatch, final comparison/submission, and policy consumers are not implemented or proven by this DATA slice.
 
-Run the pure/public proof and existing pure entry controls without Chrome:
+Run only the pure/public DATA proof without Chrome:
 
 ```sh
-/tmp/career-day-test-venv/bin/python -m pytest -q plugins/career/tools/test_workday_links_data.py plugins/career/tools/test_entry_plans.py plugins/career/tools/test_site_entry_bindings.py -k 'not generated_ and not actual_journey' --tb=short
+/tmp/career-day-test-venv/bin/python -m pytest -q plugins/career/tools/test_workday_links_data.py --tb=short
 ```
 
 No source catalog or audit status changes accompany this feature.
