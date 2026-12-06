@@ -31,7 +31,7 @@ No importer file changes are included. A future production composition/installat
 The extension reuses the shared DOM-root utilities, structured discovery and value-free native observer. Its input native inventory is GIVEN by the caller. It checks that the current DOM agrees with that inventory; its output never supplies a missing repeater. The first supported shape requires:
 
 - One named, already-discovered, nonempty document-root group in one native form, with uniquely named existing entries.
-- Every row completely owned by one supported scalar input; source, native and DOM values/references agree. Extra rows/fields are not trimmed.
+- Every row completely owned by one supported scalar input; source, native and DOM values/references agree. The current DOM tag and normalized `.type` must exactly match the given scalar kind: textarea/textarea or input/text|url. A source `widget: text` cannot turn an email/tel/number input into a native text contract. Extra rows/fields are not trimmed.
 - The first source-matching Add is exactly the existing unique enabled native button, belongs to that form/group, is not final/submitting/formaction/personal/inactive, and is present in the full native control inventory.
 - Each existing row explicitly has a null Save control, and actual shared discovery agrees. No extra in-group action or Save is inferred away.
 
@@ -58,3 +58,11 @@ The three explicit nodes manually compose the actual importer hooks and normaliz
 ```
 
 The first node checks source/current-AST/stdlib/late-build drift and pristine old DATA output/file identities. The second checks literal raw captures and read counts with empty/open options and independent supplied row inventories. The third checks exact ownership and preservation, typed unsupported cases, visibility/ancestor/form changes and the private credential sentinel. No native operability, actual site coverage, mutation safety or whole helper completion is credited by these tests.
+
+The focused scalar-kind matrix can be run separately with the same hard fixture/process bans:
+
+```sh
+/tmp/career-day-test-venv/bin/python -m pytest -q plugins/career/tools/test_link_reader_parts_data.py::test_scalar_dom_kind_matches_given_contract --tb=short
+```
+
+It distinguishes current textarea/input properties, default input.type from an absent attribute, and email/tel/number mismatches. Input[type=url] remains held by the existing pinned source FIELD contract; the kind check does not add that source capability.

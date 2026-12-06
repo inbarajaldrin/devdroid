@@ -7,7 +7,7 @@ export function givenDOM(input={}) {
   function element(tag,attrs={},text='',parent=null,value='') {
     const node={localName:tag,tagName:tag.toUpperCase(),parentElement:parent,parentNode:parent,
       ownerDocument:null,attrs:{...attrs},_text:text,_value:value,isConnected:true,
-      get id(){return this.attrs.id || '';},get type(){return this.attrs.type || (tag==='button'?'submit':tag==='input'?'text':'');},
+      get id(){return this.attrs.id || '';},get type(){return tag==='textarea'?'textarea':this.attrs.type || (tag==='button'?'submit':tag==='input'?'text':'');},
       get value(){return this._value;},set value(v){failWrite('value');},
       get name(){return this.attrs.name || '';},get autocomplete(){return this.attrs.autocomplete || '';},
       get disabled(){return this.hasAttribute('disabled');},get readOnly(){return this.hasAttribute('readonly');},
@@ -55,12 +55,13 @@ export function givenDOM(input={}) {
   const form=element('form',{id:'application'},'',body);
   function inputField(id,aid,name,value,parent=form,type='text') {
     const wrapper=element('div',{'data-automation-id':aid,'aria-label':name},'',parent);
-    return element('input',{id,type,'aria-label':name},'',wrapper,value);
+    return element(type==='textarea'?'textarea':'input',{id,...(type==='textarea'?{}:{type}),'aria-label':name},'',wrapper,value);
   }
   const li=inputField('li','formField-linkedInAccount','LinkedIn','');
   const scope=element('fieldset',{id:'websites','aria-label':'Websites'},'',form);
   const first=element('fieldset',{id:'row1','aria-label':'Website 1'},'',scope);
-  const url1=inputField('url1','formField-websiteAddress','Website 1','https://portfolio.invalid/me',first);
+  const url1=inputField('url1','formField-websiteAddress','Website 1','https://portfolio.invalid/me',first,input.dom_kind || 'text');
+  if(input.omit_dom_type)delete url1.attrs.type;
   const second=element('fieldset',{id:'row2','aria-label':'Website 2'},'',scope);
   const url2=inputField('url2','formField-websiteUrl','Website 2','https://unrelated.invalid/keep',second);
   const add=element('button',{id:'add',type:'button','data-automation-id':'add-button','aria-label':'Add another website'},'Add another website',scope);

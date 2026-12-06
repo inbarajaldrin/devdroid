@@ -232,3 +232,40 @@ def test_attest_existing_inventory_only(source):
         assert held['page']['unknown']==held['before']['unknown'] and held['page']['signed_out']==held['before']['signed_out'],damage
         if damage!='missing-capture':stable(held)
         if damage=='credential-dom':assert 'PRIVATE_SENTINEL_NOT_FOR_METADATA' not in json.dumps(held)
+
+
+@pytest.mark.parametrize('given_kind,dom_kind,omit_type,expected',[
+    ('text','text',False,True),
+    ('text','text',True,True),  # Actual input.type default; no attribute fallback in product.
+    ('textarea','textarea',False,True),
+    ('text','email',False,False),
+    ('text','tel',False,False),
+    ('text','number',False,False),
+    ('textarea','text',False,False),
+    ('text','textarea',False,False),
+    ('text','url',False,False),
+    ('url','url',False,False),  # Pinned source FIELD does not expose type=url.
+    ('number','number',False,False),
+])
+def test_scalar_dom_kind_matches_given_contract(source,given_kind,dom_kind,omit_type,expected):
+    core=inventory()
+    field=next(f for f in core['fields'] if f['selector']=='#url1')
+    field['type']=given_kind
+    original=deepcopy(core)
+    result=observe(source,core,dom_kind=dom_kind,omit_dom_type=omit_type)
+    assert core==original
+    row=next(f for f in result['observation']['fields'] if f['aid']=='formField-websiteAddress')
+    assert result['writes']==[]
+    if dom_kind!='url':
+        facts=row['refs']['input']['facts']
+        assert facts['tag']==('textarea' if dom_kind=='textarea' else 'input')
+        assert facts['type']==(None if omit_type or dom_kind=='textarea' else dom_kind)
+        assert row['value']==original['fields'][1]['value']
+    if expected:
+        assert capture(result)['holds']==[]
+        assert result['page']['repeaters'][0]['observed_complete'] is True
+    else:
+        assert capture(result)['holds']
+        assert all(item['code']=='ADAPTER_LINK_OBSERVATION' for item in capture(result)['holds'])
+        assert result['page']['repeaters']==result['before']['repeaters']
+    stable(result)

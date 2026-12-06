@@ -753,6 +753,7 @@ _LINK_READER = r'''((page,observation,helpers) => {
       visibleWithin(entry.selector,key);
       need(!owned.has(key) && field && dom.contains(exact(entry.selector),node) &&
         ['text','textarea','url'].includes(field.type) && !field.disabled && !field.readonly &&
+        node.localName===(field.type==='textarea'?'textarea':'input') && node.type===field.type &&
         JSON.stringify(field.write)==='{"command":"fill"}' && JSON.stringify(field.compare)==='{"mode":"exact"}' &&
         typeof field.form==='string' && exact(field.form)===forms[0] && node.form===forms[0] &&
         !node.matches(':disabled') && !node.readOnly && !node.hasAttribute('inert') && VIS(node),
