@@ -72,7 +72,9 @@ Final submit always needs a fresh personal request after the actual answers,
 context, terms, files, coverage and browser have been previewed. A request to help
 or a standing browser grant cannot substitute. Reasoning answers do not require
 CV quotations. Current facts are bound at fill capture/final snapshot, not frozen
-at the initial request. Changed final evidence holds. Native plans cannot enter
+at the initial request. The display must exactly match the canonical binding and
+saved answers, steps, context and files; lower-level plan data cannot substitute
+a different preview. Changed final evidence holds. Native plans cannot enter
 the Google executor: `Followups.execute` returns
 `ASSESSMENT_NATIVE_EXECUTOR_REQUIRED` for either native action.
 

@@ -106,7 +106,14 @@ class NativeAssessments:
     def preview_fill(self, assessment_id):
         record = self.read(assessment_id)
         return self.followups.native_plan('fill-assessment', target=self.target(record, 'fill-assessment'),
-            source=self._source(assessment_id)['source'], display={'binding': record, 'intent': 'fill'})
+            source=self._source(assessment_id)['source'], display=self._display(record, 'fill-assessment'))
+
+    @staticmethod
+    def _display(binding, action, snapshot=None):
+        if action == 'fill-assessment':
+            return {'binding': binding, 'intent': 'fill'}
+        return {'binding': binding, 'answers': snapshot['rows'], 'steps': snapshot['steps'],
+                'files': snapshot['files'], 'context_digest': snapshot['context_digest']}
 
     def fill(self, assessment_id):
         value = read_json(self._path(assessment_id, 'fill'))
@@ -221,7 +228,7 @@ class NativeAssessments:
                         (not field.get('required') or bool(value)) and
                         not (field.get('required') and field['type'] == 'checkbox' and value != 'Yes') and
                         not (field.get('choice') or {}).get('search'), 'ASSESSMENT_ANSWER_REQUIRED')
-                require(not field.get('stored_file'), 'ASSESSMENT_FILE_CONTRACT_REQUIRED')
+                require(not field.get('stored_file') and not field.get('saved_file'), 'ASSESSMENT_FILE_CONTRACT_REQUIRED')
                 row = dict(deepcopy(field), options=deepcopy(field.get('options', [])), missing=False,
                            source='native assessment readback', step_id=(step.get('step') or {})['id'])
                 if field['write'].get('command') == 'upload':
@@ -261,15 +268,15 @@ class NativeAssessments:
         binding, snapshot = self.read(assessment_id), self.snapshot(assessment_id)
         return self.followups.native_plan('submit-assessment', target=self.target(binding, 'submit-assessment'),
             source=self._source(assessment_id)['source'], evidence=snapshot,
-            display={'binding': binding, 'answers': snapshot['rows'], 'steps': snapshot['steps'],
-                     'files': snapshot['files'], 'context_digest': snapshot['context_digest']})
+            display=self._display(binding, 'submit-assessment', snapshot))
 
     def validate_plan(self, plan):
         record = self.read(plan['target'].get('assessment_id'))
         require(plan['target'] == self.target(record, plan['action']) and
                 plan['source'] == self._source(record['id'])['source'], 'FOLLOWUP_STALE')
-        if plan['action'] == 'submit-assessment':
-            require(plan.get('evidence') == self.snapshot(record['id']), 'ASSESSMENT_SNAPSHOT_CHANGED')
+        snapshot = self.snapshot(record['id']) if plan['action'] == 'submit-assessment' else None
+        require(plan.get('evidence') == snapshot and
+                plan.get('display') == self._display(record, plan['action'], snapshot), 'ASSESSMENT_SNAPSHOT_CHANGED')
 
     def pending(self, request_id, assessment_id, *, action, state='pending'):
         require(action in ('fill', 'submit') and state in ('pending', 'claimed', 'dispatching'), 'CURRENT_REQUEST_REQUIRED')

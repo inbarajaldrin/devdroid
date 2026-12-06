@@ -202,7 +202,7 @@ def test_changed_final_evidence_refuses_before_consumption(native, change):
     assert not app.status(request['id']).get('execution_started_at')
 
 
-@pytest.mark.parametrize('change', ['unknown', 'captcha', 'missing', 'new-step', 'wrong-source', 'stored-file'])
+@pytest.mark.parametrize('change', ['unknown', 'captcha', 'missing', 'new-step', 'wrong-source', 'stored-file', 'saved-file'])
 def test_record_fill_never_accepts_missing_or_unaccounted_native_evidence(native, change):
     _, owner, browser, record, request = native
     if change == 'unknown':browser.page['unreadable'] = ['Unsupported native widget']
@@ -210,7 +210,7 @@ def test_record_fill_never_accepts_missing_or_unaccounted_native_evidence(native
     elif change == 'missing':browser.page['fields'][0]['value'] = ''
     elif change == 'new-step':browser.evidence['definition']['step_ids'].append('unobserved-future-page')
     elif change == 'wrong-source':browser.evidence['context_digest'] = '0' * 64
-    else:browser.page['fields'][0]['stored_file'] = {'unverified': True}
+    else:browser.page['fields'][0]['stored_file' if change == 'stored-file' else 'saved_file'] = {'unverified': True}
     with pytest.raises(Refused):
         owner.record_fill(record['id'], request['id'])
     assert not owner._path(record['id'], 'fill').exists()
@@ -305,6 +305,34 @@ def test_source_creation_never_needs_facts_or_runs_an_agent(app, source, monkeyp
     record = app.record_assessment(source, request='Take this assessment', by='phone', context={'version': 'one'})
     assert record['kind'] == 'native-assessment-assistance' and 'facts_digest' not in record
     assert app.assessment_request(record['id']) == record
+
+
+@pytest.mark.parametrize('action', ['fill', 'submit'])
+def test_native_plan_cannot_hide_the_canonical_target_or_answers(native, action):
+    app, owner, _, record, request = native
+    if action == 'submit':
+        filled(native)
+        plan = owner.preview_submit(record['id'])
+    else:
+        plan = app.plan(request['plan_id'])
+    misleading = {**plan['display'], 'answers': []}
+    with pytest.raises(Refused):
+        app.native_plan(plan['action'], target=plan['target'], source=plan['source'],
+                        display=misleading, evidence=plan['evidence'])
+    # Even an already persisted lower-level plan must pass the same canonical check.
+    bad = app._persist_plan({k: v for k, v in {**plan, 'display': misleading}.items() if k not in ('id', 'digest')})
+    with pytest.raises(Refused):
+        app.request(bad['id'], by='phone', displayed_digest=bad['digest'], request_nonce='misleading-' + action)
+
+
+def test_completed_fill_precedes_fresh_final_request_in_the_same_journal(native):
+    app, owner, _, record, request = native
+    snapshot = filled(native)
+    receipt = {'assessment_id': record['id'], 'snapshot_digest': snapshot['digest'], 'browser': snapshot['browser']}
+    assert owner.finalize(request['id'], record['id'], state='completed', receipt=receipt)['state'] == 'completed'
+    plan = owner.preview_submit(record['id'])
+    final = app.request(plan['id'], by='phone', displayed_digest=plan['digest'], request_nonce='after-completed-fill')
+    assert owner.pending(final['id'], record['id'], action='submit')['state'] == 'pending'
 
 
 def test_multi_page_capture_requires_actual_owned_nonfinal_navigation(native):

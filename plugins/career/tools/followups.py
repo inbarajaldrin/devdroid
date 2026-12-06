@@ -308,8 +308,10 @@ class Followups:
         _require(target == owner.target(binding, action), 'FOLLOWUP_STALE')
         record = self.read_assessment_source(binding['id'])
         _require(source == record['source'], 'FOLLOWUP_STALE')
-        return self._persist_plan({'version': 1, 'action': action, 'target': target,
-            'source': source, 'display': display, 'evidence': evidence})
+        value = {'version': 1, 'action': action, 'target': target,
+                 'source': source, 'display': display, 'evidence': evidence}
+        owner.validate_plan(value)
+        return self._persist_plan(value)
 
     def preview_reply(self, observation, *, sender, recipients, subject, content, attachments=()):
         source = self._source(observation)
