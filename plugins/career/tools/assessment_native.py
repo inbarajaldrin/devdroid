@@ -27,6 +27,8 @@ def hexid(value, size=32):
 
 
 class NativeAssessments:
+    _target_binding_keys = ('company_key', 'company_revision', 'account', 'adapter_site', 'proof_site', 'url')
+
     def __init__(self, root, *, browser=None, reader=None):
         from followups import Followups
         self.followups = Followups(root, reader=reader)
@@ -112,7 +114,7 @@ class NativeAssessments:
     def target(record, action):
         binding = record['binding']
         return {'action': action, 'assessment_id': record['id'], 'binding_digest': record['binding_digest'],
-                **{k: binding[k] for k in ('company_key', 'company_revision', 'account', 'adapter_site', 'proof_site', 'url')}}
+                **{k: binding[k] for k in NativeAssessments._target_binding_keys}}
 
     def preview_fill(self, assessment_id):
         record = self.read(assessment_id)
@@ -307,14 +309,33 @@ class NativeAssessments:
         require(plan.get('evidence') == snapshot and
                 plan.get('display') == self._display(record, plan['action'], snapshot), 'ASSESSMENT_SNAPSHOT_CHANGED')
 
-    def pending(self, request_id, assessment_id, *, action, state='pending'):
-        require(action in ('fill', 'submit') and state in ('pending', 'claimed', 'dispatching'), 'CURRENT_REQUEST_REQUIRED')
-        record = self.followups.status(request_id)
-        plan = self.followups.plan(record['plan_id'])
+    @staticmethod
+    def _request_envelope(record, plan, *, assessment_id, action):
+        require(action in ('fill', 'submit'), 'CURRENT_REQUEST_REQUIRED')
+        target = plan.get('target')
         require(record.get('by') in PERSON_BY and record.get('authority') == {'kind': 'current-user-request'}
-                and record.get('state') == state and record.get('plan_digest') == plan['digest']
-                and record.get('target') == plan['target'] and plan['action'] == action + '-assessment'
-                and plan['target'].get('assessment_id') == assessment_id, 'CURRENT_REQUEST_REQUIRED')
+                and record.get('plan_digest') == plan['digest']
+                and record.get('target') == target and plan.get('action') == action + '-assessment'
+                and isinstance(target, dict) and set(target) == {
+                    'action','assessment_id','binding_digest', *NativeAssessments._target_binding_keys}
+                and target.get('action') == plan['action'] and hexid(assessment_id)
+                and target.get('assessment_id') == assessment_id and hexid(target.get('binding_digest'), 64)
+                and all(text(target.get(k)) for k in NativeAssessments._target_binding_keys), 'CURRENT_REQUEST_REQUIRED')
+
+    def _request_record(self, request_id, assessment_id, *, action):
+        """Validate saved native membership without claiming current source authority."""
+        record = self.followups.status(request_id)
+        plan = self.followups.plan(record.get('plan_id'))
+        self._request_envelope(record, plan, assessment_id=assessment_id, action=action)
+        binding = self.ownership(assessment_id)
+        require(plan['target'] == self.target(binding, plan['action'])
+                and plan.get('source') == self.followups.read_assessment_record(assessment_id)['source'], 'FOLLOWUP_STALE')
+        return record, plan, binding
+
+    def pending(self, request_id, assessment_id, *, action, state='pending'):
+        require(state in ('pending', 'claimed', 'dispatching'), 'CURRENT_REQUEST_REQUIRED')
+        record, plan, _ = self._request_record(request_id, assessment_id, action=action)
+        require(record.get('state') == state, 'CURRENT_REQUEST_REQUIRED')
         latest = self._read_json(self.followups._path('latest.json'), {})
         require(latest.get(self.followups._request_slot(plan)) == request_id, 'CURRENT_REQUEST_REQUIRED')
         self.validate_plan(plan)

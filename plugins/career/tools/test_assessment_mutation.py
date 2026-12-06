@@ -89,7 +89,7 @@ class Boundary:
         return json.dumps({'ok':True,'data':data})
 
     def write(self):
-        return self.owner._write(self.field, VALUE, self.observed)
+        return self.owner._write(self.field, VALUE, self.observed, request_id=self.request['id'])
 
     def admit(self, monkeypatch):
         settings = configured(); write_json(self.root / 'settings.json', settings)

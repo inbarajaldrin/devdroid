@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 from contextlib import ExitStack
 from copy import deepcopy
+from dataclasses import dataclass
 from datetime import datetime
 from email.message import EmailMessage
 from email.policy import SMTP
@@ -21,7 +22,7 @@ import uuid
 
 import integrations
 from orchestration import Orchestrator
-from runtime import PERSON_BY, Refused, assert_writable, locked, material_root, now, read_json, write_json
+from runtime import PERSON_BY, Refused, RegularReader, assert_writable, locked, material_root, now, read_json, write_json
 from workflow import Workflow, confirmed_material, digest
 
 
@@ -112,6 +113,16 @@ def _ordinary_private_event(event):
     return True
 
 
+@dataclass(frozen=True)
+class _NativeFillMutation:
+    root: Path
+    request_id: str
+    assessment_id: str
+    binding_digest: str
+    field: str
+    mutation_id: str
+
+
 class Followups:
     def __init__(self, root, *, agents=None, runner=None, reader=None):
         self.root = material_root(Path(root))
@@ -131,6 +142,134 @@ class Followups:
             if parent == self.root:
                 break
         return path
+
+    def _native_component(self):
+        from assessment_native import NativeAssessments
+        return NativeAssessments(self.root, reader=self.reader or RegularReader(self.root))
+
+    @staticmethod
+    def _fill_mutation(record, *, assessment_id, binding_digest):
+        if 'fill_mutation' not in record:
+            return None
+        value = record['fill_mutation']
+        _require(isinstance(value, dict) and {'version','id','assessment_id','binding_digest','field','state','started_at'} <= set(value)
+                 and set(value) <= {'version','id','assessment_id','binding_digest','field','state','started_at','finished_at','error'}
+                 and type(value['version']) is int and value['version'] == 1
+                 and isinstance(value['id'], str) and bool(re.fullmatch('[a-f0-9]{32}', value['id']))
+                 and value['assessment_id'] == assessment_id and value['binding_digest'] == binding_digest
+                 and _text(value['field']) and _text(value['started_at'])
+                 and value['state'] in ('running','verified','uncertain')
+                 and (value['state'] == 'running' or _text(value.get('finished_at')))
+                 and ('error' not in value or isinstance(value['error'], dict) and _text(value['error'].get('code'))),
+                 'FOLLOWUP_OUTCOME_UNCERTAIN')
+        return value
+
+    def _native_fill_guard(self, plan):
+        """Caller holds the Followups gate. Read the existing journal, never latest alone."""
+        try:
+            owner = self._native_component()
+            local = owner.followups
+            slot, observations = self._request_slot(plan), {}
+            for path in local._path('requests').glob('*.json'):
+                record = local.status(path.stem)
+                saved = local.plan(record.get('plan_id'))
+                _require(record.get('state') in ('pending','claimed','dispatching','completed','held','cancelled','uncertain'), 'FOLLOWUP_OUTCOME_UNCERTAIN')
+                _require(record.get('target') == saved['target'] and record.get('plan_digest') == saved['digest'], 'FOLLOWUP_PLAN')
+                if saved['action'] in ('send-reply','create-calendar-event'):
+                    keys = {'action','account','source_account','message_id','thread_id'}
+                    if saved['action'] == 'create-calendar-event':
+                        keys.add('calendar_id')
+                    _require(isinstance(saved['target'], dict) and set(saved['target']) == keys
+                             and saved['target']['action'] == saved['action']
+                             and all(_text(value) for value in saved['target'].values())
+                             and 'fill_mutation' not in record, 'FOLLOWUP_OUTCOME_UNCERTAIN')
+                    continue
+                _require(saved['action'] in ('fill-assessment','submit-assessment'), 'FOLLOWUP_PLAN')
+                action = saved['action'].split('-', 1)[0]
+                aid = saved['target'].get('assessment_id')
+                owner._request_envelope(record, saved, assessment_id=aid, action=action)
+                mutation = self._fill_mutation(record, assessment_id=aid, binding_digest=saved['target']['binding_digest'])
+                _require(mutation is None or action == 'fill', 'FOLLOWUP_OUTCOME_UNCERTAIN')
+                resource = self._request_slot(saved)
+                if resource != slot:
+                    continue
+                record, _, binding = owner._request_record(record['id'], aid, action=action)
+                _require(record['state'] not in ('claimed','dispatching','uncertain')
+                         and (mutation is None or action == 'fill' and mutation['state'] == 'verified'),
+                         'FOLLOWUP_ALREADY_ATTEMPTED', 'Inspect the unresolved native action; do not repeat it.')
+                key = (aid, binding['binding_digest'])
+                if key not in observations:
+                    observed = local._read_json(owner._path(aid, 'observations'))
+                    if observed is not None:
+                        _require(isinstance(observed, dict) and type(observed.get('version')) is int and observed['version'] == 1
+                                 and observed.get('binding_digest') == binding['binding_digest']
+                                 and observed.get('assessment_id', aid) == aid, 'FOLLOWUP_OUTCOME_UNCERTAIN')
+                        io = observed.get('io')
+                        _require('io' not in observed or isinstance(io, dict) and io.get('state') == 'verified',
+                                 'FOLLOWUP_ALREADY_ATTEMPTED', 'The saved native mutation has no verified outcome.')
+                    observations[key] = observed
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            raise Refused('FOLLOWUP_OUTCOME_UNCERTAIN', 'Inspect malformed native mutation history without replaying.') from None
+
+    def begin_native_fill_mutation(self, request_id, assessment_id, *, binding_digest, field, observation):
+        owner = self._native_component()
+        with locked(self._path()):
+            try:
+                record = owner.pending(request_id, assessment_id, action='fill')
+                plan = owner.followups.plan(record['plan_id'])
+                self._native_fill_guard(plan)
+                binding = owner.ownership(assessment_id)
+                _require(binding['binding_digest'] == binding_digest and _text(field)
+                         and isinstance(observation, dict) and type(observation.get('version')) is int and observation['version'] == 1
+                         and observation.get('binding_digest') == binding_digest
+                         and observation.get('assessment_id', assessment_id) == assessment_id,
+                         'ASSESSMENT_BINDING')
+            except (OSError, ValueError, TypeError, KeyError, AttributeError):
+                raise Refused('FOLLOWUP_OUTCOME_UNCERTAIN', 'Inspect unreadable native admission evidence without dispatching.') from None
+            marker = dict(version=1, id=uuid.uuid4().hex, assessment_id=assessment_id,
+                binding_digest=binding_digest, field=field, state='running', started_at=now())
+            record['fill_mutation'] = marker
+            write_json(self._request_path(request_id), record)
+            observation['io'] = dict(state='running', field=field)
+            write_json(owner._path(assessment_id, 'observations'), observation)
+            return _NativeFillMutation(self.root, request_id, assessment_id, binding_digest, field, marker['id'])
+
+    def _native_fill_handle(self, mutation):
+        _require(type(mutation) is _NativeFillMutation and mutation.root == self.root, 'CURRENT_REQUEST_REQUIRED')
+        try:
+            owner = self._native_component()
+            record, plan, binding = owner._request_record(mutation.request_id, mutation.assessment_id, action='fill')
+            marker = self._fill_mutation(record, assessment_id=binding['id'], binding_digest=binding['binding_digest'])
+            _require(marker is not None and marker['id'] == mutation.mutation_id
+                     and marker['field'] == mutation.field and marker['binding_digest'] == mutation.binding_digest,
+                     'FOLLOWUP_OUTCOME_UNCERTAIN')
+            return owner, record, plan, marker
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            raise Refused('FOLLOWUP_OUTCOME_UNCERTAIN', 'Inspect unreadable native mutation evidence without replaying.') from None
+
+    def end_native_fill_mutation(self, mutation, *, observation):
+        with locked(self._path()):
+            owner, record, plan, marker = self._native_fill_handle(mutation)
+            _require(record['state'] == 'pending' and marker['state'] == 'running', 'FOLLOWUP_OUTCOME_UNCERTAIN')
+            owner.pending(mutation.request_id, mutation.assessment_id, action='fill')
+            saved = owner.followups._read_json(owner._path(mutation.assessment_id, 'observations'))
+            _require(isinstance(observation, dict) and saved == observation
+                     and saved.get('io') == dict(state='running', field=mutation.field), 'FOLLOWUP_OUTCOME_UNCERTAIN')
+            observation['io'] = dict(state='verified', field=mutation.field)
+            write_json(owner._path(mutation.assessment_id, 'observations'), observation)
+            record['fill_mutation'] = dict(marker, state='verified', finished_at=now())
+            write_json(self._request_path(mutation.request_id), record)
+
+    def uncertain_native_fill_mutation(self, mutation, *, error_code):
+        with locked(self._path()):
+            _require(_text(error_code), 'FOLLOWUP_OUTCOME_UNCERTAIN')
+            _, record, _, marker = self._native_fill_handle(mutation)
+            _require(marker['state'] in ('running','uncertain'), 'FOLLOWUP_OUTCOME_UNCERTAIN')
+            if record['state'] == 'cancelled':
+                record.setdefault('cancelled_at', record.get('finished_at'))
+            record.update(state='uncertain', finished_at=now(),
+                fill_mutation=dict(marker, state='uncertain', finished_at=now(), error={'code':error_code}))
+            write_json(self._request_path(mutation.request_id), record)
 
     def _google(self, account, service, words, *, read=False):
         _require(_identifier(account) and service in ('gmail', 'calendar'))
@@ -449,7 +588,9 @@ class Followups:
             # idle checks. The company gate always precedes the journal lock.
             _require(self.plan(plan_id) == plan, 'FOLLOWUP_STALE')
             _require(displayed_digest == plan['digest'], 'FOLLOWUP_STALE')
-            prior = read_json(self._request_path(request_id))
+            native = plan['action'] in ('fill-assessment','submit-assessment')
+            local = self._native_component().followups if native else self
+            prior = local._read_json(self._request_path(request_id))
             if prior is not None:
                 prior = self.status(request_id)
                 _require(prior.get('nonce_digest') == nonce_digest and prior.get('by') == by
@@ -471,7 +612,11 @@ class Followups:
         return digest(target)
 
     def _issue(self, plan, *, by, authority, request_id=None, nonce_digest=None):
-        latest = read_json(self._path('latest.json'), {})
+        native = plan['action'] in ('fill-assessment','submit-assessment')
+        if native:
+            self._native_fill_guard(plan)
+        local = self._native_component().followups if native else self
+        latest = local._read_json(self._path('latest.json'), {})
         slot = self._request_slot(plan)
         if latest.get(slot):
             prior = self.status(latest[slot])
@@ -521,6 +666,10 @@ class Followups:
         with locked(self._path()):
             value = self.status(request_id)
             _require(value['state'] == 'pending', 'FOLLOWUP_ALREADY_ATTEMPTED')
+            if value.get('target', {}).get('action') in ('fill-assessment','submit-assessment'):
+                local = self._native_component().followups
+                value = local.status(request_id)
+                self._native_fill_guard(local.plan(value['plan_id']))
             value.update(state='cancelled', cancelled_by=by, finished_at=now())
             write_json(self._request_path(request_id), value)
             return value
@@ -600,7 +749,14 @@ class Followups:
                      record['target']['action'] in ('fill-assessment', 'submit-assessment'), 'CURRENT_REQUEST_REQUIRED')
             if record['state'] == state and record.get('receipt') == receipt:
                 return record
-            _require(record['state'] in ('pending', 'claimed', 'dispatching'), 'CURRENT_REQUEST_REQUIRED')
+            fill = record['target']['action'] == 'fill-assessment'
+            legacy_unknown = fill and record['state'] == 'cancelled' and state == 'uncertain'
+            _require(record['state'] in ('pending', 'claimed', 'dispatching') or legacy_unknown, 'CURRENT_REQUEST_REQUIRED')
+            if fill and state != 'uncertain':
+                local = self._native_component().followups
+                self._native_fill_guard(local.plan(record['plan_id']))
+            if legacy_unknown:
+                record.setdefault('cancelled_at', record.get('finished_at'))
             if record.get('execution_started_at'):
                 _require(state in ('completed', 'uncertain'), 'FOLLOWUP_OUTCOME_UNCERTAIN')
             record.update(state=state, receipt=deepcopy(receipt), finished_at=now())

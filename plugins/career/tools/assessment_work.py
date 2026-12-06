@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 from assessment_native import NativeAssessments, require
-from runtime import Refused, read_json, write_json
+from runtime import Refused, locked, read_json, write_json
 from workflow import Workflow, digest
 
 
@@ -170,9 +170,11 @@ class AssessmentWork:
             questions.add(helper.question_paths(), topic='other', title=field['name'][:60],
                 question='Confirm the personal fact for this assessment field.', applies_to=target)
 
-    def _write(self, field, value, observed):
+    def _write(self, field, value, observed, *, request_id):
         browser = self.browser
+        handle = None
         def trace(argv, *, stage, result=None):
+            nonlocal handle
             if stage != 'dispatch' or len(argv) <= 6:
                 return
             from root_actions import _ACTION
@@ -180,20 +182,25 @@ class AssessmentWork:
             mutation = mutation or (argv[6] == 'eval' and len(argv) > 7
                                     and isinstance(argv[7], str) and _ACTION in argv[7])
             if mutation:
-                observed['io'] = dict(state='running', field=field['name'])
-                write_json(self.owner.path(), observed)
+                if handle is None:
+                    handle = self.native.followups.begin_native_fill_mutation(request_id, self.target_id,
+                        binding_digest=self.owner.record['binding_digest'], field=field['name'], observation=observed)
                 self.uncertain = True
         view, lease = browser._lease_view(trace)
         runner = browser.runner
         browser.runner = view.runner
         try:
             browser.fill(field['name'], value, field['type'])
-            if self.uncertain:
+            if handle is not None:
                 # Raw stdout is not an ACK. The shared writer has now parsed its
                 # protocol and accepted actual readback for the whole operation.
-                observed['io'] = dict(state='verified', field=field['name'])
-                write_json(self.owner.path(), observed)
+                self.native.followups.end_native_fill_mutation(handle, observation=observed)
                 self.uncertain = False
+        except Exception as error:
+            if handle is not None:
+                self.native.followups.uncertain_native_fill_mutation(handle,
+                    error_code=error.code if isinstance(error, Refused) else 'NATIVE_FILL_OUTCOME_UNCERTAIN')
+            raise
         finally:
             browser.runner = runner
 
@@ -211,6 +218,13 @@ class AssessmentWork:
         if action == 'submit':
             return self._submit(raw, cancel_event)
         require(action == 'fill', 'ASSESSMENT_ACTION')
+        return self._fill(raw, answers, cancel_event)
+
+    def _fill(self, raw, answers, cancel_event):
+        # Preserve unresolved history before replacing any native observation.
+        with locked(self.native.followups._path()):
+            request = self.native.pending(raw, self.target_id, action='fill')
+            self.native.followups._native_fill_guard(self.native.followups.plan(request['plan_id']))
         page = self.browser.read()
         definition, source = self.owner.definition(page)
         self.browser._safe(page)
@@ -242,7 +256,7 @@ class AssessmentWork:
                 raise Refused('WORK_REQUEST_CANCELLED', 'Assessment filling was cancelled before its next action.')
             self.native.pending(raw, self.target_id, action='fill')
             if fields[name].get('value') != value:
-                self._write(fields[name], value, observed)
+                self._write(fields[name], value, observed, request_id=raw)
         current = self.browser.read()
         require(self.owner.definition(current)[0] == definition, 'ASSESSMENT_SOURCE_CHANGED')
         observed['steps'] = [current]
