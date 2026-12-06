@@ -1262,9 +1262,12 @@ class Workflow:
         classified_rules=read_json(self.answer_path('labels.json'),{})
         rows = []
         handled = set()
+        person_inputs = digest([answers, cache, old_review])
         def choice_material():
             if self.verified_materials(rec) != selected_files or self.material_digest(rec) != current_material:
                 raise Refused('MATERIAL_CHANGED', 'Material or the verified source helper changed during choice planning.')
+            if digest([self.question_answers(pid), read_json(self.answer_path('saved.json'), {}), self.review(pid)]) != person_inputs:
+                raise Refused('PERSONAL_ANSWER_CHANGED', 'A personal answer or review changed during the source query; resume with that current choice.')
         def choice_surface(observation, target, *, selected=False):
             # Freeze every native field and page control except this field's
             # observed search results (and its selection after the native fill).
@@ -1412,6 +1415,14 @@ class Workflow:
                         chosen['value'] not in native.get('options',[]) or
                         digest(chosen.get('source_decision')) != digest(raw)):
                     raise Refused('ADAPTER_CHOICE_REQUIRED', 'The fresh source matcher did not prove one exact current option and the same decision.')
+                if searching:
+                    fresh = self.browser.read()
+                    if schema:fresh = schema.observe(fresh)
+                    self.page(fresh, url, prefix=prefix, allow_empty=True)
+                    if digest(fresh) != digest(page):
+                        raise Refused('FORM_CHANGED', 'The current page changed while the source matcher was computing its choice.')
+                    page = fresh
+                    native = next(f for f in page['fields'] if f['name'] == native_name)
                 choice_material()
                 if any((getattr(self.browser,'state',None) or {}).get(k) != v for k,v in lease.items()):
                     raise Refused('IDENTITY_OR_PAGE', 'The browser lease changed before native selection.')

@@ -20,7 +20,11 @@ clears the search buffer immediately, before another field can be queried. This
 selection is not repeated by the ordinary write loop.
 
 Before the query and after its fresh read, fill rechecks verified documents,
-current material and the helper's hashed closure. It requires the same owned
+current material, Questions, saved personal answers, the prior review and the
+helper's hashed closure. A new personal answer holds the old source selection;
+resuming then plans with that current personal input. After the public matcher
+returns, another whole-page native read must equal its input observation before
+selection. These checks also run before selection. Fill requires the same owned
 lease, URL, controls, terms and native field inventory. Only the target field's
 search observations and options can change during the query. Selection may also
 change its own selected value and identity; readback must prove the exact value

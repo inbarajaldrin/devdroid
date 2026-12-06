@@ -190,3 +190,33 @@ def test_extra_ungrounded_source_proxy_is_not_trimmed_from_coverage(consumer):
     assert attempts[-1]['returncode']!=0 and '--context' in attempts[-1]['argv']
     context=json.loads(attempts[-1]['argv'][attempts[-1]['argv'].index('--context')+1])
     assert context['step_fields']==observed
+
+
+def test_terms_changed_after_real_public_choice_computation_hold_before_selection(consumer,monkeypatch):
+    owner,adapter,calls,fill=consumer
+    actual=integrations.run
+    def after_match(argv,**kwargs):
+        raw=actual(argv,**kwargs)
+        if '--helper' in argv and argv[argv.index('--helper')+1]=='resolve-choice':
+            assert not owner.browser.writes
+            owner.browser.page_changes['submission_terms']='New terms after the source matcher returned'
+        return raw
+    monkeypatch.setattr(integrations,'run',after_match)
+    with pytest.raises(Refused) as error:fill()
+    assert error.value.code=='FORM_CHANGED'
+    assert owner.browser.queries==[(LABEL,'Riverton')] and not owner.browser.writes
+
+
+def test_personal_answer_saved_during_query_holds_old_source_selection(consumer):
+    owner,adapter,calls,fill=consumer
+    changes=[]
+    def personal_answer():
+        before=owner.material_digest(owner.record('job-one'))
+        owner.remember_answer('job-one',LABEL,'Elsewhere, ES','phone',field=owner.browser.fields[0])
+        changes.append((before,owner.material_digest(owner.record('job-one'))))
+    owner.browser.after_query=personal_answer
+    with pytest.raises(Refused) as error:fill()
+    assert error.value.code=='PERSONAL_ANSWER_CHANGED'
+    assert len(changes)==1 and changes[0][0]==changes[0][1]
+    assert any(row.get('personal') and row.get('value')=='Elsewhere, ES' for row in owner.answers())
+    assert owner.browser.queries==[(LABEL,'Riverton')] and not owner.browser.writes
