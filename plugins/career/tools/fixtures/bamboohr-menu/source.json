@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "scope": "read-only recorded source menu data; no actions or whole-function retirement",
+  "modules": {
+    "form_page.py": {
+      "sha256": "9ca046d072dce5555f068f3f1940d2a502cb544126cad4ee289bbf32ca4dd7a8",
+      "symbols": {
+        "BASE": {
+          "ast_unparse_sha256": "aee6f04ff8a79ecc7295c9119d72ec966ea5b3977d417c2834435c57fc551d28",
+          "literal_sha256": "d778c1ad1facbe670e88abab74734ada3dc055b503435a24299d75f20fd42548"
+        }
+      }
+    },
+    "bamboohr_page.py": {
+      "sha256": "2e86671f14d5ac3d570436f2195f6af0d9c862c67d429aee0e0afa8a4f4afdd6",
+      "symbols": {
+        "BAMBOO_JS": {
+          "ast_unparse_sha256": "0031a987be7b1b5fea36903e0bdf835015448150967add4e0e95995f2e232d25",
+          "literal_sha256": "522bfc74324a89bd4c26b8839cd55c1eee29d9f0e0db8a2d3f47f4e1dc076e20"
+        },
+        "MENU": {
+          "ast_unparse_sha256": "44e8a974f5327074521e130787d4db7362f7bfd2db65585e874df6bcd86fab31",
+          "literal_sha256": "9e2cd6bea4b4edb58142a00dc0d81b21150eeac6c41257d91bb6c58866c47cf5"
+        },
+        "MENU_VALUE": {
+          "ast_unparse_sha256": "0e8a7f527038f167eb0daca7a2162e74406b45adb526aeb6d4c717d000820d26",
+          "literal_sha256": "bfd2c984eaf5a72da6b65d2d0e9d4d3675541b928aa75733b3ce383baac06955"
+        },
+        "STATE": {
+          "ast_unparse_sha256": "1664c65c8934fb86bc7b6d6249add45c33c7b3b732c57d23bd6a7620468e58f7",
+          "literal_sha256": "ce3dcbdc88b2d7299eb0e615a42cbcdcde2ddc116e871381a5590ff8daee741c"
+        }
+      }
+    },
+    "apply_bamboohr.py": {
+      "sha256": "2f2b26606a0bf116c27d341ba62fb7417406d16612ec1208d25014cf2ff4cfbb",
+      "symbols": {
+        "highest_finished": {
+          "ast_unparse_sha256": "9972ead8fef243c799db6cd85b6d5ff291870731a4854d1cb7f73bbde4fd40d6"
+        },
+        "menu_rows": {
+          "ast_unparse_sha256": "4e65a2d92b7721b053b23a09a5264973773b25247a6ce2b36385ab0beb2a2731"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "BASE": "\nconst T = el => (el ? (el.innerText || el.textContent || '') : '').replace(/\\s+/g, ' ').trim();\nconst VIS = el => { if (!el) return false; const r = el.getBoundingClientRect(), s = getComputedStyle(el);\n  return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };\nconst FACTS = el => ({ tag: el.tagName.toLowerCase(), type: el.getAttribute('type'), role: el.getAttribute('role'),\n  in_form: !!el.closest('form'), aria: el.getAttribute('aria-label'), placeholder: el.getAttribute('placeholder'),\n  text: T(el).slice(0, 160), value: (el.tagName === 'INPUT' && /^(button|submit|reset)$/i.test(el.type)) ? el.value : null,\n  title: el.getAttribute('title'), alt: el.getAttribute('alt'), aid: el.id || null });\nconst REF = el => {\n  if (!el) return null;\n  if (el.id) { const s = '#' + CSS.escape(el.id); if (document.querySelectorAll(s).length === 1) return { sel: s, nth: null, facts: FACTS(el) }; }\n  const tag = el.tagName.toLowerCase(), role = el.getAttribute('role'), type = el.getAttribute('type');\n  let s = role ? tag + '[role=\"' + role + '\"]' : type ? tag + '[type=\"' + type + '\"]' : tag;\n  // a combobox's search box (aria-controls \u2192 its list) mounts and unmounts with the list: never count it, or the\n  // index of every input after it shifts between the read and the write (Meta, 2026-10-24)\n  if (tag === 'input' && !el.hasAttribute('aria-controls')) s += ':not([aria-controls])';\n  const all = [...document.querySelectorAll(s)];\n  return { sel: s, nth: all.length > 1 ? all.indexOf(el) : null, facts: FACTS(el) };\n};\nconst SHOWN = el => { if (!el) return ''; const k = el.cloneNode(true); k.querySelectorAll('[aria-hidden=\"true\"]').forEach(x => x.remove());\n  return (k.textContent || '').replace(/\\s+/g, ' ').trim(); };\n// Indeed's labels end in an aria-hidden \" *\" and a visually hidden \"required\" (\"Country * required\", live 2026-11-17)\nconst CLEAN = s => (s || '').replace(/\\s+/g, ' ').replace(/\\s*\\*\\s*required\\s*$/i, '').replace(/\\s*\\*\\s*$/, '')\n  .replace(/\\s*\\(required\\)\\s*$/i, '').replace(/\\s*\\(not required\\)\\s*$/i, '').trim();\nconst BYIDS = ids => (ids || '').split(/\\s+/).map(i => document.getElementById(i)).filter(Boolean).map(T).join(' ');\nconst LABEL = el => {\n  if (!el) return '';\n  if (el.getAttribute('aria-labelledby')) { const t = BYIDS(el.getAttribute('aria-labelledby')); if (t) return t; }\n  if (el.id) { const l = document.querySelector('label[for=\"' + CSS.escape(el.id) + '\"]'); if (l && T(l)) return T(l); }\n  const w = el.closest('label'); if (w && T(w)) return T(w);\n  if (el.getAttribute('aria-label')) return el.getAttribute('aria-label');\n  const fs = el.closest('fieldset'); if (fs && fs.querySelector('legend')) return T(fs.querySelector('legend'));\n  return el.getAttribute('placeholder') || el.getAttribute('name') || '';\n};\nconst REQ = (el, label) => !!(el && (el.required || el.getAttribute('aria-required') === 'true')) || /\\*\\s*$/.test(label || '') ||\n  /\\(required\\)/i.test(label || '');\n// A search box inside an open combobox popover is part of that combobox, not a field of its own.\nconst IN_POPOVER = el => { const c = el.getAttribute('aria-controls'); const lb = c && document.getElementById(c);\n  return !!(lb && (lb.getAttribute('role') === 'listbox' || lb.querySelector('[role=\"listbox\"]')) && el.getAttribute('role') !== 'combobox'); };\nconst OPT_TEXT = o => { const l = o.id && document.querySelector('label[for=\"' + CSS.escape(o.id) + '\"]');\n  return T(l || o.closest('label')) || o.getAttribute('aria-label') || o.value || ''; };\n",
+    "BAMBOO_JS": "\nconst ROOT = () => document.querySelector('form#job-application-form');\nconst AID = el => (el && (el.getAttribute('name') || el.id)) || null;\n// never fields: the honeypot box, file inputs, the hidden native selects under Fabric menus, textarea sizing twins\nconst SKIP = el => !!(el.closest('[aria-hidden=\"true\"]') || (el.getAttribute('type') || '').toLowerCase() === 'file' ||\n  (el.tagName === 'SELECT' && el.getAttribute('aria-hidden') === 'true') ||\n  (el.tagName === 'TEXTAREA' && el.getAttribute('aria-hidden') === 'true'));\n",
+    "STATE": "() => {\n  const form = ROOT();\n  const all = [...document.querySelectorAll('button')].filter(VIS);\n  const sub = all.find(b => /^submit application$/i.test(T(b)));\n  const cv = form ? form.querySelector('input[type=\"file\"]') : null;\n  const fileId = form ? form.querySelector('input[name=\"resumeFileId\"]') : null;\n  // after an upload BambooHR replaces the widget (no file input any more): the name shows beside resumeFileId\n  const box = fileId ? fileId.parentElement : (cv ? cv.closest('[data-fabric-component=\"FileUpload\"]') : null);\n  const menus = form ? [...form.querySelectorAll('[data-fabric-component~=\"SelectField\"]')].map(w => {\n    const b = w.querySelector('button[data-menu-id]'); const l = w.querySelector('label');\n    return b ? { label: CLEAN(T(l)), required: /\\*/.test(T(l)), button: REF(b), menu: b.getAttribute('data-menu-id'),\n                 value: T(b).replace(/^\u2013Select\u2013$/, '') } : null; }).filter(Boolean) : [];\n  const body = document.body ? document.body.innerText : '';\n  return {\n    url: location.href, title: document.title, visibility: document.visibilityState,\n    on_form: !!form, job_title: T(document.querySelector('h1, h2')),\n    submit: sub ? REF(sub) : null, submit_text: sub ? T(sub) : '',\n    // only a challenge that shows counts; the \"I'm not a robot\" box itself is left for the user at submit\n    captcha_visible: !![...document.querySelectorAll('iframe[src*=\"recaptcha/api2/bframe\"], iframe[src*=\"hcaptcha\"], iframe[src*=\"challenges.cloudflare.com\"]')]\n      .find(f => { const r = f.getBoundingClientRect(); let v = true;\n        for (let e = f; e && e !== document.body; e = e.parentElement) { const cs = getComputedStyle(e); if (cs.visibility === 'hidden' || cs.display === 'none' || +cs.opacity === 0) { v = false; break; } }\n        return v && r.width > 100 && r.height > 100 && r.bottom > 0 && r.top < innerHeight * 3; }),\n    recaptcha_box: !!document.querySelector('iframe[title=\"reCAPTCHA\"]'),\n    resume: { input: cv ? REF(cv) : null, shown: box ? T(box) : '', stored: !!(fileId && fileId.value) },\n    menus,\n    errors: form ? [...form.querySelectorAll('[role=\"alert\"], [aria-invalid=\"true\"]')].filter(VIS)\n      .map(e => e.getAttribute('aria-invalid') === 'true' ? LABEL(e) + ': invalid' : T(e)).filter(Boolean).slice(0, 10) : [],\n    closed: !form && /no longer (accepting|available)|job opening (is )?closed|page not found/i.test(body.slice(0, 3000)),\n    confirmation: (body.match(/[^\\n]*(thank(s| you) for (applying|your application)|application (has been |was )?(sent|submitted|received))[^\\n]*/i) || [''])[0].trim().slice(0, 300),\n    neutral: REF([...document.querySelectorAll('form#job-application-form label, h1, h2')].find(h => VIS(h)) || null),\n  };\n}",
+    "MENU": "(id) => { const m = document.getElementById(id); if (!m || !VIS(m)) return { open: false, items: [] };\n  return { open: true, items: [...m.querySelectorAll('[role=\"menuitem\"], [role=\"menuitemradio\"], [role=\"option\"]')].filter(VIS)\n    .map(e => ({ text: T(e), ref: REF(e) })) }; }",
+    "MENU_VALUE": "(id) => { const b = document.querySelector('button[data-menu-id=\"' + id + '\"]'); return { v: b ? T(b).replace(/^\u2013Select\u2013$/, '') : null }; }"
+  },
+  "source_field_expression": "{'label': m['label'], 'widget': 'select', 'required': m['required'], 'fid': 'menu:' + m['menu'], 'aid': m['menu'], 'options': [], 'value': m.get('value') or '', 'refs': {}}"
+}

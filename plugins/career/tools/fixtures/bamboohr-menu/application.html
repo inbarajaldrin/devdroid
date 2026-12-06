@@ -1,0 +1,19 @@
+<!doctype html><title>Synthetic Fabric application</title>
+<h1 id="heading">Application</h1>
+<form id="job-application-form">
+  <label for="email">Email</label><input id="email" name="email" type="email">
+  <div id="education-field" data-fabric-component="SelectField">
+    <label id="education-label" for="education-button">Highest Education Obtained *</label>
+    <button id="education-button" type="button" data-menu-id="degree-menu" aria-haspopup="menu">–Select–</button>
+    <select id="degree-native" aria-hidden="true" hidden tabindex="-1"></select>
+  </div>
+  <label for="extra">Additional answer</label><input id="extra">
+  <custom-required id="unrelated-unknown" aria-required="true"></custom-required>
+  <button id="submit" type="submit">Submit Application</button>
+</form>
+<div id="degree-menu" role="menu" hidden>
+  <button id="degree-0" type="button" role="menuitem">College - Bachelor of Science</button>
+  <button id="degree-1" type="button" role="menuitem">College - Master of Arts</button>
+  <button id="degree-2" type="button" role="menuitem">College - Master of Science</button>
+  <button id="degree-3" type="button" role="menuitem">College - Doctorate</button>
+</div>
