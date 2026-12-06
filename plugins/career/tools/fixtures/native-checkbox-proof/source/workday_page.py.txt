@@ -1,0 +1,249 @@
+raise RuntimeError("CHECKBOX_SOURCE_CAPTURE_MUST_NOT_EXECUTE")
+
+PRELUDE = r"""
+const T = el => (el ? (el.innerText || el.textContent || '') : '').replace(/\s+/g, ' ').trim();
+const VIS = el => { if (!el) return false; const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+  return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
+const ONSCREEN = el => { if (!VIS(el)) return false; const r = el.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight; };
+const FACTS = el => ({ tag: el.tagName.toLowerCase(), type: el.getAttribute('type'), role: el.getAttribute('role'),
+  in_form: !!el.closest('form'), aria: el.getAttribute('aria-label'), placeholder: el.getAttribute('placeholder'),
+  text: T(el).slice(0, 160), value: (el.tagName === 'INPUT' && /^(button|submit|reset)$/i.test(el.type)) ? el.value : null,
+  title: el.getAttribute('title'), alt: el.getAttribute('alt'), aid: el.getAttribute('data-automation-id') });
+const REF = el => {
+  if (!el) return null;
+  if (el.id) { const s = '#' + CSS.escape(el.id); if (document.querySelectorAll(s).length === 1) return { sel: s, nth: null, facts: FACTS(el) }; }
+  const aid = el.getAttribute('data-automation-id');
+  const s = aid ? '[data-automation-id="' + aid + '"]' : el.tagName.toLowerCase();
+  const all = [...document.querySelectorAll(s)];
+  return { sel: s, nth: all.length > 1 ? all.indexOf(el) : null, facts: FACTS(el) };
+};
+const CLEAN = s => (s || '').replace(/\s+/g, ' ').replace(/\s*\*\s*$/, '').replace(/\s*\(?required\)?\s*$/i, '').trim();
+const LABEL_FOR = el => { if (!el || !el.id) return ''; const l = document.querySelector('label[for="' + CSS.escape(el.id) + '"]'); return l ? T(l) : ''; };
+const CHIP = c => { const k = c.cloneNode(true); k.querySelectorAll('button, [data-automation-id="DELETE_charm"]').forEach(b => b.remove());
+  return (k.textContent || '').replace(/\s+/g, ' ').trim(); };
+const PLACE = new Set(['', 'select one', '—', '--']);
+const CONTAINERS = () => {
+  const out = [];
+  for (const f of document.querySelectorAll('[data-automation-id^="formField-"]'))
+    if (!f.querySelector('[data-automation-id^="formField-"]')) out.push(f);
+  for (const b of document.querySelectorAll('button[aria-haspopup="listbox"], input[type="radio"], textarea')) {
+    if (out.some(x => x.contains(b))) continue;
+    let p = b.parentElement, c = null;
+    for (let d = 0; d < 8 && p; d++) { if (p.querySelector('label, legend')) { c = p; break; } p = p.parentElement; }
+    if (c && !out.some(x => x.contains(c) || c.contains(x))) out.push(c);
+  }
+  return out;
+};
+const FIELD = f => {
+  const q = s => f.querySelector(s), qa = s => [...f.querySelectorAll(s)];
+  const file = q('input[type="file"]'), year = q('[data-automation-id="dateSectionYear-input"]');
+  const search = q('[data-automation-id="searchBox"]') || (q('[data-automation-id="multiselectInputContainer"]') ? q('[data-automation-id="multiselectInputContainer"] input') : null);
+  const radios = qa('input[type="radio"]'), checks = qa('input[type="checkbox"]');
+  const buttons = qa('button[aria-haspopup="listbox"]'), ta = q('textarea');
+  const inp = q('input[type="text"], input[type="email"], input[type="tel"], input[type="number"], input:not([type])');
+  const o = { widget: 'unknown', value: '', options: [], refs: {} };
+  if (file) {
+    o.widget = 'file'; o.refs.file = REF(file);
+    // every uploaded file with its own trash control (NVIDIA: file-upload-item-name + delete-file "Delete <name>")
+    o.files = qa('[data-automation-id="file-upload-item"]').map(it => {
+      const nm = it.querySelector('[data-automation-id="file-upload-item-name"]'), del = it.querySelector('[data-automation-id="delete-file"]');
+      return { name: nm ? T(nm) : T(it), del: del ? REF(del) : null }; });
+    o.value = o.files.length ? o.files.map(x => x.name).join(', ') : [...(file.files || [])].map(x => x.name).join(', ');
+  } else if (year) {
+    o.widget = 'date';
+    const m = q('[data-automation-id="dateSectionMonth-input"]'), d = q('[data-automation-id="dateSectionDay-input"]');
+    o.refs = { month: REF(m), day: REF(d), year: REF(year) };
+    o.value = [m && m.value, d && d.value, year.value].filter(Boolean).join('/');
+  } else if (search) {
+    o.widget = 'multiselect'; o.refs.search = REF(search);
+    o.chips = qa('[data-automation-id="selectedItem"]').map(CHIP).filter(Boolean);
+    o.value = o.chips.join(', ');
+  } else if (radios.length) {
+    o.widget = 'radio';
+    o.options = radios.map(r => ({ text: LABEL_FOR(r) || r.value, ref: REF(r), checked: r.checked }));
+    o.value = (o.options.find(x => x.checked) || {}).text || '';
+  } else if (checks.length > 1) {
+    o.widget = 'checkbox_group';
+    o.options = checks.map(r => ({ text: LABEL_FOR(r), ref: REF(r), checked: r.checked }));
+    o.value = o.options.filter(x => x.checked).map(x => x.text).join('; ');
+  } else if (checks.length === 1) {
+    o.widget = 'checkbox'; o.refs.box = REF(checks[0]);
+    o.options = [{ text: LABEL_FOR(checks[0]), ref: o.refs.box, checked: checks[0].checked }];
+    o.value = checks[0].checked ? (LABEL_FOR(checks[0]) || 'checked') : '';
+  } else if (buttons.length) {
+    o.widget = 'dropdown'; o.refs.button = REF(buttons[0]);
+    o.buttons = buttons.map(b => ({ ref: REF(b), text: T(b), empty: PLACE.has(T(b).toLowerCase()) }));
+    o.value = buttons.map(T).filter(t => !PLACE.has(t.toLowerCase())).join(' > ');
+  } else if (ta) { o.widget = 'textarea'; o.refs.input = REF(ta); o.value = ta.value; }
+  else if (inp) { o.widget = 'text'; o.refs.input = REF(inp); o.value = inp.value; }
+  let label = '';
+  const leg = q('legend');
+  if (leg && T(leg)) label = T(leg);
+  if (!label) { const main = ta || inp || buttons[0] || search; if (main && !(o.widget === 'checkbox')) label = LABEL_FOR(main); }
+  if (!label) for (const l of qa('label')) {
+    const fe = l.getAttribute('for') && document.getElementById(l.getAttribute('for'));
+    if (fe && (fe.type === 'radio' || fe.type === 'checkbox') && o.widget !== 'checkbox') continue;
+    if (T(l)) { label = T(l); break; }
+  }
+  if (!label) label = f.getAttribute('aria-label') || (buttons[0] && buttons[0].getAttribute('aria-label')) || '';
+  o.required = !!(q('[aria-required="true"], abbr[title="required"], .requiredAsterisk') || /\*\s*$/.test(label));
+  o.label = CLEAN(label).slice(0, 500);
+  return o;
+};
+"""
+
+READ = r"""(arg) => {
+  const all = CONTAINERS();
+  let f = null;
+  if (arg.aid) f = all.filter(x => x.getAttribute('data-automation-id') === arg.aid)[arg.aidNth || 0];
+  else f = all[arg.key];
+  return f ? FIELD(f) : null;
+}"""
+
+class Page:
+    """One Workday tab = one OpenCLI session. `browser` is apply.Browser (or a test double with the same `run`)."""
+
+    def __init__(self, browser, pause: float = 0.35):
+        self.b, self.pause = browser, pause
+        self.actions: list[str] = []          # every write, for the audit trail
+
+    # reads
+    def ev(self, body: str, arg=None):
+        d = self._run("eval", js(body, arg), timeout=60)
+        if isinstance(d, str):
+            try:
+                d = json.loads(d)
+            except json.JSONDecodeError as e:
+                raise DriverError(f"eval returned {d[:200]!r}") from e
+        return d
+
+    def state(self) -> dict:
+        return self.ev(STATE)
+
+    def fields(self) -> list[dict]:
+        return self.ev(FIELDS) or []
+
+    def read(self, f: dict) -> dict | None:
+        return self.ev(READ, {"aid": f.get("aid"), "aidNth": f.get("aidNth", 0), "key": f.get("key")})
+
+    def options(self) -> dict:
+        return self.ev(OPTIONS) or {"options": [], "no_items": False}
+
+    def adds(self) -> list[dict]:
+        return self.ev(ADDS) or []
+
+    def count(self, aids: list[str]) -> int:
+        return int(self.ev(COUNT, aids) or 0)
+
+    def text(self) -> dict:
+        return self.ev(TEXT)
+
+    # writes (OpenCLI commands only)
+    def _run(self, *args, timeout: int = 90):
+        try:
+            return self.b.run(*args, timeout=timeout)
+        except A.BrowserError as e:
+            raise DriverError(str(e)) from e
+
+    def _target(self, ref: dict) -> list[str]:
+        return [ref["sel"]] + (["--nth", str(ref["nth"])] if ref.get("nth") is not None else [])
+
+    def guard(self, ref: dict, allow: re.Pattern | None = None) -> None:
+        """Refuse Submit controls: apply.py's is_submit_control on the element's facts, plus the word Submit in any
+        of its names. `allow` (an allow-listed automation id's text pattern) only lifts the 'Apply in a form' rule."""
+        f = ref.get("facts") or {}
+        names = " | ".join(str(f.get(k) or "") for k in ("text", "aria", "value", "title", "alt", "placeholder"))
+        if SUBMIT_WORD.search(names):
+            raise Refused(f"refused to click {ref['sel']} ({names[:60]!r}): it names Submit")
+        if allow is not None and allow.match((f.get("text") or f.get("aria") or "").strip()):
+            return
+        if A.is_submit_control(f):
+            raise Refused(f"refused to click {ref['sel']} ({names[:60]!r}): apply.py's submit guard")
+
+    def click(self, ref: dict, allow: re.Pattern | None = None):
+        self.guard(ref, allow)
+        out = self._run("click", *self._target(ref))
+        hit = out.get("hit") if isinstance(out, dict) else None
+        self.actions.append(f"click {ref['sel']}#{ref.get('nth')} {(ref.get('facts') or {}).get('text', '')[:30]!r}"
+                            + (f" hit={hit}" if hit and hit != "target" else ""))
+        time.sleep(self.pause)
+        return out
+
+    def fill(self, ref: dict, text: str) -> dict:
+        self.actions.append(f"fill {ref['sel']}#{ref.get('nth')}")
+        out = self._run("fill", *self._target(ref), "--", text)     # "--": text may start with "-"
+        return out if isinstance(out, dict) else {}
+
+    def type(self, ref: dict, text: str):
+        self.actions.append(f"type {ref['sel']}#{ref.get('nth')}")
+        return self._run("type", *self._target(ref), "--", text)
+
+    def keys(self, key: str):
+        self.actions.append(f"keys {key}")
+        out = self._run("keys", key)
+        time.sleep(self.pause)
+        return out
+
+    def check(self, ref: dict, on: bool = True):
+        self.guard(ref)
+        self.actions.append(f"{'check' if on else 'uncheck'} {ref['sel']}#{ref.get('nth')}")
+        return self._run("check" if on else "uncheck", *self._target(ref))
+
+    def upload(self, ref: dict, path: str):
+        self.actions.append(f"upload {ref['sel']}#{ref.get('nth')}")
+        return self._run("upload", *self._target(ref), "--", path, timeout=60)
+
+    def screenshot(self, path: Path) -> str | None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            self.b.run("screenshot", str(path), "--full-page", timeout=90)
+            return A.rel_career(path)
+        except Exception as e:  # noqa: BLE001
+            print(f"screenshot failed ({path.name}): {e}")
+            return None
+
+    def poll(self, fn, timeout: float = 8.0, interval: float = 0.4):
+        end = time.time() + timeout
+        while True:
+            try:
+                v = fn()
+            except (DriverError, A.BrowserError):
+                v = None
+            if v or time.time() >= end:
+                return v
+            time.sleep(interval)
+
+    def close_lists(self):
+        """Close any open option list. Escape goes to the focused element, so a list whose input has lost focus
+        (the skills typeahead after the LinkedIn field was filled, NVIDIA 2026-10-20) stays open after it and would
+        swallow the next click. Then a plain section heading is clicked: Workday closes the list on that click."""
+        if not self.options().get("options"):
+            return
+        self.keys("Escape")
+        if self.poll(lambda: not self.options().get("options"), timeout=1.5):
+            return
+        h = self.ev(HEADING)
+        if h:
+            self.click(h)
+            self.poll(lambda: not self.options().get("options"), timeout=2)
+
+def guarded(fn):
+    import functools
+
+    @functools.wraps(fn)
+    def wrap(*a, **kw):
+        try:
+            return fn(*a, **kw)
+        except DriverError as e:
+            return False, f"OpenCLI error: {str(e)[:160]}"
+    return wrap
+
+@guarded
+def set_checkbox(p: Page, f: dict, on: bool) -> tuple[bool, str]:
+    ref = f["refs"].get("box") or (f.get("options") or [{}])[0].get("ref")
+    if not ref:
+        return False, "no checkbox"
+    p.check(ref, on)
+    now = bool((p.read(f) or {}).get("value"))
+    return (now == on), ("checked" if on else "unchecked") if now == on else "state did not change"
+

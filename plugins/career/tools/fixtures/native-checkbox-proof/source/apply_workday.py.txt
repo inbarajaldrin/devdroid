@@ -1,0 +1,22 @@
+raise RuntimeError("CHECKBOX_SOURCE_CAPTURE_MUST_NOT_EXECUTE")
+
+def fill_field(p: WP.Page, f: dict, value: str, alternatives=None, *, cascade=False, only_if_empty=False) -> tuple[bool, str]:
+    w = f["widget"]
+    alts = [a.strip() for a in str(value).split("|")[1:]] + list(alternatives or [])
+    value = str(value).split("|")[0].strip()
+    if w in ("text", "textarea"):
+        return WP.set_text(p, f, value, only_if_empty)
+    if w == "dropdown":
+        return WP.pick_cascade(p, f, value, alts) if cascade or len(f.get("buttons") or []) > 1 else WP.pick_dropdown(p, f, value, alts)
+    if w == "multiselect":
+        return WP.pick_multiselect(p, f, value, alts)
+    if w == "radio":
+        return WP.pick_radio(p, f, value, alts)
+    if w == "checkbox":
+        return WP.set_checkbox(p, f, value.lower() in ("yes", "true", "check", "checked", "agree", "i agree"))
+    if w == "checkbox_group":
+        return WP.check_in_group(p, f, value, alts)
+    if w == "date":
+        return WP.set_date(p, f, value)
+    return False, f"no filler for widget {w!r}"
+

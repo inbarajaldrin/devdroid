@@ -1,0 +1,113 @@
+{
+  "version": 1,
+  "snapshot_sha256": "e4137aecdeb151e8e2d65024356514c2d7ea924d5daf48957b9fd932aa9cc0aa",
+  "snapshot_files": {
+    "amazon_page.py": "2abf10dd71b2b04456cfc983b86dcd08161300bdd8ffd961b3fb47da69a595af",
+    "answers_index.py": "5fa1fb3420472fa2ee44b06e8c988dec413e44cc0e4e48a9d4436c1bb1b408b2",
+    "apply.py": "4e0e5d54b3688b2389f44927ec507aa6a6c94b9efca6d1f973477158ebf8fb55",
+    "apply_amazon.py": "ce737e609ab8297b2e4156d45fbeb8b130b125138dbd151636fe8387bda44e55",
+    "apply_bamboohr.py": "2f2b26606a0bf116c27d341ba62fb7417406d16612ec1208d25014cf2ff4cfbb",
+    "apply_indeed.py": "82a205fcbe004886fdb14d81706691b8cee668d06f445fc2f81e1f15cac01036",
+    "apply_jobtoolz.py": "d218ded620f4958e382f642ee5401babca3f7a00e76ac0387c4638fc00497c75",
+    "apply_lever.py": "7c8a598d6a63a0b1ef7144ca0524d053edb351d947acbf5324c0272fc72e59e1",
+    "apply_linkedin.py": "39a7fd35d1eaf965bf366d01fa807ea0b39aeac2eb60028f324d0468b7d4d080",
+    "apply_meta.py": "8f64a236892559eac8d7c181ddb3114b5de2881bc7356590ab1c6b3dee0830f3",
+    "apply_realhand.py": "5ca0cc91dcf718f8abf57c8d81cd84f6f3f93dc961dcd424d4d82d1f53f92803",
+    "apply_smartrecruiters.py": "a89d1ed54d42d30106e1ec787c8a521b5b92f4f7ed917ed04705b7c4da30fb88",
+    "apply_workable.py": "09c59451274da6f4673b5bd77485fcab4f70043e79fbaf437d160d043e9ff9ce",
+    "apply_workday.py": "3978446a595ec1a96527c910d56b3a27adfe0a51765b57dea0bb2dbc56fdd092",
+    "ask.py": "e14d82044b00785e95c289ddb41be056510715d4d279565a31b6d0a00e369ee2",
+    "ats_form.py": "e72b8955bbefb065af1eb7a0613fd4dcb9f32b6dddfccde0a2361a60f35bb018",
+    "bamboohr_page.py": "2e86671f14d5ac3d570436f2195f6af0d9c862c67d429aee0e0afa8a4f4afdd6",
+    "chat.py": "03cc0b9883efdd91290ba6b80d60829ad27dbbf55808ab3871875bd6948140fb",
+    "custom_apply.py": "2680545e487b5200378774fde060a05969325d4eff5d5f85e6af273a20b6f2bd",
+    "form_page.py": "9ca046d072dce5555f068f3f1940d2a502cb544126cad4ee289bbf32ca4dd7a8",
+    "indeed_page.py": "9836de188e94a771d70ede911430125e80cd73cdefae1f8ff301e1734677097e",
+    "jobtoolz_page.py": "630d4e2bb2b6dba6564d462c2f989049d2ec0ddee8a53e8ecfc3a6b35baba888",
+    "lever_page.py": "5c1498e39b9b2cd50b95e1fe9a64220f2905b69baeaf3c384a151e9a084a3b83",
+    "linkedin_fixture.py": "9a15298a0298cf930d4834d0372d2ed36eab3fa422c4fe4062332c9a56bb27dc",
+    "linkedin_page.py": "8afcf908bc03fae3d36f5a1a17dc122257ef76eb2fd6abb11160f36160302bcc",
+    "linkedin_profile.py": "6678093b04cd1faee775d3d3f9d735f19f45fbe443297c05e455d0069ba85e4d",
+    "meta_page.py": "5c0bb869d645555253c007fa2f904f760a3c2416f568a83bc1acac545ecd848e",
+    "opencli_adapters/handshake/auth.js": "4872d10f4c88bf80efa49e43da31011ce4a0b26bbcc05c8445d6410f1aa3cbd2",
+    "opencli_adapters/handshake/job.js": "4d6cbe4ea364d3ace6895bc16749131e3cbcf024fddc10987bbb4fd0b4ef1191",
+    "opencli_adapters/handshake/parse.js": "b758edbc9a0df9b9b5dae5ad40931b68c16103726dc30ab4a090a007dec681ab",
+    "opencli_adapters/handshake/search.js": "b8ab2afc1ce298905d93347000ffe4de03610fb4863fd5d43271035137963871",
+    "opencli_adapters/handshake/utils.js": "e158f41bfaaee70cb4b29934436bf1cb4e8b412752371ac4ce226609f38479b0",
+    "opencli_adapters/indeed/search.js": "9f9b0cd69670f63cfde589160178dadb099d698f4db8bc0c9b8adef6ac5a5d45",
+    "opencli_adapters/indeed/utils.js": "432ee24c15fdd18df6d9e9a54fbfcdd75edf86708eae88b64dcd4bec06822118",
+    "opencli_adapters/linkedin/search.js": "a6cd595c30289ecc6c24e8f65a91a0b66698a7e3688cc96b8e78c53f06c6b12a",
+    "realhand_page.py": "66fe63a8f4c4ad76f5861a6078aa944e913b7e756a705d86ae3954901a85ce94",
+    "render_page.py": "9adca69a64a156b469278b0e3a92ac463cb3d25f12438158a6ea9160c4810e68",
+    "review.py": "d7c1525e6ec74844251c5826db498f107dec670c089a519aa48574ae77f91e5a",
+    "session.py": "38f5ded6c449733cb32452d1b37a7fc1432f7c718393183bef80b8885aead2e0",
+    "smartrecruiters_page.py": "3077ade344266f2a7d72dee19d70670c0b92d747b5c1705d4a75d7a0780a1b1b",
+    "tracker.py": "dc715bc4d85b32f3838fdc1ab687460ed6c024d48e02f7b2160ef32de3ed588b",
+    "workable_page.py": "71bccda2b78217ef761653e75d08b79ed07c58e226daac1113e385757a4ab232",
+    "workday_page.py": "3e9f5c353bec7b10b6236cf952ebd0823af300ebf0e8f31deb089209d8976f6c"
+  },
+  "source_files": {
+    "workday_page.py": {
+      "raw_sha256": "3e9f5c353bec7b10b6236cf952ebd0823af300ebf0e8f31deb089209d8976f6c",
+      "symbols": {
+        "PRELUDE": {
+          "start": 69,
+          "end": 159,
+          "raw_sha256": "da632b094ec9563c62358b786d2fde910cc12b5288488ddfa186f0cd64093209",
+          "ast_sha256": "5e91497a42135e12da76905c0f22aebb6b748744bb6f0ef7d17e8be3d9f6e1a1",
+          "capture_start": 3,
+          "capture_end": 93
+        },
+        "READ": {
+          "start": 207,
+          "end": 213,
+          "raw_sha256": "90bc230e4153d09564b70148611cc582ffb9851f5ad4a17ce1ba0b69bf3cc028",
+          "ast_sha256": "a61becbad2a85aea30079de82c4eae13c023aa0279b54932ecb6623a1cb7d700",
+          "capture_start": 95,
+          "capture_end": 101
+        },
+        "Page": {
+          "start": 287,
+          "end": 412,
+          "raw_sha256": "a36311aa1ea1b696c963931043d56c56f0c75f6d44311ab602d955c21c012188",
+          "ast_sha256": "cf040b3eb58b7ad3bd7afd154b35b0d9d734b3c0d9c573bfcceb4475df5775cd",
+          "capture_start": 103,
+          "capture_end": 228
+        },
+        "guarded": {
+          "start": 418,
+          "end": 427,
+          "raw_sha256": "29b78d10a859d9552a6f38e561d1371c81c90a7f13acd08785387df1c8dc3c30",
+          "ast_sha256": "aff7c83c4b20239319f5a6f7d369853ab3f961c44e974999e6cc9314668f1892",
+          "capture_start": 230,
+          "capture_end": 239
+        },
+        "set_checkbox": {
+          "start": 600,
+          "end": 607,
+          "raw_sha256": "b850534240b271e54498301c2489b4488a84d0cb77e01857cbe29c78c81ea559",
+          "ast_sha256": "2cf452bf63b042b12184b9ba39605651ffbd94d65d15fcdbe6514a356e392957",
+          "capture_start": 241,
+          "capture_end": 248
+        }
+      },
+      "capture_sha256": "875c83fbd7aaa09855c4fc68864105280a24361c36ec6a7ed8eecd4bad215eb6"
+    },
+    "apply_workday.py": {
+      "raw_sha256": "3978446a595ec1a96527c910d56b3a27adfe0a51765b57dea0bb2dbc56fdd092",
+      "symbols": {
+        "fill_field": {
+          "start": 601,
+          "end": 619,
+          "raw_sha256": "2767ef70037a85533ad1e57482e912572b85496f5095c3c156dfd0c31771f23d",
+          "ast_sha256": "ca47d47ca405f6990c3cead3c17c2747cef3caebb6e391e10ba265ab263228ea",
+          "capture_start": 3,
+          "capture_end": 21
+        }
+      },
+      "capture_sha256": "58acb18a98614d5e659f5860f43ab2e0fc9ce138dd7d915083f13bac8a2a61dd"
+    }
+  },
+  "scope": "native-checkbox-body-effects",
+  "retirement": false
+}

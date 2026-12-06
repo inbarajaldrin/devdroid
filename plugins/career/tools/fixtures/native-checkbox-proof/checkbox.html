@@ -1,0 +1,29 @@
+<!doctype html><title>Synthetic native checkbox application</title>
+<h1>Application</h1>
+<form id="application">
+  <div data-automation-id="formField-productUpdates">
+    <label for="updates">Product updates</label>
+    <input type="checkbox" id="updates" name="updates">
+  </div>
+  <button type="submit">Submit application</button>
+</form>
+<script>
+window.fixtureEffects = {clicks: [], changes: [], submits: 0, faults: []};
+document.querySelector('#application').addEventListener('submit', event => {
+  event.preventDefault(); window.fixtureEffects.submits++;
+});
+document.querySelector('#updates').addEventListener('click', event => {
+  window.fixtureEffects.clicks.push({id:event.target.id, checked:event.target.checked});
+});
+document.querySelector('#updates').addEventListener('change', event => {
+  window.fixtureEffects.changes.push({id:event.target.id, checked:event.target.checked});
+});
+// Declared test-only faults injected at the external native command boundary.
+window.fixtureFault = mode => {
+  window.fixtureEffects.faults.push(mode);
+  const checkbox=document.querySelector('#updates');
+  if(mode==='remove')checkbox.remove();
+  else if(mode==='revert')checkbox.checked=!checkbox.checked;
+  else throw Error('UNKNOWN_FIXTURE_FAULT');
+};
+</script>
