@@ -746,6 +746,13 @@ def test_company_lookup_drift_keeps_raw_schema_without_retirement(board_source,t
         're-alias':'re_alias = re\nre_alias.sub = lambda *a: "changed"','re-subscript':'re.__dict__["sub"] = lambda *a: "changed"',
         'str-shadow':'str = lambda x: "changed"','star-import':'from opaque import *'}[change]+'\n')
     changed=Source(board_source.root);rendered=render_site_reads(changed,'greenhouse')
+    if change in ('re-mutation','re-alias','re-subscript','str-shadow','star-import'):
+        # Shared re.sub also changes norm_label/greenhouse_fields and their
+        # merge dependency; replaced str or opaque star imports change its
+        # globals too. A pristine detached raw schema is not that source.
+        assert not rendered['command'] and not rendered['files'] and rendered['pending']
+        assert not rendered['replacements'] and not rendered['proof'] and 'schema_resolver' not in rendered
+        return
     assert 'source-schema-company.py' not in rendered['files'] and 'greenhouse_board_for' not in rendered['replacements']['apply.py']
     data,calls,_=core_read(tmp_path,changed,'greenhouse')
     assert data['status']=='available' and len(calls)==1

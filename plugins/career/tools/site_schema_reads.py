@@ -11,6 +11,8 @@ import hashlib
 import json
 
 from site_adapters import identifier
+from site_helper_port import BUILTINS, _import_paths
+from site_helper_extensions import _Locals
 
 
 _HASHES = {'apply_lever': {'_Node': '14f85e4603ae1fe83703224e06095bfbf11b3c1376eba8d121666147f52b879d',
@@ -86,13 +88,117 @@ _BOARD_HASHES = dict(greenhouse_board_for=_POLICY_HASHES['greenhouse_board_for']
     norm='03a9ff24d8e13de0e029bdc904d4284112ad4e2c747ca666459a446b02ad2855')
 
 
+def _regex_bindings(tree, selected):
+    """Check the shared regex objects used by this exact detached closure.
+
+    Import aliases use the helper compiler's canonical paths. A module/function
+    escape cannot establish unchanged bindings, including through containers or
+    defaults. Uncalled function bodies are unrelated; active local calls and
+    captures are inspected as AST, never invoked.
+    """
+    members={n.attr for node in selected for n in ast.walk(node)
+             if isinstance(n,ast.Attribute) and isinstance(n.value,ast.Name) and n.value.id=='re'}
+    if not members:return True
+    reserved={'re'}|{n.id for node in selected for n in ast.walk(node) if isinstance(n,ast.Name) and isinstance(n.ctx,ast.Load)}&BUILTINS
+    eager_annotations=not any(isinstance(node,ast.ImportFrom) and node.module=='__future__' and
+        any(alias.name=='annotations' for alias in node.names) for node in tree.body)
+    flags={'I','IGNORECASE','A','ASCII','L','LOCALE','M','MULTILINE','S','DOTALL','X','VERBOSE','U','UNICODE','NOFLAG','T','TEMPLATE','DEBUG'}
+    methods={'compile','sub','subn','search','match','fullmatch','findall','finditer','split','escape'}
+    class Bindings(ast.NodeVisitor):
+        def __init__(self):
+            self.paths={'re':'re'};self.active=set();self.module=True;self.class_scope=False;self.safe=True
+            self.functions={n.name:n for n in tree.body if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef))}
+            def imports(node):
+                if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef,ast.ClassDef)):return
+                self.paths.update(_import_paths(node))
+                for child in ast.iter_child_nodes(node):imports(child)
+            imports(tree)
+            self.parents={child:parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
+        def relevant(self,path):
+            return path=='re' or path and path.startswith('re.')
+        def visit_Import(self,node):
+            canonical=_import_paths(node)
+            for alias in node.names:
+                if alias.name=='*':self.safe=False
+                name=alias.asname or alias.name.split('.')[0]
+                if name in reserved and self.module and not (name=='re' and canonical.get(name)=='re'):self.safe=False
+                if self.class_scope and self.relevant(canonical.get(name)):self.safe=False
+                self.paths.pop(name,None)
+            self.paths.update(canonical)
+        visit_ImportFrom=visit_Import
+        def visit_Name(self,node):
+            if isinstance(node.ctx,(ast.Store,ast.Del)):
+                if node.id in reserved and self.module:self.safe=False
+                self.paths.pop(node.id,None)
+                return
+            path=self.paths.get(node.id)
+            if self.relevant(path):
+                parent=self.parents.get(node)
+                if path=='re':
+                    if not isinstance(parent,ast.Attribute) or parent.value is not node:
+                        self.safe=False;return
+                    if isinstance(parent.ctx,(ast.Store,ast.Del)):
+                        if parent.attr in members or parent.attr not in methods|flags:self.safe=False
+                        return
+                    if parent.attr in flags:return
+                    call=self.parents.get(parent)
+                    if parent.attr not in methods or not isinstance(call,ast.Call) or call.func is not parent:self.safe=False
+                elif path.split('.')[1] not in flags:
+                    if not isinstance(parent,ast.Call) or parent.func is not node:self.safe=False
+            elif node.id in self.functions:
+                self.inspect_function(self.functions[node.id])
+        def visit_FunctionDef(self,node):
+            args=(*node.args.posonlyargs,*node.args.args,*node.args.kwonlyargs,node.args.vararg,node.args.kwarg)
+            for value in [*node.decorator_list,*node.args.defaults,*[v for v in node.args.kw_defaults if v is not None],
+                          *([a.annotation for a in args if a is not None and a.annotation is not None] if eager_annotations else []),
+                          *([node.returns] if eager_annotations and node.returns is not None else [])]:
+                self.visit(value)
+            if node.name in reserved and self.module:self.safe=False
+            self.paths.pop(node.name,None);self.functions[node.name]=node
+        visit_AsyncFunctionDef=visit_FunctionDef
+        def inspect_function(self,node):
+            if id(node) in self.active:return
+            self.active.add(id(node));old=self.paths,self.functions,self.module,self.class_scope
+            locals_=_Locals()
+            for statement in node.body:locals_.visit(statement)
+            args={a.arg for a in (*node.args.posonlyargs,*node.args.args,*node.args.kwonlyargs)}
+            args.update(a.arg for a in (node.args.vararg,node.args.kwarg) if a)
+            self.paths={k:v for k,v in self.paths.items() if k not in locals_.names|args}
+            self.functions=dict(self.functions);self.module=False;self.class_scope=False
+            for statement in node.body:self.visit(statement)
+            self.paths,self.functions,self.module,self.class_scope=old;self.active.remove(id(node))
+        def visit_ClassDef(self,node):
+            for value in [*node.decorator_list,*node.bases,*node.keywords]:self.visit(value)
+            old=self.paths,self.functions,self.module,self.class_scope
+            self.paths=dict(self.paths);self.functions=dict(self.functions);self.module=False;self.class_scope=True
+            for statement in node.body:self.visit(statement)
+            self.paths,self.functions,self.module,self.class_scope=old
+            if node.name in reserved and self.module:self.safe=False
+        def visit_Call(self,node):
+            if isinstance(node.func,ast.Name) and node.func.id in ('globals','locals','vars','eval','exec','__import__'):
+                self.safe=False
+            self.generic_visit(node)
+        def visit_Global(self,node):
+            if set(node.names)&reserved:self.safe=False
+        visit_Nonlocal=visit_Global
+        def visit_If(self,node):
+            if (isinstance(node.test,ast.Compare) and isinstance(node.test.left,ast.Name) and node.test.left.id=='__name__' and
+                    len(node.test.ops)==1 and isinstance(node.test.ops[0],ast.Eq) and
+                    len(node.test.comparators)==1 and isinstance(node.test.comparators[0],ast.Constant) and node.test.comparators[0].value=='__main__'):
+                for statement in node.orelse:self.visit(statement)
+            else:self.generic_visit(node)
+    bindings=Bindings();bindings.visit(tree)
+    return bindings.safe
+
+
 def _board_closure(tree):
     definitions=_definitions(tree)
     selected={name:definitions.get(name) for name in _BOARD_HASHES}
     try:
         if any(node is None or _fingerprint(node)!=_BOARD_HASHES[name] for name,node in selected.items()):return None
     except (ValueError,TypeError):return None
-    watched={'norm','greenhouse_board_for','re','str'}
+    if not _regex_bindings(tree,selected.values()):return None
+    watched={'norm','greenhouse_board_for','str'}
     flags={'I','IGNORECASE','A','ASCII','L','LOCALE','M','MULTILINE','S','DOTALL','X','VERBOSE','U','UNICODE','NOFLAG','T','TEMPLATE','DEBUG'}
     methods={'compile','sub','search','match','fullmatch','findall','finditer','split','escape'}
     for node in tree.body:
@@ -188,6 +294,13 @@ def render_site_reads(source, site):
                 nodes[module, name] = node
     if output['pending']:
         return output
+    for module in _SITES[site]:
+        selected=[node for (owner,_),node in nodes.items() if owner==module]
+        if not _regex_bindings(source.module(module)['tree'],selected):
+            output['pending'].append(dict(site=site,source=module+'.py',definitions=list(_SITES[site][module]),
+                reason='The shared regex bindings used by this schema closure are modified or escape their recognized environment.'))
+    if output['pending']:
+        return output
     core_nodes = {}
     core_ready = site in _CORE
     for module, names in _CORE.get(site, {}).items():
@@ -202,6 +315,8 @@ def render_site_reads(source, site):
                 core_ready = False
             else:
                 core_nodes[module, name] = node
+    core_ready = core_ready and all(_regex_bindings(source.module(module)['tree'],
+        [node for (owner,_),node in core_nodes.items() if owner==module]) for module in _CORE.get(site,{}))
     if core_ready:
         # ashby_prefill also includes fetching and logging. Its recognized merge
         # branch is used here, but the whole helper remains pending for the core.
@@ -231,6 +346,8 @@ def render_site_reads(source, site):
                 policy_ready = False
             else:
                 policy_nodes[module, name] = node
+    policy_ready = policy_ready and all(_regex_bindings(source.module(module)['tree'],
+        [node for (owner,_),node in policy_nodes.items() if owner==module]) for module in _POLICY_SOURCES.get(site,{}))
     policy = dict(_POLICIES[site], definition_key_transform=dict(op='strip-suffix', suffix='[]')) if policy_ready else None
     if policy is not None and site == 'greenhouse' and _fingerprint(policy_nodes['apply', 'greenhouse_prefill']) == _CURRENT_GREENHOUSE_PREFILL:
         policy['prefill'] = dict(policy['prefill'], url='current', fallback='record')
