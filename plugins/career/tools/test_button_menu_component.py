@@ -156,10 +156,18 @@ def test_credential_menu_item_remains_a_personal_stop(reader_program):
 class Component(OpenCLIBrowser):
     def __init__(self,root,program):
         super().__init__({'live_browser_writes':'Enabled'},root=root)
-        self.program=program;self.opened=False;self.value='–Select–';self.calls=[];self.grants=0
-        self.change=None;self.unknown=False;self.after_click=None
+        # Borrowed browser views observe one external page world. Its state
+        # belongs to this transport fixture, not a copied browser lease.
+        self.world=dict(opened=False,value='–Select–',grants=0,change=None,unknown=False,after_click=None)
+        self.program=program;self.calls=[]
         self.state=dict(handle='owned',tab='tab',account='synthetic',site='fixture',context='context',
             origin=core()['url'],choice_url=core()['url'],purpose='application',posting_id='fixture',choice_catalog={})
+    opened=property(lambda self:self.world['opened'],lambda self,value:self.world.__setitem__('opened',value))
+    value=property(lambda self:self.world['value'],lambda self,value:self.world.__setitem__('value',value))
+    grants=property(lambda self:self.world['grants'],lambda self,value:self.world.__setitem__('grants',value))
+    change=property(lambda self:self.world['change'],lambda self,value:self.world.__setitem__('change',value))
+    unknown=property(lambda self:self.world['unknown'],lambda self,value:self.world.__setitem__('unknown',value))
+    after_click=property(lambda self:self.world['after_click'],lambda self,value:self.world.__setitem__('after_click',value))
     def timing(self,name):
         return dict(choice_seconds=2,choice_stable_seconds=0,settle_seconds=2,settle_stable_seconds=0,poll_seconds=.001)[name]
     def authorize_write(self,**kwargs):self.grants+=1

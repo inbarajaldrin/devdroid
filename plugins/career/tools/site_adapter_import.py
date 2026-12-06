@@ -24,7 +24,7 @@ from site_adapter_rewrites import protected_csrf_get
 from site_port_protocol import prepare_port, prepare_browser_port, javascript_knowledge as _javascript_knowledge
 from site_public_search import render_public_search
 from site_schema_reads import render_site_reads
-from site_answer_bindings import render_answer_bindings
+from site_answer_bindings import render_answer_bindings, _module_binding
 from site_binding_proofs import binding_contract,apply_catalog,binding_operable
 from site_material_bindings import render_material_bindings
 from site_material_policy import render_material_policy
@@ -232,6 +232,18 @@ def _page_parts(source, module):
 def _menu_observation(source, module):
     """Compose one reviewed source read closure; this emits observations only."""
     if module != 'bamboohr_page':
+        return None
+    # Admit the complete reviewed source or inert fixture environment before
+    # inspecting one symbol. Later definitions, imports, defaults and captures
+    # can change its live binding without changing that symbol's first AST.
+    admitted={
+        'apply_bamboohr':{'76914eea924fde4a3569ba03d2ef2a53fbc5e147c169fccfac3908657b58ee02',
+                          '17b6f98dd14dc69fcf7aa8cdb86780958f2e456a931d9f8a713809b560334f2e'},
+        'form_page':{'e8578bfe1a2ab6df379f88a855fe7127fc8075a1734353787ea2bd129ab4be1a',
+                     'c5317a1b6204c5e0c17108ea6249a83e2434f1ed4ab62e2943996d048cd1b8fa'},
+        'bamboohr_page':{'3c81fd4c2bd44aecf844959eedd8731ce32108efbd7b940920fb4632975637d0',
+                         'bb49efea7930ca50b228ede814c62f8f24414aecf9140bfb5256e72afb2d1c14'}}
+    if not _module_binding(source,admitted):
         return None
     pins = {
         'BAMBOO_JS':'522bfc74324a89bd4c26b8839cd55c1eee29d9f0e0db8a2d3f47f4e1dc076e20',

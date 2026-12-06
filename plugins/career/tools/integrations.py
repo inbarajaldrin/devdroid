@@ -1192,7 +1192,17 @@ class OpenCLIBrowser:
                 field.get('choice',{}).get('kind')!='button-menu'):
             raise Refused('FIELD_CONTRACT','The button-menu mode cannot be removed from its observed identity.')
         if field.get('choice',{}).get('kind')=='button-menu':
-            return self._inspect_button_menu(field,choose=choose)
+            view,lease=self._lease_view()
+            command=view._command
+            # copy() retains a caller-bound method's old receiver. Retain the
+            # selected command implementation, bound to the captured view.
+            if getattr(command,'__self__',None) is self:
+                view._command=command.__func__.__get__(view,type(view))
+            result=view._inspect_button_menu(field,choose=choose)
+            if not isinstance(self.state,dict) or any(self.state.get(key)!=value for key,value in lease.items()):
+                raise Refused('SURFACE_PARENT_CHANGED','The menu owner changed before its checked cache could be retained.')
+            self.state['choice_catalog']=deepcopy(view.state.get('choice_catalog',{}))
+            return result
         if field.get('choice',{}).get('kind') is not None:
             raise Refused('FIELD_CONTRACT','This native choice mode is unsupported.')
         selector = field['selector']
