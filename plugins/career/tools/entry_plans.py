@@ -243,7 +243,7 @@ def _after(page, profile, progress):
     return saved
 
 
-def plan_entries(page, profile, bindings, *, progress=None):
+def plan_entries(page, profile, bindings, *, progress=None, collection=None):
     """Return version/status/next/progress, or raise a typed ENTRY_PLAN_HOLD.
 
     Each group binding requires observed_complete:true. Fields reference native
@@ -251,6 +251,8 @@ def plan_entries(page, profile, bindings, *, progress=None):
     The only projection is ``transform:{op:'prefix',length:N}`` with evidence.
     Pending-action hashes cover their source array; saved hashes cover one item.
     """
+    if collection is not None:
+        return _plan_collection(page, profile, collection, progress=progress)
     if (not isinstance(page, dict) or not isinstance(profile, dict) or
             not isinstance(page.get('url'), str) or not page['url'] or not page.get('step') or
             page.get('ready') is not True or any(page.get(key) for key in ('busy', 'unreadable', 'unknown', 'blocked', 'challenge', 'signed_out', 'confirmation'))):
@@ -404,3 +406,236 @@ def plan_entries(page, profile, bindings, *, progress=None):
                                    profile_path=group['profile_path'], item_index=entry['item_index'])
                                 for group in bindings['groups'] for entry in group['entries']]
     return dict(version=1, status='ready' if action else 'complete', next=action, progress=dict(version=1, saved=saved))
+
+
+def _collection_field(field):
+    if (personal_control(field) or field.get('human_completed') or field.get('readonly') or field.get('disabled') or field.get('visible') is False or
+            field.get('type') not in ('text', 'textarea', 'url') or field.get('write') != {'command':'fill'} or
+            field.get('compare') != {'mode':'exact'} or not isinstance(field.get('value'), str)):
+        _hold('The scalar collection needs a writable native text field with exact readback.')
+
+
+def _collection_after(page, profile, progress, stamp):
+    """Repeated effects use the existing postcondition; scalar effects own no group."""
+    action = progress.get('after')
+    if action is None:
+        return
+    if not isinstance(action, dict) or action.get('collection_digest') != stamp:
+        _hold('The pending collection source or effective person values changed.')
+    if action.get('group_selector') is not None:
+        if action.get('action') not in ('fill', 'add'):
+            _hold('Collections do not invent an entry Save.')
+        _after(page, profile, progress)
+        if action['action'] == 'add':
+            previous = next(group for group in action['before']['repeaters'] if group['selector'] == action['group_selector'])
+            current = next(group for group in page['repeaters'] if group['selector'] == action['group_selector'])
+            old = {entry['selector'] for entry in previous['entries']}
+            entry = next(entry for entry in current['entries'] if entry['selector'] not in old)
+            if any(field.get('value') != '' for field in page['fields'] if field['selector'] in entry['field_selectors']):
+                _hold('An added scalar row was not blank; do not repeat Add or overwrite its value.')
+        return
+    if action.get('action') != 'fill':
+        _hold('A standalone collection binding only supports a native fill.')
+    if _digest(profile_node(profile, _path(action.get('profile_path')))) != action.get('profile_digest'):
+        _hold('The pending scalar source changed.')
+    before = action.get('before')
+    if not isinstance(before, dict) or any(before.get(key) != page.get(key) for key in ('url','step','repeaters')):
+        _hold('The standalone binding left its captured observation.')
+    old, actual = _unique(before.get('fields'), 'selector'), _unique(page.get('fields'), 'selector')
+    expected = action.get('field', {})
+    selector = expected.get('selector')
+    if set(old) != set(actual) or old.get(selector) != expected or _snapshot(page) == before:
+        _hold('The pending scalar fill has no fresh exact observation; do not replay it.')
+    if any(actual[key] != value for key, value in old.items() if key != selector):
+        _hold('The standalone fill changed an outside field.')
+    field = actual[selector]
+    if ({key:value for key,value in field.items() if key != 'value'} !=
+            {key:value for key,value in expected.items() if key != 'value'} or
+            not _same(field.get('value'), action.get('value'), field)):
+        _hold('The pending scalar fill has no exact native readback.')
+
+
+def _plan_collection(page, profile, collection, *, progress):
+    """Ordered scalar facts and complete physical rows; no profile-array fabrication.
+
+    This is collection-only coverage. Source DATA chooses field associations;
+    caller-owned progress retains one pending effect, never browser authority.
+    """
+    from field_policy import credential_control
+    if (not isinstance(page, dict) or not isinstance(profile, dict) or
+            not isinstance(page.get('url'), str) or not page['url'] or not page.get('step') or
+            page.get('ready') is not True or any(page.get(key) for key in (
+                'busy','unreadable','unknown','blocked','challenge','signed_out','confirmation'))):
+        _hold('A settled, fully readable collection observation is required.')
+    if (not isinstance(collection, dict) or type(collection.get('version')) is not int or collection['version'] != 1 or
+            collection.get('kind') != 'ordered-scalars' or collection.get('holds') != [] or
+            type(collection.get('eligible')) is not bool or not isinstance(collection.get('evidence'), dict) or
+            not isinstance(collection['evidence'].get('inline'),str) or not collection['evidence']['inline'].strip()):
+        _hold('The collection needs source-bound DATA with no unresolved observations.')
+    fields = _unique(page.get('fields'), 'selector')
+    _unique(list(fields.values()), 'name')
+    groups = _unique(page.get('repeaters'), 'selector')
+    _unique(list(groups.values()), 'name')
+    safety = page.get('safety_fields', list(fields.values()))
+    if not isinstance(safety, list) or any(not isinstance(f, dict) or credential_control(f) for f in [*fields.values(), *safety]):
+        _hold('Authentication controls remain a stop for scalar collections.')
+    sources = _unique(collection.get('sources'), 'id')
+    references = set()
+    for source in sources.values():
+        ref = _path(source.get('source_ref'))
+        if ref in references or not isinstance(source.get('meta'), dict) or not isinstance(source.get('label'), str):
+            _hold('Semantic sources require distinct original paths and known metadata.')
+        references.add(ref)
+        if source['meta'].get('confirm') or source.get('value') == 'Ask me every time':
+            _hold('Resolve the explicit person confirmation or reserved answer before allocation.')
+        if source.get('value') is not None and not isinstance(source['value'], str):
+            _hold('The source projection must provide scalar text or explicit absence.')
+    dedicated = _unique(collection.get('dedicated'), 'selector')
+    for selector, binding in dedicated.items():
+        if selector not in fields or not isinstance(binding.get('source_id'),str) or binding['source_id'] not in sources:
+            _hold('A dedicated binding has no exact native field or semantic source.')
+        _collection_field(fields[selector])
+    if len({item['source_id'] for item in dedicated.values()}) != len(dedicated):
+        _hold('A semantic source has multiple dedicated fields.')
+    rows = _unique(collection.get('rows'), 'selector')
+    targets = _unique(collection.get('groups'), 'selector')
+    if set(dedicated) & set(rows) or len(targets) > 1:
+        _hold('Dedicated and repeated ownership must be distinct and unambiguous.')
+    occupied = set()
+    for selector, target in targets.items():
+        group = groups.get(selector)
+        if (not group or target.get('observed_complete') is not True or group.get('observed_complete') is not True or
+                group.get('collapsed') or group.get('unreadable') or
+                target.get('completion') != {'mode':'inline','evidence':collection['evidence']['inline']}):
+            _hold('The complete collection group needs source-proven inline completion.')
+        entries = _unique(group.get('entries'), 'selector')
+        _unique(list(entries.values()), 'name')
+        if not entries and any(source.get('value') for source in sources.values()):
+            _hold('Zero-entry Add is not supported by the existing repeater contract.')
+        for entry_selector, entry in entries.items():
+            owned = entry.get('field_selectors')
+            if (not isinstance(owned,list) or len(owned) != 1 or not isinstance(owned[0],str) or
+                    'save_control' not in entry or entry['save_control'] is not None):
+                _hold('Each inline scalar row needs one fully owned field and an observed null Save.')
+            field_selector = owned[0]
+            row = rows.get(field_selector)
+            if (not row or field_selector in occupied or field_selector not in fields or
+                    row.get('entry_selector') != entry_selector or row.get('group_selector') != selector):
+                _hold('Every physical row, including preserved rows, needs exact field ownership.')
+            _collection_field(fields[field_selector])
+            occupied.add(field_selector)
+    if occupied != set(rows):
+        _hold('An observed scalar row has no complete native group binding.')
+    stamp = _digest(dict(sources=list(sources.values()), evidence=collection['evidence'],
+                         raw={ref:profile_node(profile,ref) for ref in references}, dedicated=collection['dedicated']))
+    if progress is None:
+        progress = dict(version=1, saved=[], collection={'digest':stamp,'known':[]})
+    state = progress.get('collection') if isinstance(progress,dict) else None
+    if (not isinstance(progress,dict) or progress.get('version') != 1 or progress.get('saved') != [] or not isinstance(state,dict) or
+            state.get('digest') != stamp or not isinstance(state.get('known'),list)):
+        _hold('The collection facts or effective person values changed; retain the prior progress.')
+    pending = progress.get('after')
+    if pending is not None:
+        source = sources.get(pending['source_id']) if isinstance(pending,dict) and isinstance(pending.get('source_id'),str) else None
+        if (not source or pending.get('profile_path') != source['source_ref'] or pending.get('profile_key') != source['source_ref'] or
+                pending.get('action') == 'fill' and pending.get('value') != source['value']):
+            _hold('The pending effect lost its exact semantic source binding.')
+        if not isinstance(pending.get('field',{}),dict):
+            _hold('The pending scalar fill needs its actual field binding.')
+        if pending.get('group_selector') is not None and not isinstance(pending['group_selector'],str):
+            _hold('The pending group identity is malformed.')
+        selector = pending.get('field',{}).get('selector')
+        if pending.get('group_selector') is None:
+            if dedicated.get(selector,{}).get('source_id') != source['id']:
+                _hold('The pending scalar field is not its dedicated source binding.')
+        elif pending.get('group_selector') not in targets:
+            _hold('The pending effect lost its collection group.')
+        elif pending.get('action') == 'fill' and rows.get(selector,{}).get('entry_selector') != pending.get('entry_selector'):
+            _hold('The pending fill lost its exact entry identity.')
+    _collection_after(page, profile, progress, stamp)
+    known = deepcopy(state['known'])
+    for binding in known:
+        if (not isinstance(binding,dict) or not isinstance(binding.get('source_id'),str) or binding['source_id'] not in sources or
+                not isinstance(binding.get('selector'),str) or binding['selector'] not in fields or
+                binding.get('value') != sources[binding['source_id']]['value'] or
+                fields[binding['selector']].get('value') != binding['value']):
+            _hold('A retained semantic association lost its exact source or native value.')
+        selector = binding['selector']
+        if selector not in dedicated and selector not in rows:
+            _hold('A retained association lost physical ownership.')
+        if selector in dedicated and dedicated[selector]['source_id'] != binding['source_id']:
+            _hold('A retained dedicated source was rebound.')
+        if binding.get('owner') != rows.get(selector):
+            _hold('A retained association changed its exact physical entry identity.')
+    if len({binding['source_id'] for binding in known}) != len(known):
+        _hold('Retained semantic identities are ambiguous.')
+    if pending and pending.get('action') == 'fill':
+        source_id = pending.get('source_id')
+        selector = pending.get('field',{}).get('selector')
+        if source_id not in sources or selector not in fields or fields[selector]['value'] != sources[source_id]['value']:
+            _hold('The verified pending fill no longer matches its semantic source.')
+        if any(binding['source_id'] == source_id for binding in known):
+            _hold('A pending fill cannot replay a retained semantic association.')
+        known.append(dict(source_id=source_id,selector=selector,value=sources[source_id]['value'],
+                          method='filled',owner=deepcopy(rows.get(selector))))
+    associations = list(known)
+    omitted = [source['id'] for source in sources.values() if not source.get('value')]
+    def finish(action=None, reason=None):
+        retained = {binding['selector'] for binding in associations}
+        return dict(version=1, status='ready' if action else 'noop' if reason else 'complete', next=action,
+            reason=reason, progress=dict(version=1,saved=[],collection={'digest':stamp,'known':associations}),
+            coverage=dict(scope='collection-only',associations=deepcopy(associations),
+                          preserved=[selector for selector in [*dedicated,*rows] if selector not in retained], omitted=omitted))
+    def action(source, field=None, row=None, group=None):
+        ref = source['source_ref']
+        result = dict(action='fill' if field else 'add', profile_path=ref, profile_key=ref,
+            profile_digest=_digest(profile_node(profile,ref)), source_id=source['id'], collection_digest=stamp,
+            group_selector=group['selector'] if group else None, before=_snapshot(page))
+        if field:
+            result.update(field=deepcopy(field),value=source['value'])
+        if row:
+            result['entry_selector']=row['entry_selector']
+        if group:
+            result['group_name']=group['name']
+        return result
+    for selector, binding in dedicated.items():
+        source = sources[binding['source_id']]
+        if not source.get('value') or any(item['source_id']==source['id'] for item in associations):
+            continue
+        field = fields[selector]
+        if field['value']:
+            _hold('Populated dedicated fields require explicit source write-policy integration.')
+        return finish(action(source,field=field))
+    dedicated_ids = {binding['source_id'] for binding in dedicated.values()}
+    if not any(source.get('value') for source in sources.values()):
+        return finish(reason='no-desired-values')
+    remaining = [source for source in sources.values() if source['id'] not in dedicated_ids and source.get('value')]
+    if remaining and not collection['eligible']:
+        return finish(reason='section-absent')
+    for source in remaining:
+        if any(binding['source_id']==source['id'] for binding in associations):
+            continue
+        matching = [selector for selector in rows if fields[selector]['value'] == source['value']]
+        if len(matching) > 1:
+            _hold('Exact reuse proves presence but cannot choose a unique physical association.')
+        if matching:
+            associations.append(dict(source_id=source['id'],selector=matching[0],value=source['value'],
+                                     method='already-set',owner=deepcopy(rows[matching[0]])))
+            continue
+        empty = next((selector for selector in rows if not fields[selector]['value']),None)
+        if empty is not None:
+            row=rows[empty]
+            return finish(action(source,field=fields[empty],row=row,group=groups[row['group_selector']]))
+        if len(targets) != 1:
+            _hold('Missing values require one observed nonempty collection group.')
+        target = next(iter(targets.values()))
+        group = groups[target['selector']]
+        control = group.get('add_control')
+        _control(control,enabled=True)
+        if not target.get('add_selector') or target['add_selector'] != control['selector']:
+            _hold('The first source-matching Add is not the exact observed group control.')
+        # This slice does not close an option list before Add.
+        if collection.get('list_state') != 'closed' or page.get('open_surfaces') or page.get('open_options'):
+            _hold('Open-list closure is not part of this collection contract.')
+        return finish(action(source,group=group))
+    return finish()

@@ -455,3 +455,171 @@ def render_entry_bindings(source, site):
     if expected is not None:
         result['entry_resolver']['expected_steps']=expected
     return result
+
+
+# Whole parsed environments bind the inert fixture and reviewed e413 source.
+# Browser functions are evidence only; only pval -> pget -> pnode is emitted.
+_LINK_MODULES = {
+    'apply_workday': {'0c21305cbbc1aeacae4d9340b73b20804a485869f11c769e203e540a53e1fad1',
+                      '839d9277d8fad8e2a0edb24a8397449f0c110de748a7080e99672dfd89543d18'},
+    'apply': {'bda2b683b104d8d4015df46509d3abe9b260f12a9e8bd60ef2470387bf61b753',
+              'bd7ba8615ec45ce5bb1f3b5c20111322e3808d2b1835ab5e2f67b9b35dc18eb7'},
+    'workday_page': {'d72f25bb492c0000c9d3bb791c13001fa9c3943a9b53acbd3df7657bb4d0cd52',
+                     '55b53a5fd26972e7b7f34cbc2e5a9e028473ebb1c4d9cd531fbdf8b95f17d64c'},
+}
+
+_LINK_RUNNER = r'''
+def resolve_links(context, arguments):
+    from copy import deepcopy
+    profile, page = context.get('profile'), arguments.get('page')
+    effective = context.get('effective', {})
+    if not isinstance(profile, dict) or not isinstance(page, dict) or not isinstance(effective, dict):
+        raise ContextError('Explicit profile, page and effective-value objects required')
+    if set(effective) - set(POLICY['paths']):
+        raise ContextError('Effective values must retain original source paths')
+    selected = deepcopy(profile)
+    for path, value in effective.items():
+        parent, name = path.split('.')
+        if not isinstance(selected.get(parent, {}), dict):
+            raise ContextError('The source profile parent must be an object')
+        selected.setdefault(parent, {})[name] = value
+    sources = []
+    for label, path in zip(POLICY['order'], POLICY['paths']):
+        value, meta = pval(selected, path)
+        sources.append(dict(id=label.lower(), label=label, source_ref=path, value=value, meta=meta))
+    fields, rows, groups = page.get('fields'), page.get('site_fields'), page.get('repeaters')
+    adds = arguments.get('adds')
+    if (any(not isinstance(value, list) for value in (fields, rows, groups, adds)) or
+            any(not isinstance(row, dict) for row in fields + rows + groups) or
+            any(not isinstance(add, dict) or not isinstance(add.get('ctx'), str) or
+                not isinstance(add.get('ref'), dict) for add in adds)):
+        raise ContextError('Complete current native/source inventories and observed Add data required')
+    result = dict(version=1, kind='ordered-scalars', sources=sources, dedicated=[], rows=[], groups=[],
+                  eligible=False, holds=[], evidence=EVIDENCE,
+                  list_state=('open' if arguments['options']['options'] else 'closed')
+                    if isinstance(arguments.get('options'),dict) and isinstance(arguments['options'].get('options'),list) else 'unknown')
+    def hold(reason):
+        result['holds'].append(dict(code='ADAPTER_LINK_OBSERVATION', reason=reason))
+    def native(row):
+        selector = ref_selector((row.get('refs') or {}).get('input'))
+        matches = [field for field in fields if field.get('selector') == selector] if isinstance(selector,str) else []
+        if len(matches) != 1:
+            hold('Link input needs a unique document-root native reference; nth/root guesses are unsupported')
+            return None
+        if not isinstance(row.get('value'),str) or row['value'] != matches[0].get('value') or row.get('visible') is False:
+            hold('Source FIELD value and native readback must agree in the same current observation')
+            return None
+        return selector
+    dedicated = [row for row in rows if row.get('aid') == POLICY['dedicated_aid']]
+    if len(dedicated) > 1:
+        hold('Multiple dedicated fields are outside this bounded contract')
+    elif dedicated:
+        selector = native(dedicated[0])
+        if selector is not None:
+            result['dedicated'].append(dict(source_id=POLICY['order'][0].lower(), selector=selector))
+    for row in rows:
+        if row.get('aid') not in POLICY['url_aids']:
+            continue
+        selector = native(row)
+        if selector is None:
+            continue
+        owners = [(group, entry) for group in groups for entry in group.get('entries', [])
+                  if selector in entry.get('field_selectors', [])]
+        if len(owners) != 1:
+            hold('Every URL row needs exact observed repeater ownership')
+            continue
+        group, entry = owners[0]
+        result['rows'].append(dict(selector=selector, group_selector=group.get('selector'),
+                                   entry_selector=entry.get('selector')))
+    eligible_adds = [add for add in adds if any(word in add['ctx'] for word in POLICY['entry_contexts'])]
+    result['eligible'] = bool(result['rows'] or eligible_adds)
+    matching_adds = [add for add in adds if any(word in add['ctx'] for word in POLICY['add_contexts'])]
+    chosen = ref_selector(matching_adds[0]['ref']) if matching_adds else None
+    targets = {row['group_selector'] for row in result['rows']}
+    if chosen is not None and result['eligible']:
+        targets.update(group.get('selector') for group in groups
+                       if (group.get('add_control') or {}).get('selector') == chosen)
+    if len(targets) > 1:
+        hold('This bounded projection requires one exact URL group')
+    for selector in targets:
+        matches = [group for group in groups if group.get('selector') == selector]
+        if len(matches) != 1:
+            hold('The URL group is ambiguous')
+            continue
+        group = matches[0]
+        result['groups'].append(dict(selector=selector, observed_complete=group.get('observed_complete'),
+            completion=dict(mode='inline', evidence=EVIDENCE['inline']),
+            add_selector=chosen if (group.get('add_control') or {}).get('selector') == chosen else None))
+    if result['holds']:
+        return result
+    return result
+
+
+def run_links(payload):
+    if payload.get('operation', 'resolve-links') != 'resolve-links':
+        error = ValueError('Unknown link operation'); error.code='ADAPTER_OPERATION'; raise error
+    return resolve_links(payload['context'], payload['arguments'])
+
+if __name__ == '__main__':
+    import sys
+    try:
+        print(json.dumps({'ok':True,'data':run_links(json.load(sys.stdin))}, ensure_ascii=False))
+    except Exception as error:
+        print(json.dumps({'ok':False,'code':getattr(error,'code','ADAPTER_LINK_FAILED'),
+                          'error':str(error) if getattr(error,'code',None) else 'Link snapshot could not be resolved'}))
+        raise SystemExit(2)
+'''
+
+
+def render_link_bindings(source, site):
+    """Opt-in public DATA projection; never installs a Workflow consumer."""
+    result = dict(files={}, command=None, proof=[], replacements={}, pending=[])
+    if site != 'workday':
+        return result
+    from site_adapter_import import Source
+    from site_answer_bindings import _module_binding, _verify
+    from site_helper_extensions import _Expansion
+    from site_helper_port import stdlib_shadowed
+    # A supplied Source may have cached ASTs. Bind the actual current files.
+    source = Source(Path(getattr(source, 'root', source)), expected=getattr(source, 'expected', None))
+    binding = _module_binding(source, _LINK_MODULES)
+    if binding is None or any(stdlib_shadowed(source.root, source.module(name)['tree'], implicit=('json','sys','copy'))
+                              for name in _LINK_MODULES):
+        result['pending'] = [dict(source='apply_workday.py', symbol='fill_links', reason='Unrecognized current source closure or shadowed standard library')]
+        return result
+    function = next(n for n in source.module('apply_workday')['tree'].body
+                    if isinstance(n, ast.FunctionDef) and n.name == 'fill_links')
+    first = function.body[1].value
+    order = source.value('apply_workday', first.generators[0].iter)
+    prefix = first.elt.elts[1].value.args[1].values[0].value
+    url_aids = next(source.value('apply_workday', n.value) for n in function.body if isinstance(n, ast.Assign)
+                    and any(isinstance(t, ast.Name) and t.id == 'url_aids' for t in n.targets))
+    dedicated = next(n.comparators[0].value for n in ast.walk(function) if isinstance(n, ast.Compare)
+                     and isinstance(n.comparators[0], ast.Constant) and n.comparators[0].value == 'formField-linkedInAccount')
+    contexts = [n.left.value for n in ast.walk(function) if isinstance(n, ast.Compare)
+                and isinstance(n.left, ast.Constant) and isinstance(n.left.value, str) and
+                isinstance(n.ops[0], ast.In) and isinstance(n.comparators[0], ast.Subscript) and
+                ast.unparse(n.comparators[0]) == "a['ctx']"]
+    add = next(n for n in ast.walk(function) if isinstance(n, ast.Call) and ast.unparse(n.func) == 'WP.add_block')
+    policy = dict(order=order, paths=[prefix + label.lower() for label in order], dedicated_aid=dedicated,
+                  url_aids=url_aids, entry_contexts=contexts, add_contexts=source.value('apply_workday', add.args[1]))
+    expansion = _Expansion(source, 'apply_workday')
+    expansion.reference('apply_workday', 'pval')
+    tree = ast.fix_missing_locations(ast.Module(body=[*expansion.imports.values(), *expansion.constants.values(),
+        *[node for node in expansion.functions.values() if node is not None]], type_ignores=[]))
+    _verify(tree, expansion)
+    sha = hashlib.sha256(ast.unparse(function).encode()).hexdigest()
+    evidence = dict(source='apply_workday.py', symbol='fill_links', source_sha256=sha, modules=binding,
+                    inline='fill_links closure sha256:' + sha + '; set_text/Add with no entry Save; require full native readback')
+    code = ('from __future__ import annotations\nimport json\n' + ast.unparse(tree) +
+            '\nPOLICY = ' + repr(policy) + '\nEVIDENCE = ' + repr(evidence) + '\n' +
+            RUNNER.split('def resolve_entries(', 1)[0] + _LINK_RUNNER)
+    # The same public command transport; only its data operation/file names differ.
+    command = _command(site).replace('entry-bindings', 'link-bindings').replace('resolve-entries', 'resolve-links')
+    if _module_binding(Source(source.root, expected=source.expected), _LINK_MODULES) != binding:
+        raise Refused('ADAPTER_SOURCE_CHANGED', 'The link source changed during its data projection build.')
+    result.update(files={'link-bindings.py':code, 'link-bindings.js':command},
+        command=dict(name='link-bindings', site=site, browser=False, transport='public',
+                     help='Project observed ordered scalar links; data only, no Workflow dispatch.'),
+        policy=policy, proof=[dict(evidence, status='verified', subset='ordered scalar DATA only; no native/whole-helper retirement')])
+    return result

@@ -1,0 +1,50 @@
+# INERT SOURCE DATA. Never import or execute this module.
+import apply as A
+import workday_page as WP
+
+def pval(profile: dict, key: str):
+    return A.pget(profile, key)
+
+def make_row(step, label, widget, required, value, source, ok, note, field_key=None, profile_key=None, profile_value=None, confirm=False, rule=None, question=False, confirm_via=None, wanted=None) -> dict:
+    if ok:
+        status = 'filled'
+    elif ok is None:
+        status = f'left blank — {NEEDS_USER} ({note})' if required else f'left blank — optional ({note})'
+    else:
+        status = f'fill failed — {NEEDS_USER}: {note}' if required else f'left blank — optional (fill failed: {note})'
+    row = {'label': label, 'type': widget, 'required': bool(required), 'field_key': field_key, 'section': step, 'step': step, 'value': value if ok else None, 'wanted': wanted if wanted is not None else value, 'source': source, 'how': widget, 'status': status, 'verified': bool(ok), 'confirm': bool(confirm), 'note': note, 'profile_key': profile_key, 'question': bool(question), 'options': []}
+    if profile_key:
+        row['profile_value'] = profile_value
+    if rule:
+        row['rule'] = {'match': rule['match'], 'answer': rule['answer'], 'confirm': rule['confirm']}
+    if confirm_via:
+        row['confirm_via'] = confirm_via
+    return row
+
+def fill_links(p: WP.Page, ctx: dict, step: str) -> list[dict]:
+    rows = []
+    links = [(n, pval(ctx['profile'], f'contact.{n.lower()}')[0]) for n in ('LinkedIn', 'GitHub', 'Website')]
+    links = [(n, u) for n, u in links if u]
+    li = next((f for f in p.fields() if f['aid'] == 'formField-linkedInAccount'), None)
+    if li and links and (links[0][0] == 'LinkedIn'):
+        ok, note = WP.set_text(p, li, links[0][1])
+        rows.append(make_row(step, 'LinkedIn', 'text', li['required'], links[0][1] if ok else None, 'profile: contact.linkedin', ok, note, field_key='formField-linkedInAccount', profile_key='contact.linkedin', profile_value=links[0][1]))
+        links = links[1:]
+    url_aids = ('formField-websiteAddress', 'formField-websiteUrl', 'formField-url')
+    if not links or not (any((f['aid'] in url_aids for f in p.fields())) or any(('website' in a['ctx'] or 'link' in a['ctx'] for a in p.adds()))):
+        return rows
+    for name, url in links:
+        fs = [f for f in p.fields() if f['aid'] in url_aids]
+        if any((f['value'] == url for f in fs)):
+            rows.append(make_row(step, name, 'text', False, url, f'profile: contact.{name.lower()}', True, 'already set', profile_key=f'contact.{name.lower()}', profile_value=url))
+            continue
+        empty = next((f for f in fs if not f['value']), None)
+        if empty is None:
+            ok, why = WP.add_block(p, ['website', 'link', 'social'])
+            if not ok or not p.poll(lambda n=len(fs): len([f for f in p.fields() if f['aid'] in url_aids]) > n or None, timeout=10):
+                rows.append(make_row(step, name, 'text', False, None, f'profile: contact.{name.lower()}', False, f'no URL field after Add ({why})' if ok else why))
+                continue
+            empty = [f for f in p.fields() if f['aid'] in url_aids][-1]
+        ok, note = WP.set_text(p, empty, url)
+        rows.append(make_row(step, name, 'text', empty['required'], url if ok else None, f'profile: contact.{name.lower()}', ok, note, field_key=f'{empty['aid']}#{empty['aidNth']}', profile_key=f'contact.{name.lower()}', profile_value=url))
+    return rows

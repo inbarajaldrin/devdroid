@@ -1,0 +1,201 @@
+{
+  "source_cache": "existing e413/43 snapshot; inert targeted fixtures, never import these modules",
+  "modules": {
+    "apply_workday": {
+      "source_raw_sha256": "3978446a595ec1a96527c910d56b3a27adfe0a51765b57dea0bb2dbc56fdd092",
+      "fixture_raw_sha256": "d534ccc2e274cda9dcc3a50021358f7cc6c12fc097389e8c159f1ba87d43af92",
+      "source_symbols": [
+        {
+          "symbol": "fill_links",
+          "line": 863,
+          "end_line": 893,
+          "ast_unparse_sha256": "264ffcd1307959ea2d81682c262b5f08632cbbcf5c9a08f82bb3f6434861f482"
+        },
+        {
+          "symbol": "pval",
+          "line": 335,
+          "end_line": 336,
+          "ast_unparse_sha256": "25bdd027c11d392b6ea0435d97fc727aa74faef86851821d3d4788b333ff640e"
+        },
+        {
+          "symbol": "make_row",
+          "line": 499,
+          "end_line": 517,
+          "ast_unparse_sha256": "aa45d83b0e4fca6bdf721ec22aa78dab8675591305688b91c51d967d8d974a00"
+        },
+        {
+          "symbol": "fill_my_experience",
+          "line": 741,
+          "end_line": 844,
+          "ast_unparse_sha256": "1e7ab6bbf8c82314fec0a362d0763a94bae5662429b86816510895964d93a1fc"
+        }
+      ],
+      "source_javascript_literals": []
+    },
+    "apply": {
+      "source_raw_sha256": "4e0e5d54b3688b2389f44927ec507aa6a6c94b9efca6d1f973477158ebf8fb55",
+      "fixture_raw_sha256": "976e7e17c9e18dc45f9cc6df53373852596400a2b2bd1d7bf7a0706292537e5c",
+      "source_symbols": [
+        {
+          "symbol": "pget",
+          "line": 318,
+          "end_line": 327,
+          "ast_unparse_sha256": "d612f901e752d7d6c9ff32e5c7d5275e13aee3aa0fd485f8f9886c1245242c34"
+        },
+        {
+          "symbol": "pnode",
+          "line": 301,
+          "end_line": 315,
+          "ast_unparse_sha256": "ff9c1b65f8d4f088a24489f3248a93eb40faee0185ef112f06aea5d0000dad38"
+        },
+        {
+          "symbol": "resolve_key",
+          "line": 596,
+          "end_line": 641,
+          "ast_unparse_sha256": "1534e1ca50e33a3a38c7d52049b35a58c25ba69df855877b24a9d45eb5533c2f"
+        },
+        {
+          "symbol": "is_submit_control",
+          "line": 886,
+          "end_line": 907,
+          "ast_unparse_sha256": "0f5d4823e0061200219c769e834a784bf7864812f6f9304dab6dd1e008377858"
+        }
+      ],
+      "source_javascript_literals": []
+    },
+    "workday_page": {
+      "source_raw_sha256": "3e9f5c353bec7b10b6236cf952ebd0823af300ebf0e8f31deb089209d8976f6c",
+      "fixture_raw_sha256": "11882ca77bdab600d991e935c9dd9086f0286a3c1a911388661f58306ef4ee72",
+      "source_symbols": [
+        {
+          "symbol": "guarded",
+          "line": 418,
+          "end_line": 427,
+          "ast_unparse_sha256": "aff7c83c4b20239319f5a6f7d369853ab3f961c44e974999e6cc9314668f1892"
+        },
+        {
+          "symbol": "set_text",
+          "line": 435,
+          "end_line": 445,
+          "ast_unparse_sha256": "468997fb0fce7241dd8c727f11acb5b500cdeb6c6a301c401b97d5973e0ac1ab"
+        },
+        {
+          "symbol": "add_block",
+          "line": 735,
+          "end_line": 743,
+          "ast_unparse_sha256": "55dd0b05c4c1246d002f39a482b3525cfaf000f439283e53c72d0f0a05d1c5e2"
+        },
+        {
+          "symbol": "js",
+          "line": 268,
+          "end_line": 270,
+          "ast_unparse_sha256": "166a1eb9fb6d11ccb11573aec6396b68cadf3e45e5a708e2fde6ff0cb38e9a48"
+        },
+        {
+          "symbol": "Page.ev",
+          "line": 295,
+          "end_line": 302,
+          "ast_unparse_sha256": "b481d2652bf6ec26b155491a38b897be433ae59090b0ebddc03e26b204d8ee0c"
+        },
+        {
+          "symbol": "Page.fields",
+          "line": 307,
+          "end_line": 308,
+          "ast_unparse_sha256": "63752efafa26542dfd33fa15d08bf19a556931ca9dcce2cc32f36047512ed0c9"
+        },
+        {
+          "symbol": "Page.adds",
+          "line": 316,
+          "end_line": 317,
+          "ast_unparse_sha256": "1fd4eb560085869a8e4f40f3284d3fa981a1a7623eb90b21c064dda79dc284f8"
+        },
+        {
+          "symbol": "Page.read",
+          "line": 310,
+          "end_line": 311,
+          "ast_unparse_sha256": "93ac93ddd017798c0bbb45f288896c590660ff98692495c6e8f0dc996e360557"
+        },
+        {
+          "symbol": "Page.poll",
+          "line": 389,
+          "end_line": 398,
+          "ast_unparse_sha256": "c7880f9b64c70a582e807a068bab95f1c43dd2ac822b886ea708f6aad9f95491"
+        },
+        {
+          "symbol": "Page.close_lists",
+          "line": 400,
+          "end_line": 412,
+          "ast_unparse_sha256": "83678d2a7c3d846a05fe6baa12a4f13abdd5af437bc0765e8f67d3209019e1de"
+        },
+        {
+          "symbol": "Page.fill",
+          "line": 356,
+          "end_line": 359,
+          "ast_unparse_sha256": "955cf144b3e013403304db71bd6eb5a0ae4e5f511c7848d5028094804e679be2"
+        },
+        {
+          "symbol": "Page.click",
+          "line": 347,
+          "end_line": 354,
+          "ast_unparse_sha256": "35f64fe8e038793515a2bd47bdd7ce458fbe42a69f8a31da6b1882fe53affeb9"
+        },
+        {
+          "symbol": "Page.keys",
+          "line": 365,
+          "end_line": 369,
+          "ast_unparse_sha256": "b6acd93a3a6e9bdf467f14f812dd662baa402843c7817d494778b0092d569ed7"
+        },
+        {
+          "symbol": "Page.guard",
+          "line": 335,
+          "end_line": 345,
+          "ast_unparse_sha256": "affe18136fe5905f6176762c3635ac905b5ca51cf70966613ed1a1625c29429e"
+        },
+        {
+          "symbol": "Page._target",
+          "line": 332,
+          "end_line": 333,
+          "ast_unparse_sha256": "3b266c2c6c3c376364637878b3d236088b5bf72bd70dc58f7e8c799fd48a7e23"
+        },
+        {
+          "symbol": "Page._run",
+          "line": 326,
+          "end_line": 330,
+          "ast_unparse_sha256": "a58f2b237ac4c758c525c45750e6a0a306846bdb022b0fc28050a0d183fa7d41"
+        }
+      ],
+      "source_javascript_literals": [
+        {
+          "name": "PRELUDE",
+          "line": 69,
+          "utf8_sha256": "e55e5bddc452a8016e991155a3a1b24520de9adf260a33e00afd4f53102e506e"
+        },
+        {
+          "name": "FIELDS",
+          "line": 198,
+          "utf8_sha256": "8d8f9f783c37fb155f67a7ebd8e6a0e255a5c587d742d364a1dbabc1d1f3d226"
+        },
+        {
+          "name": "READ",
+          "line": 207,
+          "utf8_sha256": "393acfef00d31f0c97beb85102d8fd74c96b597683652d1ecd39c93d7e6c4d5d"
+        },
+        {
+          "name": "OPTIONS",
+          "line": 225,
+          "utf8_sha256": "97952da87d9dfa36e6acc9a8f1045008acc0ae9caef62e724765b296c4aa4ccf"
+        },
+        {
+          "name": "ADDS",
+          "line": 245,
+          "utf8_sha256": "bc9175d92ca5cb2a0ea3b01e52df647e24b8e927b82c2bb9bf6e487ad62497f1"
+        },
+        {
+          "name": "HEADING",
+          "line": 261,
+          "utf8_sha256": "96c71258e4434698016efb9ce741cd75f906fbf12b5c3cfafef1c1bb1ecb9626"
+        }
+      ]
+    }
+  }
+}
