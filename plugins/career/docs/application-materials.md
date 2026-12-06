@@ -17,3 +17,27 @@ career.py --home WORKSPACE prepare-materials POSTING_ID --roles resume portfolio
 The authenticated HTTP equivalent is `POST /postings/POSTING_ID/prepare-materials` with `{"roles":["resume","portfolio"]}`. Both use saved choices. File preparation creates no submission request or browser action.
 
 `settings.application_materials` optionally declares per-role `{mode:"ready",source:PATH}` or `{mode:"generate",source:TEXT_PATH,recipe:NAME,instructions:TEXT}`. Its `recipes` object pins an absolute executable, static dependency hashes, an argv list containing `{source}` and `{output}`, a bounded timeout and a PDF output filename. The module's docstring documents the complete recipe and configurable source-policy schema. Model output is document text, never a generated command.
+
+An explicitly installed source selector can supply an existing resume or portfolio
+with `{mode:"source-policy",inputs:{...}}`. The inputs are the selector's explicit
+`resume_arg`, `generic` and `resume` data; no host path defaults are added.
+`settings.application_materials.source_policy` must contain the complete reviewed
+[source descriptor and private binding](source-materials.md). A converter proposal
+alone does not activate it. Rewriting and conversion still use the chosen
+generation recipe; this selection mode copies an existing PDF under the source's
+submission filename.
+
+The same preparation entrance calls the public selector, obtains current bytes
+through `BoundSource.read_verified()` and publishes into the existing immutable
+material directory. Missing or excluded files hold without trying another ready
+source. The receipt binds the descriptor, original declared record inputs, read
+trace, current file proof and source-owned name into its policy fingerprint.
+Repeated preparation restores a replaced record input only through that exact
+owned receipt and its canonical byte/policy path. History and status edits do not
+become source inputs. A changed original file permits fresh preparation and
+invalidates prior verification; old prepared bytes remain unchanged.
+
+Reuse and `Workflow.material_digest` re-run the same source owner against current
+inputs. Verification never prepares a replacement, builds a document or starts a
+browser. This proves selection and immutable byte publication. It does not prove
+legacy stage-copy metadata or source-refresh effects, or retire those helpers.

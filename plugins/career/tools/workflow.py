@@ -917,6 +917,11 @@ class Workflow:
                 alias=_source_alias(self.root,role,Path(prepared['path']),rec)
                 if alias:logical_sources[role]=file_input(str(alias[0]))
         fingerprint['logical_sources']=logical_sources
+        if rec is not None:
+            from application_materials import _select_source
+            fingerprint['source_policies']={role:_select_source(self,rec,role,config_map[role],config_map)[1]
+                for role in ('resume','portfolio') if isinstance(config_map.get(role),dict) and
+                config_map[role].get('mode')=='source-policy'}
         if any(isinstance(config_map.get(role),dict) and config_map[role].get('mode')=='generate' for role in ('resume','portfolio','cover_letter')):
             from roles import RoleCatalog
             selected_role=RoleCatalog(self.root,self.settings).get('drafter')

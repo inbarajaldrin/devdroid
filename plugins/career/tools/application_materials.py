@@ -6,6 +6,8 @@ the default of all three. Only requested roles produce files or holds. choices
 defaults to settings.application_materials (an optional object):
   resume/portfolio/cover_letter: {mode: ready|generate, source?, recipe?,
                                 instructions?, evidence?: {sha256, policy_digest}}
+  resume/portfolio: {mode: source-policy, inputs?: {resume_arg?, generic?, resume?}}
+  source_policy: explicit reviewed adapter descriptor plus pinned private binding
   recipes: {name: {source_format: text|latex, template?, resource_roots?, executable_sha256, dependencies: {path: sha},
                   argv: [absolute_executable, ...{source}...{output}...],
                   timeout_seconds: 1..120, output_name: filename.pdf}}
@@ -31,6 +33,10 @@ them. Settings-origin receipts bind configuration presence and relevant values.
 Current materials.prepared[role] provenance is used only when its path, policy
 and actual byte proof match the record selection. Ready copies retain logical
 source aliases; generated text inputs are not aliases for their resulting PDFs.
+Source-policy selection uses SourceMaterials' public selector and verified bytes;
+its own submission name enters the same immutable publisher. The receipt binds
+the minimal original record and complete source evidence into its policy path.
+Only that exact receipt can restore an input replaced by a prepared copy.
 
 Generation consumes UTF-8 text or an explicit cv_documents extraction snapshot.
 Pinned text renderers or LaTeX compilers render literal drafted text. LaTeX uses
@@ -149,6 +155,9 @@ def _source_alias(root, role, path, rec):
     prepared = _prepared_record(root, role, path, rec)
     if not prepared or 'generation' in prepared:
         return None
+    if prepared.get('source_origin') == SOURCE_POLICY_ORIGIN:
+        entry = _source_copy_entry(root,rec,role,prepared,path.parents[5])
+        return _recorded_source(entry['source_path']), entry['source_sha256']
     allowed = {'record.materials.'+role+'_pdf','choices.'+role+'.source',
                'settings.application_materials.'+role+'.source'} | ({'settings.resume_pdf'} if role=='resume' else set())
     if prepared.get('source_origin') not in allowed or prepared.get('source_sha256') != prepared['sha256']:
@@ -354,13 +363,106 @@ def semantic_choices(config):
     return result
 
 
-def _policy_digest(workflow, rec, role, strategy, choice, policy, config):
+SOURCE_POLICY_ORIGIN = 'settings.application_materials.source_policy'
+
+
+def _source_owner(workflow, config):
+    from source_materials import SourceMaterials
+    from site_adapters import SiteAdapters
+    return SourceMaterials(workflow.root, config.get('source_policy'), adapters=SiteAdapters())
+
+
+def _stored_source_context(entry, role, pid):
+    context = _object(entry.get('source_context'), 'Source material context')
+    if set(context) != {'record','evidence','policy'}:
+        raise Refused('MATERIAL_PROVENANCE', 'The prepared source needs its complete selection context.')
+    fingerprint = _object(context['policy'], 'Source policy fingerprint')
+    record = _object(context['record'], 'Original source record')
+    evidence = _object(context['evidence'], 'Source selection evidence')
+    target = _object(fingerprint.get('target'), 'Source policy target')
+    selection = dict(record=context['record'], evidence=context['evidence'])
+    if (fingerprint.get('role') != role or target.get('id') != pid or
+            fingerprint.get('source_selection') != selection or _digest(fingerprint) != entry.get('policy_digest') or
+            record.get('id') != pid):
+        raise Refused('MATERIAL_PROVENANCE', 'The prepared source context differs from its immutable policy identity.')
+    selected = _object(evidence.get('selected'), 'Selected source')
+    current = _object(selected.get('current'), 'Selected source byte proof')
+    result = _object(evidence.get('result'), 'Source result')
+    if (entry.get('source_origin') != SOURCE_POLICY_ORIGIN or result.get('status') != 'selected' or
+            entry.get('source_sha256') != entry.get('sha256') or
+            current.get('sha256') != entry.get('sha256') or
+            result.get('submission_name') != entry.get('name')):
+        raise Refused('MATERIAL_PROVENANCE', 'The source receipt does not describe these prepared bytes and name.')
+    return context
+
+
+def _source_copy_entry(root, rec, role, previous, directory):
+    reference = previous.get('receipt')
+    if not isinstance(reference,str) or Path(reference).is_absolute():
+        raise Refused('MATERIAL_RECEIPT', 'The source copy needs its owned preparation receipt.')
+    path = directory/reference
+    if not path.resolve().is_relative_to(directory) or any(p.is_symlink() for p in (path,*path.parents)):
+        raise Refused('MATERIAL_RECEIPT', 'Source preparation receipts must stay inside the application.')
+    receipt = read_json(path,{})
+    if receipt.get('posting_id') != rec['id'] or receipt.get('prepared_directory') != str(directory/'materials/prepared'):
+        raise Refused('MATERIAL_RECEIPT', 'The source copy receipt belongs to another application.')
+    entry = choose(receipt,role)
+    if any(entry.get(key) != previous.get(key) for key in ('path','sha256','policy_digest','source_origin','source_path','source_sha256')):
+        raise Refused('MATERIAL_PROVENANCE', 'Source copy metadata differs from its owned receipt.')
+    _stored_source_context(entry,role,rec['id'])
+    if Path(entry['source_path']) != root/entry['source_context']['evidence']['selected']['logical_path']:
+        raise Refused('MATERIAL_PROVENANCE', 'The source copy path differs from its admitted logical origin.')
+    return entry
+
+
+def _source_record(workflow, rec, role, owner):
+    """Restore source inputs only through a byte- and policy-bound prepared receipt."""
+    root = Path(workflow.root).resolve()
+    projected = owner.record_input(rec, role)
+    fields = projected.get('materials', {})
+    material = _object(rec.get('materials') or {}, 'Record materials')
+    prepared = _object(material.get('prepared') or {}, 'Prepared material metadata')
+    for previous_role in ('resume','portfolio'):
+        field = previous_role+'_pdf'
+        old = prepared.get(previous_role)
+        if field not in fields or not isinstance(old,dict) or old.get('source_origin') != SOURCE_POLICY_ORIGIN:
+            continue
+        if material.get(field) != old.get('path'):
+            continue
+        previous = _prepared_record(root, previous_role, _source(root, material[field]), rec)
+        directory = Path(workflow.adir(rec['id'])).resolve()
+        entry = _source_copy_entry(root,rec,previous_role,previous,directory)
+        context = _stored_source_context(entry,previous_role,rec['id'])
+        original = context['record'].get('materials', {})
+        if field in original:
+            fields[field] = copy.deepcopy(original[field])
+        else:
+            fields.pop(field,None)
+    if not fields:projected.pop('materials',None)
+    return projected
+
+
+def _select_source(workflow, rec, role, choice, config, *, previous=None):
+    if set(choice)-{'mode','inputs','evidence'} or not isinstance(choice.get('inputs',{}),dict):
+        raise Refused('MATERIAL_CONFIG', 'Source selection accepts only its explicit inputs; drafting choices need a generation recipe.')
+    owner = _source_owner(workflow,config)
+    record = _source_record(workflow,rec,role,owner)
+    bound = owner.select(record,role,choice.get('inputs',{}),previous=previous)
+    return bound, dict(record=record,evidence=bound.evidence)
+
+
+def _policy_input(workflow, rec, role, strategy, choice, policy, config, *, source_selection=None):
     if choice.get('extraction') is not None:
         from cv_documents import verify_extraction
         verify_extraction(choice['extraction'])
     fingerprint = dict(role=role, strategy=strategy if role=='resume' else None,
         choice=_choice_semantics(choice), policy=policy,
         target=_target(workflow, rec))
+    if choice.get('mode') == 'source-policy':
+        if source_selection is None:
+            _, source_selection = _select_source(workflow,rec,role,choice,config)
+        fingerprint.update(source_policy=copy.deepcopy(config.get('source_policy')),
+                           source_selection=copy.deepcopy(source_selection))
     if choice.get('mode') == 'generate':
         source = _source(Path(workflow.root).resolve(), choice.get('source'))
         _, _, _, generation_material = _generation_material(workflow, rec, role, choice, strategy)
@@ -368,7 +470,11 @@ def _policy_digest(workflow, rec, role, strategy, choice, policy, config):
         fingerprint['generation'] = dict(source_sha256=_sha(_bytes(source)), facts=facts,
             scope=_generation_scope(role, choice, strategy),
             recipe=config.get('recipes', {}).get(choice.get('recipe')), drafter=RoleCatalog(workflow.root).get('drafter'))
-    return _digest(fingerprint)
+    return fingerprint
+
+
+def _policy_digest(workflow, rec, role, strategy, choice, policy, config, **kwargs):
+    return _digest(_policy_input(workflow,rec,role,strategy,choice,policy,config,**kwargs))
 
 
 def _publish(parent, attempt, role, policy_digest, name, data):
@@ -401,6 +507,33 @@ def _publish(parent, attempt, role, policy_digest, name, data):
     finally:
         Path(temporary).unlink(missing_ok=True)
     return target
+
+
+def _prepare_source(workflow, rec, role, strategy, choice, policy, config, parent, directory):
+    if role == 'resume' and (not strategy or strategy.get('name') != 'as-is' or
+            strategy['instructions'] or strategy['update_resume'] or strategy['convert_latex']):
+        raise Refused('MATERIAL_POLICY_UNPROVEN', 'Source selection copies an existing PDF; rewriting or conversion needs the selected generation recipe.')
+    bound, selection = _select_source(workflow,rec,role,choice,config)
+    data = bound.read_verified()
+    _pdf(data)
+    result = selection['evidence']['result']
+    name = result['submission_name']
+    if (not isinstance(name,str) or not name or Path(name).name != name or name in ('.','..') or
+            any(c in name for c in ('\\','\0'))):
+        raise Refused('MATERIAL_PATH', 'The source must return one local submission filename.')
+    path = Path(workflow.root).resolve()/selection['evidence']['selected']['logical_path']
+    material = rec.get('materials') or {}
+    _constraints(Path(workflow.root).resolve(),role,path,rec,
+                 {name:material.get(name+'_pdf') for name in ROLES},policy)
+    fingerprint = _policy_input(workflow,rec,role,strategy,choice,policy,config,source_selection=selection)
+    policy_digest = _digest(fingerprint)
+    work = directory/role
+    work.mkdir(mode=0o700)
+    staged = _publish(parent,work,role,policy_digest,name,data)
+    bound.read_verified()
+    return dict(path=str(staged),name=name,sha256=_sha(data),policy_digest=policy_digest,
+        source_origin=SOURCE_POLICY_ORIGIN,mode='source-policy',source_path=str(path),source_sha256=_sha(data),
+        policy=copy.deepcopy(policy),source_context=dict(**selection,policy=fingerprint))
 
 
 def prepare(workflow, rec, *, choices=None, roles=None, run=None):
@@ -452,6 +585,9 @@ def prepare(workflow, rec, *, choices=None, roles=None, run=None):
         choice = copy.deepcopy(_object(config.get(role, {}), role+' choice'))
         policy = config.get('policies', {}).get(role)
         try:
+            if choice.get('mode') == 'source-policy':
+                receipt['files'][role] = _prepare_source(workflow,rec,role,strategy,choice,policy,config,parent,directory)
+                continue
             policy_digest = _policy_digest(workflow, rec, role, strategy, choice, policy, config)
             if choice.get('mode') not in (None, 'ready', 'generate'):
                 raise Refused('MATERIAL_CHOICE', 'Choose ready or generate explicitly.')
@@ -521,7 +657,8 @@ def prepare(workflow, rec, *, choices=None, roles=None, run=None):
                 old_choice, new_choice = config.get(role, {}), current_config.get(role, {})
                 recipe = old_choice.get('recipe') if isinstance(old_choice, dict) else None
                 if (old_choice != new_choice or config.get('policies', {}).get(role) != current_config.get('policies', {}).get(role)
-                        or recipe and config.get('recipes', {}).get(recipe) != current_config.get('recipes', {}).get(recipe)):
+                        or recipe and config.get('recipes', {}).get(recipe) != current_config.get('recipes', {}).get(recipe)
+                        or old_choice.get('mode') == 'source-policy' and config.get('source_policy') != current_config.get('source_policy')):
                     receipt['holds'].append(dict(role=role, code='MATERIAL_POLICY_CHANGED',
                                                 message='Requested material choices changed during preparation.'))
     except Refused as error:
@@ -557,8 +694,10 @@ def _relevant_config(config, role):
     choice = _object(config.get(role, {}), role+' choice')
     policies = _object(config.get('policies', {}), 'Material policies')
     recipes = _object(config.get('recipes', {}), 'Material recipes')
-    return dict(choice={key:value for key,value in choice.items() if key!='evidence'},
+    result = dict(choice={key:value for key,value in choice.items() if key!='evidence'},
                 policy=policies.get(role), recipe=recipes.get(choice.get('recipe')) if choice.get('mode')=='generate' else None)
+    if choice.get('mode') == 'source-policy':result['source_policy'] = config.get('source_policy')
+    return result
 
 
 def _verify_ready_source(root, role, choice, settings, entry, rec):
@@ -629,6 +768,7 @@ rerender during approved restoration. Receipt/proof fields are data, not grants.
             selected_paths['resume'] = settings.get('resume_pdf')
         validated = {}
         for role in requested:
+            source_selection = None
             if _relevant_config(config, role) != _relevant_config(reviewed, role):
                 raise Refused('MATERIAL_POLICY_CHANGED', 'Current material choices differ from the reviewed preparation.')
             entry = choose(receipt, role)
@@ -642,7 +782,14 @@ rerender during approved restoration. Receipt/proof fields are data, not grants.
             if not material.get(role+'_pdf') or _source(root, material[role+'_pdf']) != Path(entry['path']):
                 raise Refused('MATERIAL_SELECTION_CHANGED', 'The record no longer selects the exact prepared '+role+' file.')
             choice = _object(config.get(role, {}), role+' choice')
-            _verify_ready_source(root, role, choice, settings, entry, rec)
+            if choice.get('mode') == 'source-policy':
+                context = _stored_source_context(entry,role,pid)
+                bound, selection = _select_source(workflow,rec,role,choice,config,previous=context['evidence'])
+                if selection['record'] != context['record'] or _sha(bound.read_verified()) != entry['sha256']:
+                    raise Refused('MATERIAL_SOURCE_CHANGED', 'Current source selection differs from the prepared copy.')
+                source_selection = selection
+            else:
+                _verify_ready_source(root, role, choice, settings, entry, rec)
             if entry.get('build'):
                 from cv_documents import verify_build
                 verify_build(entry['build'])
@@ -653,7 +800,8 @@ rerender during approved restoration. Receipt/proof fields are data, not grants.
                 verify_build(generation['build'])
             if choice.get('mode') == 'generate':
                 _recipe(_object(config.get('recipes', {}).get(choice.get('recipe')), 'Build recipe'))
-            if _policy_digest(workflow, rec, role, strategy, choice, config.get('policies', {}).get(role), config) != policy_digest:
+            if _policy_digest(workflow, rec, role, strategy, choice, config.get('policies', {}).get(role), config,
+                              source_selection=source_selection) != policy_digest:
                 raise Refused('MATERIAL_POLICY_CHANGED', 'Current material inputs do not match the prepared policy evidence.')
             _constraints(root, role, Path(entry['path']), rec, selected_paths, config.get('policies', {}).get(role))
             proof = evidence.get(role)
