@@ -144,8 +144,9 @@ startup retain ownership. An uncertain verified work receipt also retains the
 active pointer. A verified final result is journaled before the pointer clears.
 Callback failure, stale scope/preferences and journal corruption conservatively
 hold the company. No automatic retry, fresh agent, reset, cancellation grant or
-submission authority is created by this API. Recovery/explicit transition belongs
-to the parent after inspecting real state.
+submission authority is created by this API. The trusted parent can use
+[historical result recovery](company-recovery.md) with fresh actual terminal
+verification; public recovery routes and admission closure remain parent-owned.
 
 Private files live under `.private/company-workers/`: companies, agents,
 dispatches, request indexes and session bindings. All paths and lock files refuse

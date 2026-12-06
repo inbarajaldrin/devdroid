@@ -356,10 +356,14 @@ class CompanyWorkers:
             _text(row.get(key))
         return {key: row[key] for key in ('id', 'company_key', 'company_revision', 'site')}
 
-    def _live(self, scope):
+    def _owned_scope(self, scope):
         row = self._owned(scope['current_request_id'], scope['application_id'], scope['action'])
         if any(row[key] != scope[key] for key in ('company_key', 'company_revision', 'site')):
             raise Refused('COMPANY_SCOPE_STALE', 'Company ownership changed; inspect the existing agent and scope.')
+        return row
+
+    def _live(self, scope):
+        row = self._owned_scope(scope)
         if not _same_execution(self._selection(active=True), scope['selection']):
             raise Refused('COMPANY_PREFERENCES_STALE', 'Worker choices or preferences changed; explicitly transition the company agent.')
         return row
@@ -376,8 +380,8 @@ class CompanyWorkers:
             write_json(self._file('dispatches', record['scope']['dispatch_id']), record)
             raise Refused('COMPANY_JOURNAL_CALLBACK', 'Journal callback failed; inspect the persisted event without replaying it.') from error
 
-    def _hold(self, record, code):
-        record.update(state='held', error={'code': code})
+    def _hold(self, record, code, *, uncertain=False):
+        record.update(state='uncertain' if uncertain else 'held', error={'code': code})
         write_json(self._file('dispatches', record['scope']['dispatch_id']), record)
 
     def dispatch(self, application, *, current_request_id, action):
@@ -547,6 +551,21 @@ class CompanyWorkers:
 
     def record_result(self, scope, result):
         """Close only from the parent's actual receipt, never from model claims."""
+        return self._record_result(scope, result, verify=self.verify_result, recovery=False)
+
+    def recover_result(self, scope, result, *, verify_recovery):
+        """Reconcile historical terminal evidence without granting new work.
+
+        The trusted parent owns the attempt gate, fresh actual material/snapshot
+        proof, exact reservation, request states and person-plan authorization.
+        Its verifier runs under our company gate and must not reenter this object.
+        Current execution preferences alone are not terminal-result permission.
+        """
+        if not callable(verify_recovery):
+            raise Refused('COMPANY_RESULT_UNVERIFIED', 'Supply the trusted parent actual terminal recovery verifier.')
+        return self._record_result(scope, result, verify=verify_recovery, recovery=True)
+
+    def _record_result(self, scope, result, *, verify, recovery):
         if not isinstance(scope, dict):
             raise Refused('COMPANY_SCOPE', 'Supply the exact dispatch scope.')
         dispatch_id = _text(scope.get('dispatch_id'))
@@ -554,7 +573,11 @@ class CompanyWorkers:
             record = self._read(self._file('dispatches', dispatch_id))
             if not record or record.get('scope') != scope:
                 raise Refused('COMPANY_SCOPE', 'Result scope must match every saved opaque scope field.')
-            if record.get('verified'):
+            if recovery and record.get('verified') and record.get('error', {}).get('code') == 'COMPANY_JOURNAL_CALLBACK':
+                raise Refused('COMPANY_JOURNAL_CALLBACK', 'Inspect the failed result projection without replaying its callback.')
+            work_receipt = record.get('work_receipt')
+            actual_state = work_receipt.get('state') if isinstance(work_receipt, dict) else None
+            if record.get('verified') and not recovery:
                 if record.get('result') != result:
                     raise Refused('COMPANY_RESULT_CONFLICT', 'This dispatch already has a different verified result.')
                 return deepcopy(record)
@@ -562,15 +585,27 @@ class CompanyWorkers:
             if (not owner or owner.get('active') != dispatch_id
                     or (record['version'] == 2 and record['actor_epoch'] != owner.get('epoch'))):
                 raise Refused('COMPANY_SCOPE_INACTIVE', 'This dispatch no longer owns the company.')
+            if recovery and record.get('verified') and actual_state in ('completed', 'filled', 'submitted', 'held', 'cancelled'):
+                raise Refused('COMPANY_RESULT_RECORDED', 'Inspect the recorded terminal result and projection without replaying it.')
             # Result verification can reconcile a lost ACK; it cannot resend input.
             try:
-                self._live(scope)
-                verified = self.verify_result(deepcopy(scope), deepcopy(result))
+                if recovery:
+                    self._owned_scope(scope)
+                    if (owner.get('company_key') != scope['company_key']
+                            or owner.get('company_revision') != scope['company_revision']):
+                        raise Refused('COMPANY_SCOPE_STALE', 'The current company no longer owns this historical result.')
+                else:
+                    self._live(scope)
+                verified = verify(deepcopy(scope), deepcopy(result))
                 if (not isinstance(verified, dict) or verified.get('state') not in
-                        ('completed', 'filled', 'submitted', 'held', 'uncertain', 'cancelled')):
+                        ('completed', 'filled', 'submitted', 'held', 'uncertain', 'cancelled')
+                        or (recovery and verified['state'] == 'uncertain')):
                     raise Refused('COMPANY_RESULT_UNVERIFIED', 'The parent did not return an actual terminal work receipt.')
+                if recovery:
+                    self._owned_scope(scope)
             except Exception as error:
-                self._hold(record, error.code if isinstance(error, Refused) else 'COMPANY_RESULT_UNVERIFIED')
+                self._hold(record, error.code if isinstance(error, Refused) else 'COMPANY_RESULT_UNVERIFIED',
+                           uncertain=recovery and (record['state'] == 'uncertain' or actual_state == 'uncertain'))
                 raise
             record.update(state={'filled': 'completed', 'submitted': 'completed'}.get(verified['state'], verified['state']),
                           result=deepcopy(result), work_receipt=verified, verified=True)

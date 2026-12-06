@@ -359,8 +359,9 @@ def test_captured_semantic_snapshot_does_not_reintroduce_admission_or_receipt_no
 
 @pytest.mark.parametrize('app', ['codex', 'claude'])
 @pytest.mark.parametrize('choice', ['reuse', 'replace'])
+@pytest.mark.parametrize('reconcile', ['ordinary', 'recovery'])
 def test_real_external_cli_late_metadata_is_epoch_owned_after_transition_and_new_role(
-        tmp_path, monkeypatch, app, choice):
+        tmp_path, monkeypatch, app, choice, reconcile):
     h = Harness(tmp_path, monkeypatch, app)
     ask = tmp_path / 'stock-shaped-ask.py'
     shutil.copyfile(FIXTURE, ask)
@@ -386,7 +387,12 @@ def test_real_external_cli_late_metadata_is_epoch_owned_after_transition_and_new
         before = owner(h)
         old_path = h.workers._agent_path(before)
         assert not old_path.exists()  # Actual external process has not written metadata yet.
-        assert h.finish(first)['verified'] is True
+        if reconcile == 'recovery':
+            change(h)
+            h.actual[first['scope']['dispatch_id']] = dict(id='role-a', state='filled', actual_receipt='guarded-work')
+            assert h.workers.recover_result(first['scope'], {}, verify_recovery=h.verify)['verified'] is True
+        else:
+            assert h.finish(first)['verified'] is True
         change(h)
         plan = h.workers.transition_preview(KEY, choice=choice)
         h.workers.transition_apply(plan, authorize_transition=Person(h, plan))
