@@ -1,0 +1,23 @@
+<!doctype html><title>Company button learning fixture</title>
+<h1>Fixture application</h1>
+<form id="application">
+  <label for="email">Email</label><input id="email" type="email">
+  <div id="sponsorship">
+    <div id="sponsorship-question">Do you require sponsorship?</div>
+    <button id="sponsorship-yes" type="button" aria-pressed="false">Yes</button>
+    <button id="sponsorship-no" type="button" aria-pressed="false">No</button>
+  </div>
+  <button id="submit" type="submit">Submit application</button>
+</form>
+<script>
+  window.fixtureClicks=0;window.fixtureInputs=0;window.fixtureSubmits=0;
+  document.addEventListener('click',()=>window.fixtureClicks++);
+  document.addEventListener('input',()=>window.fixtureInputs++);
+  const answers=[...document.querySelectorAll('#sponsorship > button')];
+  for(const button of answers)button.addEventListener('click',()=>{
+    for(const other of answers)other.setAttribute('aria-pressed',String(other===button));
+  });
+  document.querySelector('form').addEventListener('submit',event=>{
+    event.preventDefault();window.fixtureSubmits++;
+  });
+</script>
