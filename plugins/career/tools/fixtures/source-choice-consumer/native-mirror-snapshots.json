@@ -1,0 +1,408 @@
+{
+  "version": 1,
+  "baseline": "8ef9e23f1363f8dbf80e0aec10ce60d292dc52dc",
+  "scope": "Synthetic native fixture before/after query; no original source Python execution or final action",
+  "receipts": {
+    "/tmp/career-source-choice-native-8ef-proof/test_cached_source_alternative0/public-data-attempts.json": "de561fe6dc35cacb8b3e5fb4a55ff0712059e5221b3804bc2ca0de57aa60d6df",
+    "/tmp/career-source-choice-native-8ef-proof/test_cached_source_alternative0/native-io.json": "e4a86c588d0eaa04c8337a061d39d7aa8bb523c31d637cab38d12fdb28592a21"
+  },
+  "before_read": {
+    "url": "https://127.0.0.1:52455/case1",
+    "text": "Application\nLocation (city)\nSearch city\nSubmit application",
+    "fields": [
+      {
+        "name": "Location (city)",
+        "visible_name": "Location (city)",
+        "id": "candidate-location",
+        "aid": "",
+        "selector": "#candidate-location",
+        "form": "#application",
+        "type": "combobox",
+        "required": true,
+        "value": "",
+        "section": "",
+        "context": " Location (city)",
+        "human_only": false,
+        "native_name": "",
+        "field_path": "",
+        "options": [],
+        "choice": {
+          "label": "Location (city)",
+          "open_selector": "html:nth-of-type(1) > body:nth-of-type(1) > form:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1)",
+          "search_selector": "#candidate-location",
+          "clear_selector": null,
+          "requires_search": true,
+          "search": "",
+          "query": "",
+          "expanded": false,
+          "live": [],
+          "loading": false,
+          "ready": false,
+          "inspected": false,
+          "selected_key": "",
+          "selection_known": true
+        },
+        "write": {
+          "command": "inspect-choice"
+        },
+        "compare": {
+          "mode": "exact"
+        }
+      }
+    ],
+    "controls": [
+      {
+        "name": "Submit application",
+        "visible_name": "Submit application",
+        "accessible_name": "Submit application",
+        "selector": "html:nth-of-type(1) > body:nth-of-type(1) > form:nth-of-type(1) > button:nth-of-type(1)",
+        "form": "#application",
+        "enabled": true,
+        "tag": "button",
+        "type": "submit",
+        "in_form": true,
+        "href": null,
+        "blocking": false
+      }
+    ],
+    "errors": [],
+    "repeaters": [],
+    "confirmation": null,
+    "ready": true,
+    "busy": false,
+    "blocked": false,
+    "blocking_surfaces": [],
+    "heading": "Application",
+    "submission_terms": "",
+    "unreadable": [],
+    "unknown": [],
+    "account_creation": false,
+    "challenge": false,
+    "signed_out": false,
+    "step": {
+      "id": "/case1#Application",
+      "label": "Application"
+    },
+    "next_control": null,
+    "previous_control": null,
+    "apply_control": null,
+    "submit_control": {
+      "name": "Submit application",
+      "visible_name": "Submit application",
+      "accessible_name": "Submit application",
+      "selector": "html:nth-of-type(1) > body:nth-of-type(1) > form:nth-of-type(1) > button:nth-of-type(1)",
+      "form": "#application",
+      "enabled": true,
+      "tag": "button",
+      "type": "submit",
+      "in_form": true,
+      "href": null,
+      "blocking": false
+    },
+    "site_fields": [
+      {
+        "fid": "typeahead|Location (city)#0",
+        "label": "Location (city)",
+        "widget": "typeahead",
+        "value": "",
+        "options": [],
+        "refs": {
+          "input": {
+            "sel": "#candidate-location",
+            "nth": null,
+            "facts": {
+              "tag": "input",
+              "type": "text",
+              "role": "combobox",
+              "in_form": true,
+              "aria": null,
+              "placeholder": null,
+              "text": "",
+              "value": null,
+              "title": null,
+              "alt": null,
+              "aid": "candidate-location"
+            }
+          }
+        },
+        "required": true,
+        "aid": "candidate-location",
+        "maxlen": null,
+        "pos": 0
+      }
+    ],
+    "safety_fields": [
+      {
+        "name": "Location (city)",
+        "visible_name": "Location (city)",
+        "id": "candidate-location",
+        "aid": "",
+        "selector": "#candidate-location",
+        "form": "#application",
+        "type": "combobox",
+        "required": true,
+        "value": "",
+        "section": "",
+        "context": " Location (city)",
+        "human_only": false,
+        "native_name": "",
+        "field_path": "",
+        "options": [],
+        "choice": {
+          "label": "Location (city)",
+          "open_selector": "html:nth-of-type(1) > body:nth-of-type(1) > form:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1)",
+          "search_selector": "#candidate-location",
+          "clear_selector": null,
+          "requires_search": true,
+          "search": "",
+          "query": "",
+          "expanded": false,
+          "live": [],
+          "loading": false,
+          "ready": false,
+          "inspected": false,
+          "selected_key": "",
+          "selection_known": true
+        },
+        "write": {
+          "command": "inspect-choice"
+        },
+        "compare": {
+          "mode": "exact"
+        }
+      }
+    ],
+    "safety_controls": [
+      {
+        "name": "Submit application",
+        "visible_name": "Submit application",
+        "accessible_name": "Submit application",
+        "selector": "html:nth-of-type(1) > body:nth-of-type(1) > form:nth-of-type(1) > button:nth-of-type(1)",
+        "form": "#application",
+        "enabled": true,
+        "tag": "button",
+        "type": "submit",
+        "in_form": true,
+        "href": null,
+        "blocking": false
+      }
+    ],
+    "identity_verified": true
+  },
+  "after_raw": {
+    "url": "https://127.0.0.1:52455/case1",
+    "text": "Application\nLocation (city)\nSearch city\nRiverton, ES\nElsewhere, ES\nSubmit application",
+    "fields": [
+      {
+        "name": "Location (city)",
+        "visible_name": "Location (city)",
+        "id": "candidate-location",
+        "aid": "",
+        "selector": "#candidate-location",
+        "form": "#application",
+        "type": "combobox",
+        "required": true,
+        "value": "",
+        "section": "",
+        "context": " Location (city)",
+        "human_only": false,
+        "native_name": "",
+        "field_path": "",
+        "options": [
+          "Riverton, ES",
+          "Elsewhere, ES"
+        ],
+        "choice": {
+          "label": "Location (city)",
+          "open_selector": "html:nth-of-type(1) > body:nth-of-type(1) > form:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1)",
+          "search_selector": "#candidate-location",
+          "clear_selector": null,
+          "requires_search": true,
+          "search": "Riverton",
+          "query": "Riverton",
+          "expanded": true,
+          "live": [
+            {
+              "label": "Riverton, ES",
+              "selector": "#fixture-option-0",
+              "key": ""
+            },
+            {
+              "label": "Elsewhere, ES",
+              "selector": "#fixture-option-1",
+              "key": ""
+            }
+          ],
+          "loading": false,
+          "ready": true,
+          "inspected": true,
+          "selected_key": "",
+          "selection_known": true
+        },
+        "write": {
+          "command": "inspect-choice"
+        },
+        "compare": {
+          "mode": "exact"
+        },
+        "scope": "application",
+        "meaning": "location (city)",
+        "profile_key": null,
+        "disposition": "ask",
+        "resume": false,
+        "value_map": {}
+      }
+    ],
+    "controls": [
+      {
+        "name": "Submit application",
+        "visible_name": "Submit application",
+        "accessible_name": "Submit application",
+        "selector": "html:nth-of-type(1) > body:nth-of-type(1) > form:nth-of-type(1) > button:nth-of-type(1)",
+        "form": "#application",
+        "enabled": true,
+        "tag": "button",
+        "type": "submit",
+        "in_form": true,
+        "href": null,
+        "blocking": false
+      }
+    ],
+    "errors": [],
+    "repeaters": [],
+    "confirmation": null,
+    "ready": true,
+    "busy": false,
+    "blocked": false,
+    "blocking_surfaces": [],
+    "heading": "Application",
+    "submission_terms": "",
+    "unreadable": [],
+    "unknown": [],
+    "account_creation": false,
+    "challenge": false,
+    "signed_out": false,
+    "step": {
+      "id": "/case1#Application",
+      "label": "Application"
+    },
+    "next_control": null,
+    "previous_control": null,
+    "apply_control": null,
+    "submit_control": {
+      "name": "Submit application",
+      "visible_name": "Submit application",
+      "accessible_name": "Submit application",
+      "selector": "html:nth-of-type(1) > body:nth-of-type(1) > form:nth-of-type(1) > button:nth-of-type(1)",
+      "form": "#application",
+      "enabled": true,
+      "tag": "button",
+      "type": "submit",
+      "in_form": true,
+      "href": null,
+      "blocking": false
+    },
+    "site_fields": [
+      {
+        "fid": "typeahead|Location (city)#0",
+        "label": "Location (city)",
+        "widget": "typeahead",
+        "value": "Riverton",
+        "options": [],
+        "refs": {
+          "input": {
+            "sel": "#candidate-location",
+            "nth": null,
+            "facts": {
+              "tag": "input",
+              "type": "text",
+              "role": "combobox",
+              "in_form": true,
+              "aria": null,
+              "placeholder": null,
+              "text": "",
+              "value": null,
+              "title": null,
+              "alt": null,
+              "aid": "candidate-location"
+            }
+          }
+        },
+        "required": true,
+        "aid": "candidate-location",
+        "maxlen": null,
+        "pos": 0
+      }
+    ],
+    "safety_fields": [
+      {
+        "name": "Location (city)",
+        "visible_name": "Location (city)",
+        "id": "candidate-location",
+        "aid": "",
+        "selector": "#candidate-location",
+        "form": "#application",
+        "type": "combobox",
+        "required": true,
+        "value": "",
+        "section": "",
+        "context": " Location (city)",
+        "human_only": false,
+        "native_name": "",
+        "field_path": "",
+        "options": [
+          "Riverton, ES",
+          "Elsewhere, ES"
+        ],
+        "choice": {
+          "label": "Location (city)",
+          "open_selector": "html:nth-of-type(1) > body:nth-of-type(1) > form:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1)",
+          "search_selector": "#candidate-location",
+          "clear_selector": null,
+          "requires_search": true,
+          "search": "Riverton",
+          "query": "Riverton",
+          "expanded": true,
+          "live": [
+            {
+              "label": "Riverton, ES",
+              "selector": "#fixture-option-0",
+              "key": ""
+            },
+            {
+              "label": "Elsewhere, ES",
+              "selector": "#fixture-option-1",
+              "key": ""
+            }
+          ],
+          "loading": false,
+          "ready": true,
+          "inspected": true,
+          "selected_key": "",
+          "selection_known": true
+        },
+        "write": {
+          "command": "inspect-choice"
+        },
+        "compare": {
+          "mode": "exact"
+        }
+      }
+    ],
+    "safety_controls": [
+      {
+        "name": "Submit application",
+        "visible_name": "Submit application",
+        "accessible_name": "Submit application",
+        "selector": "html:nth-of-type(1) > body:nth-of-type(1) > form:nth-of-type(1) > button:nth-of-type(1)",
+        "form": "#application",
+        "enabled": true,
+        "tag": "button",
+        "type": "submit",
+        "in_form": true,
+        "href": null,
+        "blocking": false
+      }
+    ]
+  }
+}

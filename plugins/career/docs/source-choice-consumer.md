@@ -34,6 +34,15 @@ and unsupported controls hold rather than inventing personal facts or labels.
 The helper chooses using its ported matcher; Workflow contains no platform or
 country matcher.
 
+The target's raw `safety_fields` mirror receives the same narrow search/selection
+projection only when its observed selector is exactly identical. All other
+mirror properties and entries remain fixed, and native safety checks still run.
+The reader's eight persisted semantic-rule keys can appear after classification;
+comparison fills only missing keys from that invocation's captured rules.
+Present semantic values remain part of the comparison, and raw safety mirrors
+are never annotated with those meanings. The rules remain bound by the current
+material digest.
+
 A query is an actual native write. A helper-file or material change discovered
 after it can leave one query and zero selections. This is not an atomic overlay
 or rollback. The existing write grants, Q6 observations and final submit guard

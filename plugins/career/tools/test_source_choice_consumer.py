@@ -220,3 +220,59 @@ def test_personal_answer_saved_during_query_holds_old_source_selection(consumer)
     assert len(changes)==1 and changes[0][0]==changes[0][1]
     assert any(row.get('personal') and row.get('value')=='Elsewhere, ES' for row in owner.answers())
     assert owner.browser.queries==[(LABEL,'Riverton')] and not owner.browser.writes
+
+
+@pytest.mark.parametrize('change',['unchanged','name','type','required','selector','write','facts','extra','personal',
+    'semantic:scope','semantic:meaning','semantic:profile_key','semantic:disposition','semantic:resume',
+    'semantic:material_role','semantic:subject','semantic:value_map','native-personal','unknown-property'])
+def test_retained_native_target_mirror_preserves_every_other_guard(consumer,monkeypatch,change):
+    owner,adapter,calls,_=consumer
+    capture=read_json(Path(__file__).parent/'fixtures/source-choice-consumer/native-mirror-snapshots.json')
+    before=deepcopy(capture['before_read']);after=deepcopy(capture['after_raw'])
+    assert set(before)-set(after)=={'identity_verified'} and before['url']==after['url']
+    # OpenCLIBrowser.read adds this lease-verified value to the raw IO receipt.
+    # No other captured native/source field is edited for the replay.
+    after['identity_verified']=before['identity_verified']
+    raw=after['safety_fields'][0]
+    if change=='name':raw['name']='Changed native name'
+    elif change=='type':raw['type']='text'
+    elif change=='required':raw['required']=False
+    elif change=='selector':raw['selector']={'selector':raw['selector'],'roots':['#other-root']}
+    elif change=='write':raw['write']={'command':'fill'}
+    elif change=='facts':raw['facts']={'changed':'native evidence'}
+    elif change=='extra':after['safety_fields'].append(dict(raw,name='Other native control',selector='#bystander'))
+    elif change=='personal':raw['human_only']=True
+    elif change.startswith('semantic:'):
+        key=change.split(':')[1]
+        after['fields'][0][key]={'scope':'person','meaning':'Changed meaning','profile_key':'contact.email',
+            'disposition':'profile','resume':True,'material_role':'resume','subject':'other',
+            'value_map':{'Riverton':'Elsewhere'}}[key]
+    elif change=='native-personal':after['fields'][0]['human_only']=True
+    elif change=='unknown-property':after['fields'][0]['unrecognized_contract']='Changed native evidence'
+    rec=owner.record('job-one');rec['url']=before['url'];owner.save(rec)
+    owner.prepare_materials(owner.record('job-one'))
+    matched=[]
+    def read():
+        page=deepcopy(after if owner.browser.queries else before)
+        OpenCLIBrowser._safe(page)
+        return page
+    def search(name,query):
+        owner.browser.queries.append((name,query))
+        return []
+    actual=integrations.run
+    def public(argv,**kwargs):
+        result=actual(argv,**kwargs)
+        if '--helper' in argv and argv[argv.index('--helper')+1]=='resolve-choice':
+            matched.append(json.loads(result))
+            raise Refused('FIXTURE_MATCHER_COMPLETE','Component replay stops after the actual public matcher; native proof is separate.')
+        return result
+    monkeypatch.setattr(owner.browser,'read',read)
+    monkeypatch.setattr(owner.browser,'search_choices',search)
+    monkeypatch.setattr(owner,'active',lambda pid:None)
+    monkeypatch.setattr(integrations,'run',public)
+    with pytest.raises(Refused) as error:
+        owner._fill_page(owner.record('job-one'),before,before['url'],None)
+    expected='FIXTURE_MATCHER_COMPLETE' if change=='unchanged' else 'SENSITIVE_FIELD' if change in ('personal','native-personal') else 'FORM_CHANGED'
+    assert error.value.code==expected
+    assert len(matched)==(1 if change=='unchanged' else 0)
+    assert owner.browser.queries==[(LABEL,'Riverton')] and not owner.browser.writes

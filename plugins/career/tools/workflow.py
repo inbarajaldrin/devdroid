@@ -1276,20 +1276,32 @@ class Workflow:
                 raise Refused('FORM_ERRORS', 'Inspect the observed form errors before choosing an answer.')
             if self.policy()['posting_flags'] and check(observation.get('text') or '')['flags']:
                 raise Refused('UNTRUSTED_POSTING', 'Inspect changed form text before selecting a source answer.')
-            envelope = {k:v for k,v in observation.items() if k not in ('fields','site_fields','text')}
+            envelope = copy.deepcopy({k:v for k,v in observation.items() if k not in ('fields','site_fields','text')})
             stable = copy.deepcopy(native)
+            # The reader overlays these persisted meanings on its next read.
+            # Bind only known missing additions; present observations still
+            # participate verbatim in the whole native contract comparison.
+            for item in stable.values():
+                rule = classified_rules.get(item.get('field_name', item['name']), {})
+                for key in ('scope','meaning','profile_key','disposition','resume','material_role','subject','value_map'):
+                    if key not in item and key in rule:
+                        item[key] = copy.deepcopy(rule[key])
             if target not in stable:
                 raise Refused('FORM_CHANGED', 'The searchable field disappeared.')
-            item = stable[target]
-            item.pop('options', None)
-            widget = item.get('choice') or {}
-            item['choice'] = {k:v for k,v in widget.items() if k not in
-                              ('search','query','expanded','live','loading','ready','inspected')}
-            if selected:
-                item.pop('value', None)
-                item.pop('choice_identity', None)
-                item['choice'].pop('selected_key', None)
-                item['choice'].pop('selection_known', None)
+            def project(item):
+                item.pop('options', None)
+                widget = item.get('choice') or {}
+                item['choice'] = {k:v for k,v in widget.items() if k not in
+                                  ('search','query','expanded','live','loading','ready','inspected')}
+                if selected:
+                    item.pop('value', None)
+                    item.pop('choice_identity', None)
+                    item['choice'].pop('selected_key', None)
+                    item['choice'].pop('selection_known', None)
+            project(stable[target])
+            for item in envelope.get('safety_fields', []):
+                if isinstance(item,dict) and digest(item.get('selector')) == digest(native[target].get('selector')):
+                    project(item)
             return digest([envelope,stable])
         for name, field in fields.items():
             required=bool(field.get('required') or field.get('schema_required'))
