@@ -401,6 +401,15 @@ class SourceMaterials:
                 record['materials'][key]=row['source_literal']
         return record
 
+    def _check_record_link(self,binding,rec,field,proof):
+        link=next((f for row in binding['record_links'] if row['posting_id']==rec.get('id')
+                   for f in row['fields'] if f['field']==field and
+                   (rec.get('materials') or {}).get(f['field'].split('.')[1])==f['active_value']),None)
+        if link:
+            expected=next((o for o in binding['origins'] if o['id']==link['origin_id']),None)
+            if expected is None or expected['canonical_origin']!=proof['canonical_origin']:
+                _fail('The chosen record source no longer resolves to its explicitly linked origin.','SOURCE_MATERIAL_CHANGED')
+
     def _allowed(self,readset,binding,role,args,request):
         if not isinstance(request,dict) or request.get('op') not in ('is_file','rglob'):_fail('The adapter requested an unsupported host operation.','SOURCE_MATERIAL_SCOPE')
         path=request.get('path');_virtual(path)
@@ -668,13 +677,7 @@ class SourceMaterials:
             if not isinstance(data.get('submission_name'),str) or not data['submission_name']:_fail('A selected source needs its explicit submission name.','SOURCE_MATERIAL_RECEIPT')
             field=('materials.portfolio_pdf' if role=='portfolio' else
                    'materials.resume_pdf' if not inputs.get('resume_arg') and data.get('how')=='materials.resume_pdf' else None)
-            link=next((f for row in binding['record_links'] if row['posting_id']==rec.get('id')
-                       for f in row['fields'] if f['field']==field and
-                       (rec.get('materials') or {}).get(f['field'].split('.')[1])==f['active_value']),None)
-            if link:
-                expected=next((o for o in binding['origins'] if o['id']==link['origin_id']),None)
-                if expected is None or expected['canonical_origin']!=proof['canonical_origin']:
-                    _fail('The chosen record source no longer resolves to its explicitly linked origin.','SOURCE_MATERIAL_CHANGED')
+            self._check_record_link(binding,rec,field,proof)
             selected=dict(logical_path=entry['logical_path'],virtual_path=entry['canonical'],
                           origin=proof['canonical_origin'],initial=origins[0]['imported'],current=proof['current'])
         evidence=dict(version=1,identity=identity,record_digest=_digest(rec),input_digest=_digest(inputs),semantic_input=args,

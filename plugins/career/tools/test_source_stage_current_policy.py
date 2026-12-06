@@ -155,7 +155,7 @@ def test_allowed_policy_origin_is_not_coalesced_by_equal_bytes_and_stays_guarded
 def test_only_explicit_bound_record_links_resolve_relative_policy_aliases(native,monkeypatch,bound):
     world=native['world'];system=native['system']
     world['binding']['record_links']=[dict(posting_id='job-one',fields=[dict(field='materials.resume_source',
-        source_literal='base/cv/file.pdf',active_value='legacy-relative.pdf',origin_id=native['origin']['id'] if bound else None)])]
+        source_literal='/career/base/cv/file.pdf',active_value='legacy-relative.pdf',origin_id=native['origin']['id'] if bound else None)])]
     world['owner']();config=copy.deepcopy(native['config']);config['source_policy']=copy.deepcopy(world['policy'])
     config['policies']={'resume':{'enabled':True,'distinct_from':['resume_source']}}
     settings(native,config);record=system.record('job-one');record['materials']={'resume_source':'legacy-relative.pdf'}
@@ -191,3 +191,64 @@ def test_policy_reference_can_use_another_roles_exact_owned_projection(native,re
     assert M.verify(system,record,result,roles=['portfolio'])
     raw=(record['materials']['resume_pdf'] if reference=='resume' else record['materials']['resume_source'])
     assert M.stage_fingerprint(system,record,'portfolio')['policy_references']=={reference:raw}
+
+
+@pytest.mark.parametrize('consistent',[True,False])
+def test_policy_link_literal_and_origin_must_describe_the_same_admitted_source(native,consistent):
+    world=native['world'];system=native['system'];other,_=world['admit']('base/cv/other-policy.pdf',PDF)
+    literal=other['virtual_path'] if consistent else native['origin']['virtual_path']
+    world['binding']['record_links']=[dict(posting_id='job-one',fields=[dict(field='materials.resume_source',
+        source_literal=literal,active_value='legacy-relative.pdf',origin_id=other['id'])])]
+    world['owner']();config=copy.deepcopy(native['config']);config['source_policy']=copy.deepcopy(world['policy'])
+    config['policies']={'resume':{'enabled':True,'distinct_from':['resume_source']}}
+    settings(native,config);record=system.record('job-one');record['materials']={'resume_source':'legacy-relative.pdf'}
+    system.save(record);result=M.prepare(system,record,roles=['resume'])
+    if consistent:assert result['state']=='ready',result['holds']
+    else:assert result['state']=='held' and result['holds'][0]['code']=='SOURCE_MATERIAL_CHANGED'
+
+
+@pytest.mark.parametrize('consistent',[True,False])
+def test_existing_selector_keeps_the_same_record_origin_association_check(native,consistent):
+    world=native['world'];other,_=world['admit']('base/cv/other-policy.pdf',PDF)
+    world['binding']['record_links']=[dict(posting_id='job-one',fields=[dict(field='materials.resume_pdf',
+        source_literal=other['virtual_path'] if consistent else native['origin']['virtual_path'],
+        active_value='legacy-relative.pdf',origin_id=other['id'])])]
+    owner=world['owner']();record={'id':'job-one','materials':{'resume_pdf':'legacy-relative.pdf'}}
+    if consistent:
+        selected=owner.select(record,'resume',{})
+        assert selected.read_verified()==PDF and selected.evidence['selected']['origin']==other['id']
+    else:
+        with pytest.raises(Refused) as error:owner.select(record,'resume',{})
+        assert error.value.code=='SOURCE_MATERIAL_CHANGED'
+
+
+@pytest.mark.parametrize('literal',[None,'base/cv/file.pdf'])
+def test_policy_links_without_a_resolved_absolute_literal_remain_visible_holds(native,literal):
+    world=native['world'];system=native['system']
+    world['binding']['record_links']=[dict(posting_id='job-one',fields=[dict(field='materials.resume_source',
+        source_literal=literal,active_value='legacy-relative.pdf',origin_id=native['origin']['id'])])]
+    world['owner']();config=copy.deepcopy(native['config']);config['source_policy']=copy.deepcopy(world['policy'])
+    config['policies']={'resume':{'enabled':True,'distinct_from':['resume_source']}}
+    settings(native,config);record=system.record('job-one');record['materials']={'resume_source':'legacy-relative.pdf'}
+    system.save(record);result=M.prepare(system,record,roles=['resume'])
+    assert result['state']=='held' and result['holds'][0]['code']=='SOURCE_MATERIAL_CHANGED'
+
+
+def test_literal_alias_is_rechecked_after_policy_io_even_when_linked_origin_is_unchanged(native,monkeypatch):
+    world=native['world'];system=native['system'];other,other_path=world['admit']('base/cv/other-policy.pdf',PDF)
+    alias,alias_path=world['admit']('base/cv/literal-alias.pdf',PDF)
+    alias['canonical_origin']=other['id'];alias_path.unlink();alias_path.symlink_to(other_path.name)
+    world['binding']['record_links']=[dict(posting_id='job-one',fields=[dict(field='materials.resume_source',
+        source_literal=alias['virtual_path'],active_value='legacy-relative.pdf',origin_id=other['id'])])]
+    world['owner']();config=copy.deepcopy(native['config']);config['source_policy']=copy.deepcopy(world['policy'])
+    config['policies']={'resume':{'enabled':True,'distinct_from':['resume_source']}}
+    settings(native,config);record=system.record('job-one');record['materials']={'resume_source':'legacy-relative.pdf'}
+    system.save(record);prepare(native);record=system.record('job-one')
+    original=M._constraints;changed=[]
+    def replace_alias(*args,**kwargs):
+        result=original(*args,**kwargs)
+        if not changed:alias_path.unlink();alias_path.symlink_to(native['source'].name);changed.append(True)
+        return result
+    monkeypatch.setattr(M,'_constraints',replace_alias)
+    with pytest.raises(Refused):M.stage_fingerprint(system,record,'resume')
+    assert changed and other_path.read_bytes()==PDF

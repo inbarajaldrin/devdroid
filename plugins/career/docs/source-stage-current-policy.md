@@ -12,6 +12,14 @@ unbound virtual namespaces hold visibly. Other physical references keep the
 existing core resolver semantics. No inverse prefix, filename or equal-byte
 identity inference is used, and the actual record remains unchanged.
 
+A linked origin is checked against the source literal's resolved canonical
+origin using the same association validator as ordinary source selection.
+Equal bytes do not establish that association. An active alias may be relative
+when its source literal has an admitted absolute identity. A relative or missing
+source literal without a saved resolver proof is a visible
+`SOURCE_MATERIAL_CHANGED` hold; the policy view does not duplicate the source's
+CAREER/HARNESS/CWD resolution order or execute a selection VM to guess it.
+
 The existing `_constraints` evaluates both the saved full staging body's actual
 input and the owned output. This matters when B has bytes equal to an existing
 object copied from A: the object's historical alias remains A, while an exclusion

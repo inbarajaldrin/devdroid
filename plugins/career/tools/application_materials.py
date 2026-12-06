@@ -865,9 +865,20 @@ def _stage_policy_view(owner,binding,index,rec,selected_paths,policy,projection)
         if links:
             if len(links)!=1 or links[0]['origin_id'] is None:
                 raise Refused('SOURCE_MATERIAL_SCOPE','The declared policy alias has no proved source origin.')
+            literal=links[0]['source_literal']
+            if not isinstance(literal,str) or not literal.startswith('/'):
+                raise Refused('SOURCE_MATERIAL_CHANGED','The policy alias needs an admitted absolute source-literal association; relative resolution is unproved.')
+            resolved=owner._lookup(binding,index,literal)
+            if not isinstance(resolved.get('proof',{}).get('canonical_origin'),str):
+                raise Refused('SOURCE_MATERIAL_CHANGED','The policy literal has no resolved admitted origin.')
+            owner._check_record_link(binding,rec,field,resolved['proof'])
             origin=next(item for item in binding['origins'] if item['id']==links[0]['origin_id'])
             entry,proof,_=owner._origin(binding,origin);expected=(entry,proof)
-            def check_origin(origin=origin,expected=expected):
+            def check_origin(origin=origin,expected=expected,literal=literal,resolved=resolved,field=field):
+                current=owner._lookup(binding,index,literal)
+                if current!=resolved:
+                    raise Refused('SOURCE_STAGE_CHANGED','The policy source literal changed during verification.')
+                owner._check_record_link(binding,rec,field,current['proof'])
                 if owner._origin(binding,origin)[:2]!=expected:
                     raise Refused('SOURCE_STAGE_CHANGED','A bound policy origin changed during verification.')
             checks.append(check_origin);mapped=str(owner._root.path/entry['logical_path'])
