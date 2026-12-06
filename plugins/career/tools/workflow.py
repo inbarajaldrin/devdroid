@@ -530,8 +530,16 @@ class Workflow:
         snapshot.update(step_fields=observed,
                         step_labels=[row['label'] for row in observed if isinstance(row, dict) and isinstance(row.get('label'), str)],
                         channel=(resolver.get('context_defaults') or {}).get('channel'))
+        policy = resolver.get('version') == 2 and not choice
+        target = field
+        if policy:
+            native_name=field.get('field_name',field['name'])
+            targets=[item for item in page.get('fields',[]) if item.get('name')==native_name]
+            if len(targets)!=1:
+                raise Refused('ADAPTER_INFORMATION_CONTRACT','The policy helper needs one exact current native field.')
+            target=targets[0]  # The snapshot above intentionally uses the classified personal meaning.
         receipt = SiteAdapters().invoke(knowledge['site'], 'detail',
-            [*command['arguments'], '--input', json.dumps({'field': field}, default=date_scalar),
+            [*command['arguments'], '--input', json.dumps({'field': target}, default=date_scalar),
              '--context', json.dumps(snapshot, default=date_scalar)], company=resolver['company'])
         value = receipt.get('result')
         if isinstance(value, dict) and value.get('ok') is True:
@@ -540,6 +548,30 @@ class Workflow:
                 'missing' in value and not isinstance(value['missing'], (bool, str)) or
                 value['matched'] and not value.get('missing') and 'value' not in value):
             raise Refused('ADAPTER_ANSWER_RECEIPT', 'The site answer helper returned no matched value or explicit missing fact.')
+        if policy:
+            if (set(value)-{'version','matched','value','meaning','source','missing','write_policy'} or
+                    type(value.get('version')) is not int or value['version']!=2 or
+                    any(key in value and not isinstance(value[key],str) for key in ('meaning','source')) or
+                    not value['matched'] and 'write_policy' in value):
+                raise Refused('ADAPTER_INFORMATION_RECEIPT','Keep the exact version 2 field-policy response.')
+            if value['matched']:
+                packet=value.get('write_policy');spec=packet.get('spec') if isinstance(packet,dict) else None
+                required={'key','label','aid','value','alternatives','source','profile_key','confirm','note'}
+                if (not isinstance(packet,dict) or set(packet)!={'version','spec'} or type(packet['version']) is not int or packet['version']!=1 or
+                        not isinstance(spec,dict) or not required<=set(spec) or set(spec)-required-{'only_if_empty','cascade','confirm_via','rule'} or
+                        any(not isinstance(spec.get(key),str) or not spec[key].strip() for key in ('key','label','aid')) or
+                        type(spec['confirm']) is not bool or any(key in spec and type(spec[key]) is not bool for key in ('only_if_empty','cascade')) or
+                        any(spec.get(key) is not None and not isinstance(spec[key],str) for key in ('source','profile_key','note','confirm_via')) or
+                        not isinstance(spec['alternatives'],list) or any(type(item) not in (str,int,float,bool) for item in spec['alternatives']) or
+                        spec['value'] is not None and type(spec['value']) not in (str,int,float,bool) or
+                        spec.get('rule') is not None and not isinstance(spec['rule'],dict)):
+                    raise Refused('ADAPTER_INFORMATION_RECEIPT','Keep the complete typed source information spec.')
+                try:json.dumps(spec,allow_nan=False)
+                except (TypeError,ValueError):raise Refused('ADAPTER_INFORMATION_RECEIPT','Information policy needs finite DATA values.') from None
+                if spec['confirm'] and not value.get('missing'):
+                    raise Refused('ADAPTER_INFORMATION_RECEIPT','Source confirmation must remain an explicit missing answer.')
+                if not value.get('missing') and target.get('type') in ('text','textarea','email','tel','url','search') and json.dumps(value['value'],sort_keys=True)!=json.dumps(spec['value'],sort_keys=True):
+                    raise Refused('ADAPTER_INFORMATION_RECEIPT','The plaintext response must retain its complete source wanted value.')
         if choice and (type(value.get('version')) is not int or value['version'] != 1 or
                        value['matched'] and not isinstance(value.get('source_decision'), dict)):
             raise Refused('ADAPTER_CHOICE_RECEIPT', 'The choice helper must recompute its complete source decision from current observations.')
@@ -1303,6 +1335,33 @@ class Workflow:
                 if isinstance(item,dict) and digest(item.get('selector')) == digest(native[target].get('selector')):
                     project(item)
             return digest([envelope,stable])
+        def information_surface(observation):
+            self.page(observation,url,prefix=prefix,allow_empty=True)
+            if observation.get('errors'):
+                raise Refused('FORM_ERRORS','Inspect form errors before applying a source write policy.')
+            if self.policy()['posting_flags'] and check(observation.get('text') or '')['flags']:
+                raise Refused('UNTRUSTED_POSTING','The current form text changed to an untrusted instruction.')
+            stable=copy.deepcopy(observation)
+            for item in stable.get('fields',[]):
+                key=(prefix+' / ' if prefix else '')+item['name']
+                rule=classified_rules.get(key,{})
+                for semantic in ('scope','meaning','profile_key','disposition','resume','material_role','subject','value_map'):
+                    if semantic not in item and semantic in rule:item[semantic]=copy.deepcopy(rule[semantic])
+            return digest(stable)
+        def information_context(lease,record_digest):
+            choice_material()
+            if digest(self.record(pid))!=record_digest:
+                raise Refused('MATERIAL_CHANGED','The current application changed during source policy planning.')
+            if any((getattr(self.browser,'state',None) or {}).get(key)!=value for key,value in lease.items()):
+                raise Refused('IDENTITY_OR_PAGE','The owned browser lease changed during source policy planning.')
+        def information_fresh(before,lease,record_digest):
+            information_context(lease,record_digest)
+            fresh=self.browser.read()
+            if schema:fresh=schema.observe(fresh)
+            if information_surface(fresh)!=before:
+                raise Refused('FORM_CHANGED','The complete current page changed during source policy planning.')
+            information_context(lease,record_digest)
+            return fresh
         for name, field in fields.items():
             required=bool(field.get('required') or field.get('schema_required'))
             draft_attempted = False
@@ -1325,8 +1384,20 @@ class Workflow:
                           prior and prior.get('options',[])==field.get('options',[]) or field.get('human_completed'))
             chosen_file=field.get('material_role') in selected_files
             use_adapter=not (explicit_mapping or person_value or chosen_file or upload_field(field) and field.get('material_role'))
+            resolver=(material.get('site_knowledge') or {}).get('field_resolver') or {}
+            if resolver.get('version')==2 and (prior or cached or isinstance(field.get('value_map'),dict) and field['value_map'] and
+                    field['value_map']!=classified_rules.get(name,{}).get('value_map')):
+                use_adapter=False
+            information_call=use_adapter and resolver.get('version')==2
+            information_freeze=None
+            if information_call:
+                choice_material()
+                lease={key:(getattr(self.browser,'state',None) or {}).get(key) for key in ('handle','tab','account','site','context','origin','purpose','posting_id')}
+                information_freeze=(information_surface(page),lease,digest(self.record(pid)))
             claimed=self.adapter_claims(field,page,material) if use_adapter else False
-            resolved = self.adapter_answer(rec, field, page, material, cache) if use_adapter and (claimed is True or claimed is None and value is None) else {'matched': False}
+            resolved = self.adapter_answer(rec, field, page, material, cache) if use_adapter and (claimed is True or claimed is None and (value is None or information_call)) else {'matched': False}
+            if information_call:
+                page=information_fresh(*information_freeze)
             adapter_value = resolved['matched'] and not resolved.get('missing')
             if adapter_value:
                 value, key = resolved['value'], 'adapter data'
@@ -1379,6 +1450,57 @@ class Workflow:
                 source, evidence = prior_plan["source"], prior_plan.get("evidence", [])
             if cached and cached.get("personal") and not ask_each_job:
                 value, source, evidence = cached["value"], "reused", []
+            source_information=None
+            retained_unexplained=False
+            packet=resolved.get('write_policy')
+            if information_call and packet is not None:
+                spec=packet['spec']
+                native_name=field.get('field_name',name)
+                native=next(item for item in page['fields'] if item['name']==native_name)
+                source_information=dict(version=2,response=copy.deepcopy(resolved),native_before=copy.deepcopy(native),
+                                        native_after=copy.deepcopy(native),material_digest=current_material)
+                retained_nonblank=spec.get('only_if_empty') and isinstance(native.get('value'),str) and bool(native['value'].strip())
+                if resolved.get('missing'):
+                    # A technical checkpoint cannot confirm a newly missing source fact.
+                    value=None
+                    field=dict(field,disposition='ask')
+                    source='missing'
+                if not resolved.get('missing') or retained_nonblank:
+                    if (spec.get('cascade') or native.get('type') not in ('text','textarea','email','tel','url','search') or
+                            set(native.get('write',{}))!={'command'} or native['write']['command']!='fill' or
+                            native.get('options') or native.get('choice') or not isinstance(native.get('value'),str)):
+                        raise Refused('ADAPTER_INFORMATION_UNSUPPORTED','This source policy needs an unproved native writer; no flat fallback is permitted.')
+                    page=information_fresh(*information_freeze)
+                    native=next(item for item in page['fields'] if item['name']==native_name)
+                    desired=value
+                    if isinstance(desired,bool):desired='Yes' if desired else 'No'
+                    elif isinstance(desired,(int,float)):desired=str(desired)
+                    if not isinstance(desired,str) and not retained_nonblank:
+                        raise Refused('ADAPTER_INFORMATION_UNSUPPORTED','The source plaintext policy needs a scalar wanted value.')
+                    if spec.get('only_if_empty') and native['value'].strip():
+                        value=native['value']
+                        retained_unexplained=bool(resolved.get('missing')) or not compare_value(value,desired,native.get('compare'))
+                        if retained_unexplained:
+                            field=dict(field,disposition='ask')
+                            source='retained native value (unexplained)'
+                            draft_note='The source preserves this existing value, which does not match its known wanted answer.'
+                        else:source='adapter data'
+                    else:
+                        if spec.get('only_if_empty'):
+                            self.browser.fill(native_name,desired,native['type'],only_if_empty=True)
+                        else:self.browser.fill(native_name,desired,native['type'])
+                        fresh=self.browser.read()
+                        if schema:fresh=schema.observe(fresh)
+                        information_surface(fresh)
+                        information_context(information_freeze[1],information_freeze[2])
+                        actual=next((item for item in fresh['fields'] if item['name']==native_name),None)
+                        if actual is None or not compare_value(actual.get('value'),desired,native.get('compare')):
+                            raise Refused('READBACK_MISMATCH','The source policy write did not produce its known wanted value.')
+                        if personal_control(actual) and not actual.get('human_completed'):
+                            raise Refused('SENSITIVE_FIELD','The current field now requires personal handling.')
+                        value=actual['value'];page=fresh
+                    source_information['native_after']=copy.deepcopy(next(item for item in page['fields'] if item['name']==native_name))
+                    handled.add(name)
             source_choice = None
             choice_data = resolved.get('choice')
             resolver = (material.get('site_knowledge') or {}).get('field_resolver') or {}
@@ -1520,6 +1642,10 @@ class Workflow:
                 row['choice_identity'] = copy.deepcopy(field['choice_identity'])
             if source_choice is not None:
                 row.update(source_decision=copy.deepcopy(choice_data['source_decision']), source_choice=source_choice)
+            if source_information is not None:
+                row.update(source_information=source_information,wanted=copy.deepcopy(packet['spec']['value']),material_dependent=True)
+                if retained_unexplained:
+                    row.update(value=value,missing=True,profile_key=None,source='retained native value (unexplained)')
             if draft_attempted:row['draft_contract'] = DRAFT_CONTRACT
             elif prior_plan and prior_plan.get('draft_contract'):row['draft_contract'] = prior_plan['draft_contract']
             row["step_id"] = self.step(page)["id"]

@@ -45,10 +45,13 @@ def validate_manifest(manifest,site):
 
 def resolver_descriptor(directory,descriptor,*,kind=None,reader=None):
     if descriptor is None:return None
-    if (not isinstance(descriptor,dict) or type(descriptor.get('version')) is not int or descriptor['version']!=1 or
+    if (not isinstance(descriptor,dict) or type(descriptor.get('version')) is not int or descriptor['version'] not in (1,2) or
             not isinstance(descriptor.get('enabled',True),bool) or not isinstance(descriptor.get('arguments'),list) or
             any(not isinstance(arg,str) or '\0' in arg for arg in descriptor['arguments'])):
-        raise Refused('ADAPTER_RESOLVER_FORMAT','Data resolvers require version 1 and an explicit argument list.')
+        raise Refused('ADAPTER_RESOLVER_FORMAT','Data resolvers require a supported explicit version and argument list.')
+    if descriptor['version']==2 and (kind!='field_resolver' or descriptor['arguments']!=['--helper','resolve-field-policy'] or
+            set(descriptor)-{'version','enabled','arguments','company','files','context_schema','context_defaults','coverage'}):
+        raise Refused('ADAPTER_RESOLVER_FORMAT','Version 2 is the closed field-policy DATA resolver opt-in.')
     if not descriptor.get('enabled',True):return None
     defaults=descriptor.get('context_defaults',{})
     if (not isinstance(defaults,dict) or set(defaults)-{'channel'} or
