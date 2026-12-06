@@ -1,13 +1,20 @@
 """Opt-in independent intake channels; public links remain untrusted records."""
 import hashlib
+from contextlib import ExitStack
+from copy import deepcopy
 import ipaddress
+import json
+from pathlib import Path
 import re
 import socket
 import urllib.error
 import urllib.request
 from urllib.parse import parse_qsl, urlsplit, urlunsplit
+from uuid import uuid4
 
-from runtime import Refused, locked, now, read_json, slug, write_json
+import yaml
+
+from runtime import PERSON_BY, Refused, locked, now, read_json, slug, write_json
 
 
 def safe_url(value):
@@ -126,3 +133,164 @@ def add(workflow, url, *, fetcher=None, channel='forwarded', evidence=None):
         events.append(event)
         write_json(workflow.root / 'data/intake.json', events)
         return event
+
+
+def _digest(value):
+    try:
+        raw=json.dumps(value,sort_keys=True,separators=(',',':'),allow_nan=False).encode()
+    except (TypeError,ValueError) as error:
+        raise Refused('INTAKE_DETAIL_PROTOCOL','Source detail must be finite JSON data.') from error
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _adapters():
+    from site_adapters import SiteAdapters
+    return SiteAdapters()
+
+
+def _companies(root):
+    path=root/'companies.yml'
+    try:config=yaml.safe_load(path.read_text()) if path.is_file() else {}
+    except (OSError,yaml.YAMLError) as error:
+        raise Refused('INTAKE_COMPANY','Read and repair the existing company choices before associating this record.') from error
+    if config is not None and not isinstance(config,dict):
+        raise Refused('INTAKE_COMPANY','Company configuration must be an object with company rows.')
+    rows=(config or {}).get('companies',[])
+    if not isinstance(rows,list) or any(not isinstance(row,dict) for row in rows):
+        raise Refused('INTAKE_COMPANY','Choose an existing configured company.')
+    return rows
+
+
+def _company(rows,key):
+    from workspace import company_identity
+    matches=[row for row in rows if company_identity({'company':row.get('name')},row)==key]
+    if (not isinstance(key,str) or not key.strip() or len(matches)!=1 or
+            not isinstance(matches[0].get('name'),str) or not matches[0]['name'].strip() or
+            sum(row.get('name')==matches[0]['name'] for row in rows)!=1):
+        raise Refused('INTAKE_COMPANY','Select one exact configured company identity.')
+    return matches[0]
+
+
+def _capture_path(root,detail_id):
+    from integrations import Agents
+    if not isinstance(detail_id,str) or not re.fullmatch('[a-f0-9]{32}',detail_id):
+        raise Refused('INTAKE_DETAIL','Use the server detail capture id.')
+    return Agents._private_path(root,'.private/intake-details/'+detail_id+'.json')
+
+
+def _eligible(workflow,rec):
+    from work_request_store import WorkRequestStore
+    from worker_queue import company_reservations
+    if (rec.get('status') not in ('new','enriched') or rec.get('untrusted') is not True or
+            rec.get('submission') or rec.get('ruling') or
+            (workflow.adir(rec['id'])/'submit-intent.json').exists()):
+        raise Refused('INTAKE_ASSOCIATION_STATE','Associate only a new, unattempted and unapproved intake record.')
+    if (any(pid==rec['id'] for _,pid,_ in WorkRequestStore(workflow.root).unsettled()) or
+            any(row['state']=='active' and row['scope']['application_id']==rec['id']
+                for row in company_reservations(workflow.root))):
+        raise Refused('INTAKE_ASSOCIATION_STATE','Reconcile unsettled requests and company work before changing routing.')
+
+
+def _row(result):
+    if isinstance(result,dict) and 'ok' in result:
+        if result.get('ok') is not True or 'data' not in result:
+            raise Refused('INTAKE_DETAIL_PROTOCOL','The selected detail command did not return observed data.')
+        result=result['data']
+    if isinstance(result,list):
+        if len(result)!=1:
+            raise Refused('INTAKE_DETAIL_PROTOCOL','Read exactly one observed posting row.')
+        result=result[0]
+    if not isinstance(result,dict) or not isinstance(result.get('title'),str) or not result['title'].strip():
+        raise Refused('INTAKE_DETAIL_PROTOCOL','The selected detail command needs one observed posting object with a title.')
+    return deepcopy(result)
+
+
+def detail(workflow,pid,*,adapter,arguments,adapter_company=None):
+    """Capture one selected adapter read; no association or application request."""
+    from site_adapters import identifier
+    adapter=identifier(adapter)
+    if adapter_company is not None:identifier(adapter_company)
+    if not isinstance(arguments,list) or any(not isinstance(arg,str) or '\0' in arg for arg in arguments):
+        raise Refused('INTAKE_DETAIL_ARGS','Pass the selected source command arguments as strings.')
+    with locked(workflow.root,blocking=False), locked(workflow.root/'.application'/slug(pid),blocking=False):
+        rec=workflow.record(pid);_eligible(workflow,rec)
+        urls={rec.get('url'),(rec.get('posting') or {}).get('apply_url')}-{None}
+        if not any(arg in urls or arg.split('=',1)[-1] in urls for arg in arguments):
+            raise Refused('INTAKE_DETAIL_ARGS','Pass this record’s current intake URL explicitly to the detail command.')
+        before=_digest(rec);companies=deepcopy(_companies(workflow.root))
+    api=_adapters();knowledge=api.describe(adapter,company=adapter_company)
+    if knowledge.get('commands',{}).get('detail',{}).get('access')!='read':
+        raise Refused('INTAKE_DETAIL_READ_ONLY','Choose an explicitly read-only detail command.')
+    receipt=api.invoke(adapter,'detail',arguments,company=adapter_company)
+    observed=_row(receipt['result'])
+    if receipt['knowledge']!=knowledge or api.describe(adapter,company=adapter_company)!=knowledge:
+        raise Refused('INTAKE_DETAIL_STALE','Source knowledge changed while reading the posting.')
+    with locked(workflow.root,blocking=False), locked(workflow.root/'.application'/pid,blocking=False):
+        current=workflow.record(pid);_eligible(workflow,current)
+        if _digest(current)!=before or _companies(workflow.root)!=companies:
+            raise Refused('INTAKE_DETAIL_STALE','The intake record or company choices changed during the source read.')
+        capture=dict(version=1,id=uuid4().hex,root=str(workflow.root.resolve()),posting_id=pid,
+            record_digest=before,url=rec['url'],input_url=(rec.get('posting') or {}).get('apply_url'),created_at=now(),adapter=adapter,
+            adapter_company=adapter_company,arguments=deepcopy(arguments),receipt=deepcopy(receipt),
+            observed=observed,companies=companies)
+        capture['seen']=_digest(capture)
+        write_json(_capture_path(workflow.root,capture['id']),capture)
+        return deepcopy(capture)
+
+
+def associate(workflow,pid,*,detail_id,seen,company_key,site,application_url_field,by):
+    """Personally associate captured data with an existing company; no wake/fill."""
+    if by not in PERSON_BY:
+        raise Refused('PERSON_APPROVAL','Choose this posting’s company and login personally.')
+    from site_adapters import identifier
+    capture_path=_capture_path(workflow.root,detail_id)
+    capture=read_json(capture_path)
+    if (not isinstance(capture,dict) or capture.get('version')!=1 or capture.get('id')!=detail_id or
+            capture.get('root')!=str(workflow.root.resolve()) or capture.get('posting_id')!=pid or
+            capture.get('seen')!=seen or _digest({k:v for k,v in capture.items() if k!='seen'})!=seen):
+        raise Refused('INTAKE_DETAIL_STALE','Inspect the unchanged server capture for this intake record.')
+    chosen=_company(capture['companies'],company_key)
+    if site!=chosen.get('login') or not isinstance(site,str):
+        raise Refused('INTAKE_COMPANY','Choose the exact login configured for the selected company.')
+    if not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._-]*',site):
+        raise Refused('INTAKE_COMPANY','Choose an enrolled sign-in site name from the configured company.')
+    identifier(chosen.get('adapter'))
+    for key in ('adapter_company','adapter_application'):
+        if chosen.get(key) is not None:identifier(chosen[key])
+    if (not isinstance(application_url_field,str) or application_url_field not in capture['observed'] or
+            not isinstance(capture['observed'][application_url_field],str)):
+        raise Refused('INTAKE_APPLICATION_URL','Select an actual observed source URL field.')
+    application_url=safe_url(capture['observed'][application_url_field])
+    from workspace import company,company_identity,company_gate
+    from current_requests import CurrentRequests
+    old=workflow.record(pid);old_key=company_identity(old,company(workflow.root,old))
+    with ExitStack() as gates:
+        for key in sorted({old_key,company_key}):gates.enter_context(company_gate(workflow.root,key))
+        for path in (workflow.root,workflow.root/'.application'/slug(pid),workflow.root/'.records',CurrentRequests(workflow.root).directory):
+            gates.enter_context(locked(path,blocking=False))
+        rec=workflow.record(pid);_eligible(workflow,rec)
+        if (company_identity(rec,company(workflow.root,rec))!=old_key or
+                _digest(rec)!=capture['record_digest'] or rec.get('url')!=capture['url'] or
+                _company(_companies(workflow.root),company_key)!=chosen or
+                _adapters().describe(capture['adapter'],company=capture['adapter_company'])!=capture['receipt']['knowledge']):
+            raise Refused('INTAKE_DETAIL_STALE','Record, source knowledge or chosen company changed; inspect a new capture.')
+        current=read_json(capture_path)
+        if current!=capture:raise Refused('INTAKE_DETAIL_STALE','The server detail capture changed during association.')
+        # The discovery company remains source data. Ownership uses only this
+        # personally selected configured row, including its application adapter.
+        rec.update(company=chosen['name'],login=site,site=site,adapter=chosen['adapter'],status='enriched',untrusted=True)
+        for key in ('adapter_company','adapter_application'):
+            if chosen.get(key) is not None:rec[key]=chosen[key]
+            else:rec.pop(key,None)
+        for key in ('title','location','description'):
+            value=capture['observed'].get(key)
+            if isinstance(value,str):rec[key]=value
+        rec['posting']={**rec.get('posting',{}),**deepcopy(capture['observed']), 'apply_url':application_url}
+        rec.setdefault('source_evidence',dict(adapter=capture['adapter'],posting=deepcopy(capture['observed'])))
+        rec['intake_association']=dict(detail_id=detail_id,seen=seen,company_key=company_key,company=deepcopy(chosen),
+            site=site,application_url_field=application_url_field,application_url=application_url,
+            discovery_adapter=capture['adapter'],observed_company=capture['observed'].get('company'),
+            original_intake_url=capture['url'],original_intake_apply_url=capture['input_url'],by=by,confirmed_at=now())
+        rec['intake_association']['digest']=_digest(rec['intake_association'])
+        write_json(workflow.root/'data/postings'/(pid+'.json'),rec)
+        return dict(posting_id=pid,record=rec,association=deepcopy(rec['intake_association']))

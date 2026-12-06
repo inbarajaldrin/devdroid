@@ -119,6 +119,15 @@ def main(argv=None, *, action_dispatcher=None):
     item.add_argument("channel")
     item.add_argument("--enabled", choices=("yes", "no"), required=True)
     item.add_argument("--quota", type=int)
+    item = intake.add_parser('detail',help='Capture the selected read-only source detail for an intake record')
+    item.add_argument('pid')
+    item.add_argument('--adapter',required=True)
+    item.add_argument('--arguments-file',type=Path,required=True)
+    item.add_argument('--adapter-company')
+    item = intake.add_parser('associate',help='Personally associate a captured intake record with an existing company')
+    item.add_argument('pid')
+    for option in ('detail-id','seen','company-key','site','application-url-field'):
+        item.add_argument('--'+option,required=True)
     command = commands.add_parser("mail", help="Read-only Gmail reply observations")
     mail_commands = command.add_subparsers(dest="operation", required=True)
     mail_commands.add_parser("poll")
@@ -373,6 +382,14 @@ def main(argv=None, *, action_dispatcher=None):
             import intake
             if operation == "configure":
                 args["enabled"] = args["enabled"] == "yes"
+            elif operation=='detail':
+                args['arguments']=json.loads(args.pop('arguments_file').read_text())
+            elif operation=='associate':
+                shown=read_json(intake._capture_path(workflow.root,args['detail_id']))
+                print(json.dumps(dict(capture=shown,selection=args),indent=2,ensure_ascii=False))
+                if not sys.stdin.isatty() or input('Type yes to associate this observed posting with the selected company and login: ')!='yes':
+                    raise Refused('PERSON_APPROVAL','Choose the company and login in the app or confirm personally in a terminal.')
+                args['by']='terminal-person'
             result = getattr(intake, operation)(workflow, **args)
         else:
             import mail

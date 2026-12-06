@@ -903,6 +903,24 @@ class Handler(BaseHTTPRequestHandler):
                 return self._error(404, 'No such application')
             except (ValueError, UnicodeDecodeError) as error:
                 return self._error(400, str(error))
+        if parts in (['intake','detail'],['intake','associate']):
+            try:
+                import intake
+                body=self._read_body()
+                if not isinstance(body,dict):return self._error(400,'Supply documented intake detail or association arguments.')
+                if parts[1]=='detail':
+                    if set(body)-{'pid','adapter','arguments','adapter_company'} or not {'pid','adapter','arguments'}<=set(body):
+                        return self._error(400,'Supply pid, adapter, arguments and optional adapter_company.')
+                    result=intake.detail(self.store.workflow(),**body)
+                else:
+                    by=self._followup_origin
+                    if body.pop('by',by)!=by:raise Refused('PERSON_APPROVAL','The association must match the authenticated personal surface.')
+                    if set(body)!={'pid','detail_id','seen','company_key','site','application_url_field'}:
+                        return self._error(400,'Select the exact captured detail, company, login and observed URL field.')
+                    result=intake.associate(self.store.workflow(),**body,by=by)
+                return self._json(200,result)
+            except Refused as error:return self._json(409,dict(code=error.code,error=str(error)))
+            except (OSError,ValueError,TypeError,KeyError):return self._error(400,'Supply documented intake arguments and readable source data.')
         if parts in (["daily", "preview"], ["daily", "approve"], ["intake"], ["intake", "channels"], ["mail", "poll"]):
             try:
                 body = self._read_body()
