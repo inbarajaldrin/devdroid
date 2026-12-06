@@ -19,6 +19,7 @@ import sys
 import tempfile
 import uuid
 import re
+import unicodedata
 from urllib.parse import urlsplit
 
 import yaml
@@ -79,7 +80,7 @@ def _roots(source, destination):
     return source, destination
 
 
-def _mappings(source, harness):
+def _mappings(source, harness, files):
     pairs = [(p.relative_to(source).as_posix(), 'data/' + p.name)
              for p in sorted((source / 'harness/data').glob('*'))
              if not p.name.startswith('competition')]
@@ -98,8 +99,15 @@ def _mappings(source, harness):
         pairs += [('WRITING.md', 'writing.md'), ('STATE.md', 'rulings.md')]
         pairs += [(p.name, 'resume/' + p.name) for p in source.glob('resume.*') if p.is_file()]
     selected = []
+    observed={row['path'] for row in files}
+    folded=lambda value:unicodedata.normalize('NFC',value).casefold()
     for old, new in pairs:
         if (source / old).exists() or (source / old).is_symlink():
+            if old not in observed:
+                aliases=[name for name in observed if folded(name)==folded(old) and (source/name).samefile(source/old)]
+                if len(aliases)!=1:
+                    raise Refused('MIGRATION_PATH','An import mapping has no unique observed source spelling: '+old)
+                old=aliases[0]
             previous = next((item for item in selected if item['target'] == new), None)
             if previous:
                 if (source / old).samefile(source / previous['source']):
@@ -152,7 +160,7 @@ def preview(source, *, destination=None, require_phone=True, operations=None, ma
     from workspace import Workspace
     counts = Workspace(source).inspect()['counts']
     files = inventory(source)
-    mappings = _mappings(source, harness)
+    mappings = _mappings(source, harness, files)
     _check_destination_paths(files,mappings)
     for row in files:
         if row['kind'] == 'symlink' and any(row['path'] == m['source'] or row['path'].startswith(m['source'] + '/') for m in mappings):
@@ -165,10 +173,10 @@ def preview(source, *, destination=None, require_phone=True, operations=None, ma
             'mail_account': mail_account, 'mail_query': mail_query,
             'company_templates': copy.deepcopy(company_templates), 'site_mapping': copy.deepcopy(site_mapping),
             'binding_catalog':copy.deepcopy(binding_catalog),
-            'archive_paths': ([m['source'] for m in _mappings(source, True)
-                               if m['source']=='applications' or m['source'].startswith('harness/')] +
+            'archive_paths': ([m['source'] for m in mappings
+                               if m['source'].casefold()=='applications' or m['source'].casefold().startswith('harness/')] +
                               ['harness/tools', 'harness/app', 'harness/web']) if harness
-                             else [m['source'] for m in _mappings(source, False)],
+                             else [m['source'] for m in mappings],
             'preservation': 'All source bytes backed up; non-job projects stay in the original folder.'}
     if type(require_phone) is not bool:
         raise Refused('MIGRATION_CHOICE', 'Confirm whether the existing paired phone must switch with the web app.')
@@ -610,8 +618,13 @@ def _copy(source, target):
 
 def _verify(source, backup, expected):
     # Compare bytes and directory counts, not just a tarball's checksum.
-    if inventory(source) != expected or inventory(backup) != expected:
+    source_observation=inventory(source)
+    if source_observation != expected:
         raise Refused('MIGRATION_BYTES', 'Source or backup bytes changed; preserve this attempt and preview again.')
+    backup_observation=inventory(backup)
+    if backup_observation != expected:
+        raise Refused('MIGRATION_BYTES', 'Source or backup bytes changed; preserve this attempt and preview again.')
+    return dict(source_observation=source_observation,backup_observation=backup_observation)
 
 
 def _legacy_intents(raw):
@@ -731,13 +744,23 @@ def _archive_browser_contexts(stage):
 
 
 def _native(stage, plan, raw):
+    observations=[]
+    sources={row['path']:row for row in plan['files']}
     for mapping in plan['mappings']:
         original, copied = raw / mapping['source'], stage / mapping['target']
         _copy(original, copied)
-        copied_rows = {r['path']: r for r in inventory(copied)} if original.is_dir() else {}
-        if (any(copied_rows.get(r['path']) != r for r in inventory(original)) if original.is_dir()
-                else checksum(original) != checksum(copied)):
-            raise Refused('MIGRATION_BYTES', 'Imported material differs from the verified backup.')
+        if original.is_dir():
+            files=inventory(copied)
+            copied_rows={r['path']:r for r in files}
+            if any(copied_rows.get(r['path'])!=r for r in inventory(original)):
+                raise Refused('MIGRATION_BYTES', 'Imported material differs from the verified backup.')
+        else:
+            copied_sha=checksum(copied)
+            if checksum(original)!=copied_sha:
+                raise Refused('MIGRATION_BYTES', 'Imported material differs from the verified backup.')
+            info=copied.stat()
+            files=[dict(path='',kind='file',mode=stat.S_IMODE(info.st_mode),size=info.st_size,sha256=copied_sha)]
+        observations.append(dict(mapping,source_row=copy.deepcopy(sources[mapping['source']]),files=files))
     for old, new in (('data/answers.json', 'answers/saved.json'),
                      ('data/earlier_answers.json', 'answers/earlier.json'),
                      ('field-rules.json', 'answers/labels.json')):
@@ -759,7 +782,7 @@ def _native(stage, plan, raw):
             _archive_legacy_forms(stage, record)
             if (record.get('career_import') or {}).get('archived_artifacts'):
                 write_json(path, record)
-        return
+        return observations
     from workspace import Workspace
     source = Path(plan['source'])
     intents = _legacy_intents(raw)
@@ -781,6 +804,7 @@ def _native(stage, plan, raw):
         write_json(path, rec)
     write_json(stage / 'data/chat.json', Workspace(source).listing('chat'))
     write_json(stage / '.private/import.json', {'version': 1, 'layout': 'harness', 'source': str(source)})
+    return observations
 
 
 def _resume_paths(stage, plan):

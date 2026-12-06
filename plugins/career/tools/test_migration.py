@@ -385,6 +385,27 @@ def test_overlapping_resume_destinations_refuse_before_preview_or_effects(move,s
     assert not calls and not target.exists() and snapshot(source)==before
 
 
+def test_import_verification_returns_the_existing_copy_observations_for_binding_builder(move,monkeypatch):
+    source,target,ops,calls=move
+    verify,native=migration._verify,migration._native
+    copied=[];mapped=[]
+    def observe_copy(*args):
+        result=verify(*args);copied.append(result);return result
+    def observe_native(*args):
+        result=native(*args);mapped.extend(result);return result
+    monkeypatch.setattr(migration,'_verify',observe_copy)
+    monkeypatch.setattr(migration,'_native',observe_native)
+    plan=preview(source)
+    migrate(plan,confirmation=plan['digest'],operations=ops)
+    assert copied[0]['source_observation']==copied[0]['backup_observation']==plan['files']
+    assert [{key:row[key] for key in ('source','target')} for row in mapped]==plan['mappings']
+    for row in mapped:
+        assert row['source_row']==next(original for original in plan['files'] if original['path']==row['source'])
+        if row['source_row']['kind']=='file':
+            assert row['files']==[dict(row['source_row'],path='')]
+        else:assert all(observation['path'] for observation in row['files'])
+
+
 def test_resume_outside_source_refuses_without_outside_reads(move, tmp_path):
     source, target, ops, calls = move
     outside = tmp_path / 'outside.pdf'
@@ -421,6 +442,7 @@ def test_existing_default_home_becomes_data_only_and_original_is_retained(legacy
         write_json(target / 'data/new.json', {})
     plan = preview(target)
     assert plan['same_home']
+    assert all(mapping['source'] in {row['path'] for row in plan['files']} for mapping in plan['mappings'])
     result = migrate(plan, confirmation=plan['digest'], operations=ops)
     retained = Path(result['attempt']) / 'original-home'
     assert snapshot(retained) == before
