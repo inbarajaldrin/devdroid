@@ -131,8 +131,9 @@ class Followups:
         self.agents, self.runner = agents, runner
         self.reader = reader
 
-    def _read_json(self, path, default=None):
-        return self.reader.json(path, default) if self.reader is not None else read_json(path, default)
+    def _read_json(self, path, default=None, *, reader=None):
+        selected = self.reader if reader is None else reader
+        return selected.json(path, default) if selected is not None else read_json(path, default)
 
     def _path(self, *parts):
         path = self.directory.joinpath(*parts)
@@ -542,9 +543,9 @@ class Followups:
             command={'account': account, 'service': 'calendar', 'resources': ['events'], 'method': 'insert',
                      'params': {'calendarId': calendar_id, 'sendUpdates': send_updates}, 'body': event})
 
-    def plan(self, plan_id):
+    def plan(self, plan_id, *, reader=None):
         _require(isinstance(plan_id, str) and re.fullmatch('[a-f0-9]{64}', plan_id), 'FOLLOWUP_PLAN')
-        value = self._read_json(self._path('plans', plan_id + '.json'))
+        value = self._read_json(self._path('plans', plan_id + '.json'), reader=reader)
         _require(isinstance(value, dict) and value.get('id') == plan_id and value.get('digest') == plan_id
                  and digest({k: v for k, v in value.items() if k not in ('id', 'digest')}) == plan_id,
                  'FOLLOWUP_PLAN', 'The immutable followup preview changed.')
@@ -552,8 +553,7 @@ class Followups:
 
     def _validate(self, plan):
         if plan.get('action') in ('fill-assessment', 'submit-assessment'):
-            from assessment_native import NativeAssessments
-            NativeAssessments(self.root).validate_plan(plan)
+            self._native_component().validate_plan(plan)
             return
         self._source(plan['source'])
         _require(digest(self.known_facts()) == plan['facts_digest'], 'FOLLOWUP_STALE', 'Known facts changed; preview again.')
@@ -578,7 +578,9 @@ class Followups:
                  and request_nonce.isprintable(), 'FOLLOWUP_NONCE')
         nonce_digest = digest(['current-user-request', request_nonce])
         request_id = nonce_digest[:32]
-        plan = self.plan(plan_id)
+        routing_reader = self.reader or RegularReader(self.root)
+        plan = self.plan(plan_id, reader=routing_reader)
+        native = plan['action'] in ('fill-assessment','submit-assessment')
         with ExitStack() as gates:
             if plan['action'] in ('fill-assessment', 'submit-assessment'):
                 from workspace import company_gate
@@ -586,13 +588,12 @@ class Followups:
             gates.enter_context(locked(self._path()))
             # A company transition and a native request cannot both pass their
             # idle checks. The company gate always precedes the journal lock.
-            _require(self.plan(plan_id) == plan, 'FOLLOWUP_STALE')
+            _require(self.plan(plan_id, reader=routing_reader if native else None) == plan, 'FOLLOWUP_STALE')
             _require(displayed_digest == plan['digest'], 'FOLLOWUP_STALE')
-            native = plan['action'] in ('fill-assessment','submit-assessment')
             local = self._native_component().followups if native else self
             prior = local._read_json(self._request_path(request_id))
             if prior is not None:
-                prior = self.status(request_id)
+                prior = local.status(request_id)
                 _require(prior.get('nonce_digest') == nonce_digest and prior.get('by') == by
                          and prior.get('authority') == {'kind': 'current-user-request'}
                          and prior.get('plan_digest') == plan['digest'] and prior.get('target') == plan['target'],
@@ -619,7 +620,7 @@ class Followups:
         latest = local._read_json(self._path('latest.json'), {})
         slot = self._request_slot(plan)
         if latest.get(slot):
-            prior = self.status(latest[slot])
+            prior = local.status(latest[slot])
             _require(prior['state'] in ('pending', 'cancelled') or
                      prior['state'] == 'held' and plan['action'] in ('fill-assessment', 'submit-assessment')
                      and not prior.get('execution_started_at') and authority['kind'] == 'current-user-request' or
@@ -655,8 +656,8 @@ class Followups:
                                  authority={'kind': 'calendar-preference', 'digest': digest(preference)})
         return self.execute(record['id'])
 
-    def status(self, request_id):
-        value = self._read_json(self._request_path(request_id))
+    def status(self, request_id, *, reader=None):
+        value = self._read_json(self._request_path(request_id), reader=reader)
         _require(isinstance(value, dict) and value.get('id') == request_id and value.get('version') == 1,
                  'CURRENT_REQUEST_REQUIRED')
         return value
@@ -664,7 +665,7 @@ class Followups:
     def cancel(self, request_id, *, by):
         _require(by in PERSON_BY, 'CURRENT_REQUEST_REQUIRED')
         with locked(self._path()):
-            value = self.status(request_id)
+            value = self.status(request_id, reader=self.reader or RegularReader(self.root))
             _require(value['state'] == 'pending', 'FOLLOWUP_ALREADY_ATTEMPTED')
             if value.get('target', {}).get('action') in ('fill-assessment','submit-assessment'):
                 local = self._native_component().followups
@@ -719,9 +720,8 @@ class Followups:
         return deepcopy(record)
 
     def claim_native(self, request_id, assessment_id, *, browser_lease):
-        from assessment_native import NativeAssessments
         with locked(self._path()):
-            owner = NativeAssessments(self.root)
+            owner = self._native_component()
             record = owner.pending(request_id, assessment_id, action='submit')
             snapshot = owner.snapshot(assessment_id)
             _require(snapshot['browser'] == browser_lease, 'ASSESSMENT_BROWSER_CHANGED')
@@ -731,9 +731,8 @@ class Followups:
             return record
 
     def begin_native(self, request_id, assessment_id, *, browser_lease):
-        from assessment_native import NativeAssessments
         with locked(self._path()):
-            owner = NativeAssessments(self.root)
+            owner = self._native_component()
             record = owner.pending(request_id, assessment_id, action='submit', state='claimed')
             _require(record['execution']['browser'] == browser_lease and not record.get('execution_started_at'),
                      'CURRENT_REQUEST_REQUIRED')
@@ -744,7 +743,7 @@ class Followups:
     def finish_native(self, request_id, assessment_id, *, state, receipt):
         _require(state in ('completed', 'held', 'cancelled', 'uncertain'), 'FOLLOWUP_STATE')
         with locked(self._path()):
-            record = self.status(request_id)
+            record = self.status(request_id, reader=self.reader or RegularReader(self.root))
             _require(record.get('target', {}).get('assessment_id') == assessment_id and
                      record['target']['action'] in ('fill-assessment', 'submit-assessment'), 'CURRENT_REQUEST_REQUIRED')
             if record['state'] == state and record.get('receipt') == receipt:

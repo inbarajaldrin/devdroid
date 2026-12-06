@@ -90,6 +90,18 @@ additional owned assessment/source or material reload. It runs at mutation admis
 native cancellation/request issuance and native fill outcome publication, not
 on every native read. New guard reads use the shared scoped `RegularReader`.
 
+Native routing and subsequent metadata reopens use that decoder too. The existing
+`plan(plan_id, *, reader=None)` and `status(request_id, *, reader=None)` methods
+keep the same parser and validators. Omitting the argument preserves the
+instance's configured reader or its ordinary default IO. Request and cancellation
+decode initial metadata with the scoped reader before learning its domain. Native
+plan rechecks, nonce retries, post-guard prior reads, nested source/snapshot
+validation and native outcome reads continue through a scoped reader at each
+actual open. Native claim/begin instantiate the same component with that reader;
+their authority checks and final action semantics are unchanged. Mail/calendar
+authority and execution behavior are unchanged. A completed safe scan or earlier
+stat cannot protect a later reopen; there is no fallback to an unsafe native read.
+
 An old cancelled request with saved unverified IO still blocks the exact resource,
 even when its latest pointer already names another assessment. The existing
 native fill freeze may record uncertainty after that old cancellation; it
@@ -106,6 +118,12 @@ late handles, malformed/FIFO records, multi-command use of the existing core
 writer, and the inventory read counts. The fixtures emulate process responses
 and typed browser readback; these tests launch no Chrome and prove no real
 service or employer behavior.
+
+`test_native_fill_read_boundaries.py` checks initial routing, repeated plans,
+idempotent nonce reads, post-guard prior replacement, nested native source reads,
+cancellation and native outcome/claim/begin metadata. Its bounded forks replace
+the actual next-open target with a FIFO, including replacement after a successful
+regular stat. Regular reads and normal retry/cancel outcomes remain controls.
 
 The original two-case ACK probe calls the private `_write` method directly. Its
 original file is preserved. An explicitly adapted copy adds only
