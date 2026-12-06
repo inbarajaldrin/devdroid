@@ -74,6 +74,16 @@ does not prove anything about siblings outside the copy. Negative lookup
 coverage is limited to the copied source namespace and its private backup.
 Original CWD and HOME remain explicit unbound labels, with no host defaults.
 
+The shared index represents files and directories, not opaque symlink identities.
+If any such original entry exists, the builder withholds the copied-source
+negative capability entirely and reports `SOURCE_MATERIAL_NEGATIVE_COVERAGE_HELD`.
+The private evidence retains every opaque inventory row, including its literal
+link target; it does not traverse that target. Deleting an opaque backup entry
+therefore cannot turn it into verified absence. Regular admitted origins remain
+usable. An opaque entry inside an active mapping is a typed refusal before mount
+admission, consistent with importer preflight, so a positive mount cannot conceal
+the same missing-identity problem.
+
 The complete raw source inventory supplies initial hashes and directory
 identities. Reviewed mappings supply active destinations forward through the
 existing importer mapping helper. No destination-prefix reversal, filename
@@ -91,7 +101,11 @@ SHA256, size and version, actual active record SHA256, and links for every prese
 
 An absolute original literal can link to its exact indexed origin. Its current
 active value must still equal that literal or the origin's forward logical path.
-Otherwise it stays unresolved. Relative paths and home references also stay
+The harness importer's existing `applications/...` workspace alias is also
+accepted, only for the exact reviewed `applications` → `data/applications`
+mapping and the same absolute original's `applications/...` relative identity.
+It is derived forward from that original, without reversing destination prefixes.
+Otherwise it stays unresolved. Relative original paths and home references stay
 unresolved: the builder does not reproduce the source's CAREER/HARNESS/CWD
 selection order. They retain `origin_id: null` and a typed pending entry. The
 current host holds if such a record branch selects an origin without proof.

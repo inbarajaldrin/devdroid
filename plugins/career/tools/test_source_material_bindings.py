@@ -204,3 +204,75 @@ def test_shared_importer_collision_rule_rejects_distinct_equal_byte_origins(tmp_
     with pytest.raises(Refused) as error:B.verified_copy(plan,backup_path='.private/backups/one/source',
         source_observation=rows,backup_observation=rows,mapped_observations=[])
     assert error.value.code=='MIGRATION_COLLISION'
+
+
+@pytest.mark.parametrize('kind',['file-link','directory-link','dangling-link'])
+def test_deleted_opaque_backup_entry_never_manufactures_absence(imported,monkeypatch,kind):
+    inventory=migration.inventory;created=[]
+    target={'file-link':'base/cv/flavors/Aldrin Inbaraj - CV (2-page).pdf',
+            'directory-link':'base/cv','dangling-link':'unavailable-original-target'}[kind]
+    def with_link(root):
+        root=Path(root)
+        if root.name=='old-Career' and not created:
+            (root/'opaque-alias.pdf').symlink_to(target,target_is_directory=kind=='directory-link')
+            created.append(True)
+        return inventory(root)
+    monkeypatch.setattr(migration,'inventory',with_link)
+    f=imported();proposal=B.preview(f['root'],f['plan'],**f['args'])
+    assert proposal['pending']==[dict(code='SOURCE_MATERIAL_NEGATIVE_COVERAGE_HELD',source='opaque-alias.pdf',
+        kind='symlink',reason='The source index cannot represent this opaque original identity; copied-source negative coverage is withheld.')]
+    binding=json.loads(proposal['artifacts'][proposal['proposed_binding']['path']])
+    assert binding['negative_capabilities']==[]
+    proof=json.loads(next(text for path,text in proposal['artifacts'].items() if path.endswith('material-binding-evidence.json')))
+    assert proof['opaque_entries']==[next(row for row in f['plan']['files'] if row['path']=='opaque-alias.pdf')]
+    owner=publish(f,proposal);inputs={'resume_arg':str(f['source']/'opaque-alias.pdf')}
+    with pytest.raises(Refused):owner.select({'id':'probe'},'resume',inputs)
+    (f['root']/f['backup']/'opaque-alias.pdf').unlink()
+    with pytest.raises(Refused) as error:owner.select({'id':'probe'},'resume',inputs)
+    assert error.value.code=='SOURCE_MATERIAL_SCOPE'
+    assert (f['source']/'opaque-alias.pdf').is_symlink()
+    # Known regular mapped origins remain usable; no new identity is invented.
+    assert owner.select({'id':'default'},'resume',{}).read_verified()==b'synthetic chosen CV bytes'
+
+
+def test_opaque_entry_inside_active_mapping_is_refused_before_mount_admission(imported,monkeypatch):
+    inventory=migration.inventory;created=[]
+    def with_link(root):
+        root=Path(root)
+        if root.name=='old-Career' and not created:
+            folder=root/'base/cv/flavors'
+            (folder/'opaque-alias.pdf').symlink_to('Aldrin Inbaraj - CV (2-page).pdf')
+            created.append(True)
+        return inventory(root)
+    monkeypatch.setattr(migration,'inventory',with_link)
+    with pytest.raises(Refused) as error:imported()
+    assert error.value.code=='SOURCE_MATERIAL_BUILD' and 'opaque original entry' in str(error.value)
+
+
+@pytest.mark.parametrize('original',['absolute','relative'])
+def test_existing_application_alias_is_proved_only_from_absolute_original(imported,monkeypatch,original):
+    inventory=migration.inventory;created=[]
+    def with_application(root):
+        root=Path(root)
+        if root.name=='old-Career' and not created:
+            file=root/'applications/acme/chosen.pdf';file.parent.mkdir(parents=True)
+            file.write_bytes(b'application selected CV')
+            raw=root/'harness/data/postings/posting.json';record=json.loads(raw.read_text())
+            record['materials']={'resume_pdf':str(file) if original=='absolute' else 'applications/acme/chosen.pdf'}
+            raw.write_text(json.dumps(record));created.append(True)
+        return inventory(root)
+    monkeypatch.setattr(migration,'inventory',with_application)
+    f=imported();proposal=B.preview(f['root'],f['plan'],**f['args'])
+    binding=json.loads(proposal['artifacts'][proposal['proposed_binding']['path']])
+    field=binding['record_links'][0]['fields'][0]
+    assert field['active_value']=='applications/acme/chosen.pdf'
+    owner=publish(f,proposal);rec=read_json(f['root']/'data/postings/posting.json')
+    if original=='absolute':
+        assert field['origin_id'] is not None and not proposal['pending']
+        origin=next(row for row in binding['origins'] if row['id']==field['origin_id'])
+        assert origin['original_relative']=='applications/acme/chosen.pdf'
+        assert origin['logical_path']=='data/applications/acme/chosen.pdf'
+        assert owner.select(rec,'resume',{}).read_verified()==b'application selected CV'
+    else:
+        assert field['origin_id'] is None and proposal['pending']
+        with pytest.raises(Refused):owner.select(rec,'resume',{})

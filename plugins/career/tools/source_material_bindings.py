@@ -69,6 +69,9 @@ def _plan(plan):
         _relative(mapping['source']); _relative(mapping['target'])
     # This is the importer's collision rule, including overlapping destinations.
     migration._check_destination_paths(rows, plan['mappings'])
+    for row in rows:
+        if row['kind'] not in ('file', 'directory') and migration._mapped_relative(plan, row['path']) is not None:
+            _fail('An opaque original entry cannot belong to an active mapping; resolve it before importing.')
     return {row['path']:row for row in rows}
 
 
@@ -226,7 +229,11 @@ def preview(home, plan, *, copy_observation, source_module, policy, readset, rec
             logical_path=target.as_posix(), mapping_id=mount['id'], canonical_origin=identity,
             imported={k:row[k] for k in ('sha256', 'size')}))
     virtuals = {row['virtual_path']:row for row in origins}
-    links, evidence, pending = [], [], []
+    opaque = [copy.deepcopy(row) for row in known.values() if row['kind'] not in ('file', 'directory')]
+    links, evidence = [], []
+    pending = [dict(code='SOURCE_MATERIAL_NEGATIVE_COVERAGE_HELD', source=row['path'], kind=row['kind'],
+        reason='The source index cannot represent this opaque original identity; copied-source negative coverage is withheld.')
+        for row in opaque]
     posting_ids, source_records = set(), set()
     for reference in records:
         if not isinstance(reference, dict) or set(reference) != {'source', 'active'}:
@@ -252,7 +259,16 @@ def preview(home, plan, *, copy_observation, source_module, policy, readset, rec
             literal, active_value = old.get(key), new.get(key)
             if literal is not None and not isinstance(literal, str):_fail('Original material literals must be strings or null.')
             origin = virtuals.get(posixpath.normpath(literal)) if literal and literal.startswith('/') else None
-            if origin and active_value not in (literal, origin['logical_path']):origin = None
+            if origin:
+                active_spellings = [literal, origin['logical_path']]
+                mount = next(m for m in mounts if m['id'] == origin['mapping_id'])
+                # _native preserves the workspace's applications/ record alias.
+                # Derive it forward from this original, never from a destination.
+                if (plan['layout'] == 'harness' and mount['source_prefix'] == 'applications'
+                        and mount['logical_prefix'] == 'data/applications'
+                        and origin['original_relative'].startswith('applications/')):
+                    active_spellings.append(origin['original_relative'])
+                if active_value not in active_spellings:origin = None
             field = dict(field='materials.'+key, source_literal=literal, active_value=copy.deepcopy(active_value),
                          origin_id=origin['id'] if origin else None)
             fields.append(field)
@@ -271,12 +287,13 @@ def preview(home, plan, *, copy_observation, source_module, policy, readset, rec
     binding = dict(version=1, id=identity,
         provenance=dict(kind='reviewed-import', plan_digest=plan['digest'], source_index_digest=_sha(index_raw)),
         source_index=dict(path=index_path, sha256=_sha(index_raw)), roots=roots, mounts=mounts,
-        origins=origins, record_links=links, negative_capabilities=[dict(id='copied-source',
+        origins=origins, record_links=links, negative_capabilities=[] if opaque else [dict(id='copied-source',
             virtual_prefix=plan['source'], source_prefix=prefix.rstrip('/'), logical_prefix=backup)])
     binding = validate_binding(binding, index)
     binding_path = '.private/material-source-bindings/'+identity+'.json'
     proof = dict(version=1, plan_digest=plan['digest'], copy_observation_sha256=_sha(copy_observation._payload),
-        source_module=dict(source=source_module, **module_evidence), readset=copy.deepcopy(policy['readset']), records=evidence)
+        source_module=dict(source=source_module, **module_evidence), readset=copy.deepcopy(policy['readset']),
+        opaque_entries=opaque, records=evidence)
     artifacts = {index_path:index_raw.decode(), binding_path:_encoded(binding).decode(),
                  directory+'/material-binding-evidence.json':_encoded(proof).decode()}
     return dict(files={path:_sha(text.encode()) for path,text in artifacts.items()}, artifacts=artifacts,
