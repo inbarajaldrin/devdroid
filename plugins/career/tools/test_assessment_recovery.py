@@ -5,7 +5,9 @@ not DOM execution. No Chrome, service IO, provider calls or public admin issuer.
 """
 import environment
 from copy import deepcopy
+import hashlib
 import os
+from pathlib import Path
 
 import pytest
 
@@ -21,11 +23,24 @@ from test_followups import app, source, message
 from worker_queue import WorkerQueue, close_company, company_reservations
 from work_request_store import route_native_request
 from workflow import digest
+from site_adapters import SiteAdapters, OPENCLI_VERSION
+
+
+def install_reader(h, body='async(hashFiles,catalog,core)=>core'):
+    site=Path.home()/'.opencli/clis'/h.record['binding']['adapter_site']
+    site.mkdir(parents=True,exist_ok=True)
+    (site/'reader.js').write_text(body)
+    write_json(site/'career.json',dict(version=1,opencli=OPENCLI_VERSION,site=h.record['binding']['adapter_site'],
+        platform=dict(version=1,commands={},reader=dict(path='reader.js',sha256=hashlib.sha256(body.encode()).hexdigest())),companies={}))
+    assert SiteAdapters().describe(h.record['binding']['adapter_site'])['reader']['source']==body
+    return site
 
 
 @pytest.fixture
 def filled(history,monkeypatch):
     h=history
+    install_reader(h)
+    monkeypatch.delattr(h.owner.owner,'knowledge')
     h.browser.evidence['definition']=h.owner.owner.definition(h.browser.page)[0]
     broker,did=h.admit(monkeypatch)
     actual=engine(h,broker,did)

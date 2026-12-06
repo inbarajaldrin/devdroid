@@ -19,6 +19,54 @@ def validate_answers(value):
     return deepcopy(value)
 
 
+def assessment_definition(page, *, context, binding, knowledge):
+    declared = page.get('assessment_definition')
+    require(isinstance(declared, dict) and set(declared) == {
+        'version', 'context_digest', 'source_version', 'step_ids', 'raw', 'raw_sha256'},
+        'ASSESSMENT_COVERAGE_REQUIRED')
+    require(type(declared['version']) is int and declared['version'] == 1
+            and isinstance(declared['raw'], str), 'ASSESSMENT_COVERAGE_REQUIRED')
+    actual = hashlib.sha256(declared['raw'].encode()).hexdigest()
+    require(declared['raw_sha256'] == actual and context.get('definition_sha256') == actual
+            and declared['context_digest'] == binding['context_digest']
+            and isinstance(declared['source_version'], str) and bool(declared['source_version'].strip())
+            and declared['source_version'] == context.get('source_version'), 'ASSESSMENT_SOURCE_CHANGED')
+    try:
+        source = json.loads(declared['raw'])
+    except ValueError as error:
+        raise Refused('ASSESSMENT_COVERAGE_REQUIRED', 'Read the source-declared assessment definition.') from error
+    require(isinstance(source, dict)
+            and {'version', 'source_version', 'step_ids'} <= set(source) <= {
+                'version', 'source_version', 'step_ids', 'reasoning_fields'}
+            and type(source.get('version')) is int and source['version'] == 1
+            and source.get('source_version') == declared['source_version']
+            and isinstance(source.get('step_ids'), list) and source['step_ids'] == declared['step_ids']
+            and len(source['step_ids']) == 1 and isinstance(source['step_ids'][0], str)
+            and bool(source['step_ids'][0].strip()) and isinstance(page.get('step'), dict)
+            and source['step_ids'] == [page['step'].get('id')]
+            and not page.get('next_control'), 'ASSESSMENT_COVERAGE_REQUIRED')
+    reasoning = source.get('reasoning_fields', {})
+    require(isinstance(reasoning, dict) and set(reasoning) <= set(source['step_ids'])
+            and all(isinstance(names, list) and all(isinstance(name, str) and name.strip() for name in names)
+                    and len(names) == len(set(names)) for names in reasoning.values()), 'ASSESSMENT_COVERAGE_REQUIRED')
+    require(knowledge.get('reader'), 'ASSESSMENT_COVERAGE_REQUIRED')
+    definition = dict(source_version=digest(dict(raw_sha256=actual,
+        source_version=declared['source_version'], context_digest=declared['context_digest'],
+        reader_sha256=knowledge['reader']['sha256'])), step_ids=deepcopy(source['step_ids']))
+    return definition, source
+
+
+def assessment_knowledge(binding, *, reader=None):
+    from site_adapters import SiteAdapters
+    adapters = SiteAdapters()
+    if reader is not None:
+        require(reader.root == adapters.root.resolve(), 'ASSESSMENT_SOURCE_CHANGED')
+        adapters = SiteAdapters(root=reader.root, reader=reader)
+    knowledge = adapters.describe(binding['adapter_site'])
+    require(not knowledge.get('stored_file_binding'), 'ASSESSMENT_FILE_CONTRACT_REQUIRED')
+    return knowledge
+
+
 class AssessmentBrowserOwner:
     """Closed metadata/lease adapter used by the existing OpenCLIBrowser paths."""
     def __init__(self, root, assessment_id):
@@ -42,51 +90,15 @@ class AssessmentBrowserOwner:
             NativeAssessments(self.root, browser=view)._owner(self.record)
 
     def knowledge(self):
-        from site_adapters import SiteAdapters
-        knowledge = SiteAdapters().describe(self.binding['adapter_site'])
-        require(not knowledge.get('stored_file_binding'), 'ASSESSMENT_FILE_CONTRACT_REQUIRED')
-        return knowledge
+        return assessment_knowledge(self.binding)
 
     def path(self):
         return self.native._path(self.target_id, 'observations')
 
     def definition(self, page):
-        declared = page.get('assessment_definition')
-        require(isinstance(declared, dict) and set(declared) == {
-            'version', 'context_digest', 'source_version', 'step_ids', 'raw', 'raw_sha256'},
-            'ASSESSMENT_COVERAGE_REQUIRED')
-        require(type(declared['version']) is int and declared['version'] == 1
-                and isinstance(declared['raw'], str), 'ASSESSMENT_COVERAGE_REQUIRED')
-        actual = hashlib.sha256(declared['raw'].encode()).hexdigest()
-        context = self.native.followups.read_assessment_source(self.target_id)['assessment']
-        require(declared['raw_sha256'] == actual and context.get('definition_sha256') == actual
-                and declared['context_digest'] == self.binding['context_digest']
-                and isinstance(declared['source_version'], str) and bool(declared['source_version'].strip())
-                and declared['source_version'] == context.get('source_version'), 'ASSESSMENT_SOURCE_CHANGED')
-        try:
-            source = json.loads(declared['raw'])
-        except ValueError as error:
-            raise Refused('ASSESSMENT_COVERAGE_REQUIRED', 'Read the source-declared assessment definition.') from error
-        require(isinstance(source, dict)
-                and {'version', 'source_version', 'step_ids'} <= set(source) <= {
-                    'version', 'source_version', 'step_ids', 'reasoning_fields'}
-                and type(source.get('version')) is int and source['version'] == 1
-                and source.get('source_version') == declared['source_version']
-                and isinstance(source.get('step_ids'), list) and source['step_ids'] == declared['step_ids']
-                and len(source['step_ids']) == 1 and isinstance(source['step_ids'][0], str)
-                and bool(source['step_ids'][0].strip()) and isinstance(page.get('step'), dict)
-                and source['step_ids'] == [page['step'].get('id')]
-                and not page.get('next_control'), 'ASSESSMENT_COVERAGE_REQUIRED')
-        reasoning = source.get('reasoning_fields', {})
-        require(isinstance(reasoning, dict) and set(reasoning) <= set(source['step_ids'])
-                and all(isinstance(names, list) and all(isinstance(name, str) and name.strip() for name in names)
-                        and len(names) == len(set(names)) for names in reasoning.values()), 'ASSESSMENT_COVERAGE_REQUIRED')
-        knowledge = self.knowledge()
-        require(knowledge.get('reader'), 'ASSESSMENT_COVERAGE_REQUIRED')
-        definition = dict(source_version=digest(dict(raw_sha256=actual,
-            source_version=declared['source_version'], context_digest=declared['context_digest'],
-            reader_sha256=knowledge['reader']['sha256'])), step_ids=deepcopy(source['step_ids']))
-        return definition, source
+        return assessment_definition(page,
+            context=self.native.followups.read_assessment_source(self.target_id)['assessment'],
+            binding=self.binding, knowledge=self.knowledge())
 
     def evidence(self, browser):
         self.check(browser)

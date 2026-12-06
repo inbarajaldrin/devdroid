@@ -113,11 +113,15 @@ def _ordinary_private_event(event):
 
 
 class Followups:
-    def __init__(self, root, *, agents=None, runner=None):
+    def __init__(self, root, *, agents=None, runner=None, reader=None):
         self.root = material_root(Path(root))
         assert_writable(self.root)
         self.directory = self.root / '.private/followups'
         self.agents, self.runner = agents, runner
+        self.reader = reader
+
+    def _read_json(self, path, default=None):
+        return self.reader.json(path, default) if self.reader is not None else read_json(path, default)
 
     def _path(self, *parts):
         path = self.directory.joinpath(*parts)
@@ -210,19 +214,20 @@ class Followups:
     def _source(self, observation):
         saved = self._saved_source(observation)
         account, mid = saved['account'], saved['message_id']
-        current = read_json(self._path('observations', digest([account, mid]) + '.json'))
+        current = self._read_json(self._path('observations', digest([account, mid]) + '.json'))
         _require(current == saved,
                  'FOLLOWUP_STALE', 'The mail observation changed; preview the current message again.')
         return deepcopy(current)
 
     def known_facts(self):
         """Use the same confirmed profile and approved earlier wording as applications."""
-        workflow = Workflow(self.root)
+        workflow = Workflow(self.root, reader=self.reader)
         writing = workflow.writing_path()
         return {'profile': confirmed_material(workflow.profile()),
-                'answers': read_json(workflow.answer_path('saved.json'), {}),
+                'answers': self._read_json(workflow.answer_path('saved.json'), {}),
                 'earlier_answers': workflow.earlier_answers(),
-                'writing': writing.read_text() if writing.is_file() else ''}
+                'writing': (self.reader.text(writing) if self.reader is not None else writing.read_text())
+                    if (self.reader.is_file(writing) if self.reader is not None else writing.is_file()) else ''}
 
     def draft_reply(self, observation, *, instructions):
         _require(_text(instructions))
@@ -281,7 +286,7 @@ class Followups:
     def read_assessment_record(self, request_id):
         """Read validated historical identity; this does not authorize current work."""
         _require(isinstance(request_id, str) and re.fullmatch('[a-f0-9]{32}', request_id), 'CURRENT_REQUEST_REQUIRED')
-        record = read_json(self._path('assessments', request_id + '.json'))
+        record = self._read_json(self._path('assessments', request_id + '.json'))
         _require(isinstance(record, dict) and type(record.get('version')) is int and record['version'] == 1 and record.get('id') == request_id
                  and record.get('kind') in ('assessment-assistance', 'native-assessment-assistance')
                  and record.get('by') in PERSON_BY
@@ -400,7 +405,7 @@ class Followups:
 
     def plan(self, plan_id):
         _require(isinstance(plan_id, str) and re.fullmatch('[a-f0-9]{64}', plan_id), 'FOLLOWUP_PLAN')
-        value = read_json(self._path('plans', plan_id + '.json'))
+        value = self._read_json(self._path('plans', plan_id + '.json'))
         _require(isinstance(value, dict) and value.get('id') == plan_id and value.get('digest') == plan_id
                  and digest({k: v for k, v in value.items() if k not in ('id', 'digest')}) == plan_id,
                  'FOLLOWUP_PLAN', 'The immutable followup preview changed.')
@@ -506,7 +511,7 @@ class Followups:
         return self.execute(record['id'])
 
     def status(self, request_id):
-        value = read_json(self._request_path(request_id))
+        value = self._read_json(self._request_path(request_id))
         _require(isinstance(value, dict) and value.get('id') == request_id and value.get('version') == 1,
                  'CURRENT_REQUEST_REQUIRED')
         return value

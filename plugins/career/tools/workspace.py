@@ -7,10 +7,11 @@ import yaml
 from runtime import Refused, harness_root, read_json, writer_enabled
 
 
-def company(root, rec):
+def company(root, rec, *, reader=None):
     """Read the exact named company configuration used by the workflow."""
     path = Path(root)/'companies.yml'
-    rows = (yaml.safe_load(path.read_text()) or {}).get('companies', []) if path.is_file() else []
+    exists = reader.is_file(path) if reader is not None else path.is_file()
+    rows = (yaml.safe_load(reader.text(path) if reader is not None else path.read_text()) or {}).get('companies', []) if exists else []
     return next((row for row in rows if row.get('name') == rec.get('company')), {})
 
 

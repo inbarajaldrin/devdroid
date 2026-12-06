@@ -13,7 +13,7 @@ import uuid
 from company_workers import CompanyWorkers
 from current_requests import fingerprint
 from integrations import Agents
-from runtime import Refused, locked, now, read_json, write_json
+from runtime import Refused, RegularReader, locked, now, read_json, write_json
 from worker_queue import reserve_company, close_company, company_reservations
 from work_request_store import WorkRequestStore
 
@@ -115,7 +115,7 @@ class CompanyWork:
                     if (result != event['result'] or verified != work
                             or work.get('recovery_evidence_digest') != fingerprint(evidence)):
                         raise Refused('COMPANY_RESULT_STALE', 'Recovery evidence changed before local result projection.')
-                    self.requests.project_recovered(scope, work, result)
+                    WorkRequestStore(self.root, reader=RegularReader(self.root)).project_recovered(scope, work, result)
                     write_json(directory/'applications'/(scope['application_id']+'.json'), work)
                 else:
                     self.requests.project(scope['current_request_id'], scope['application_id'], work,
@@ -138,11 +138,12 @@ class CompanyWork:
                 or self.requests.kind(scope['current_request_id']) != 'assessment'):
             raise Refused('COMPANY_RESULT_UNVERIFIED', 'Use the exact saved native assessment scope.')
         try:
+            reader = RegularReader(self.root)
             self.reservation(scope)
             path = self._attempt(scope['dispatch_id'], attempt_nonce)
-            if read_json(self._path(scope['dispatch_id'], 'latest.json')) != {'nonce':attempt_nonce}:
+            if reader.json(self._path(scope['dispatch_id'], 'latest.json')) != {'nonce':attempt_nonce}:
                 raise Refused('COMPANY_RESULT_STALE', 'Recovery needs the latest actual engine attempt.')
-            attempt = read_json(path)
+            attempt = reader.json(path)
             if (not isinstance(attempt, dict) or type(attempt.get('version')) is not int or attempt['version'] != 1
                     or attempt.get('scope') != scope or attempt.get('dispatch_id') != scope['dispatch_id']
                     or attempt.get('nonce') != attempt_nonce or attempt.get('state') not in ('filled','submitted','held')):
@@ -151,15 +152,15 @@ class CompanyWork:
                 candidate = self._path(scope['dispatch_id'], 'attempts', candidate.name)
                 if not candidate.is_file():
                     raise Refused('COMPANY_RESULT_UNVERIFIED', 'Terminal evidence must be a regular owned receipt file.')
-                prior = read_json(candidate)
+                prior = reader.json(candidate)
                 if (not isinstance(prior, dict) or type(prior.get('version')) is not int or prior['version'] != 1
                         or prior.get('scope') != scope or prior.get('dispatch_id') != scope['dispatch_id']
                         or not isinstance(prior.get('nonce'), str) or fingerprint(prior['nonce']) != candidate.stem
                         or prior.get('state') not in ('filled','submitted','held','cancelled')):
                     raise Refused('COMPANY_RESULT_UNVERIFIED', 'Unknown or in-flight mutation cannot be reconciled as terminal.')
-            evidence, work, entry = self.requests._native_terminal(scope, attempt)
+            evidence, work, entry = WorkRequestStore(self.root, reader=reader)._native_terminal(scope, attempt)
             evidence.update(scope=fingerprint(scope), attempt=fingerprint(attempt),
-                            settings=fingerprint(read_json(self.root/'settings.json', {})), verified=fingerprint(work))
+                            settings=fingerprint(reader.json(self.root/'settings.json', {})), verified=fingerprint(work))
             verified = dict(work, company_scope=deepcopy(scope), agent_notes=[], opencli_commands=[],
                             recovery_evidence_digest=fingerprint(evidence))
             return evidence, {'attempt_nonce':attempt_nonce}, verified, entry

@@ -33,10 +33,14 @@ def route_native_request(root, raw_request_id):
 
 
 class WorkRequestStore:
-    def __init__(self, root):
+    def __init__(self, root, *, reader=None):
         self.root = Path(root).expanduser().resolve()
         self.applications = CurrentRequests(self.root)
         self.directory = self.applications.directory  # Existing application admin views remain application-only.
+        self.reader = reader
+
+    def _read_json(self, path, default=None):
+        return self.reader.json(path, default) if self.reader is not None else read_json(path, default)
 
     @staticmethod
     def kind(request_id):
@@ -74,7 +78,7 @@ class WorkRequestStore:
         if parsed is None:
             raise Refused('ASSESSMENT_NATIVE_SOURCE_REQUIRED', 'Use a routed assessment request.')
         action, raw = parsed
-        owner = NativeAssessments(self.root, browser=browser)
+        owner = NativeAssessments(self.root, browser=browser, reader=self.reader)
         request = owner.followups.status(raw)
         plan = owner.followups.plan(request['plan_id'])
         aid = plan.get('target', {}).get('assessment_id')
@@ -196,7 +200,7 @@ class WorkRequestStore:
         require(isinstance(work, dict) and work.get('id') == pid and work.get('state') == attempt.get('state')
                 and work['state'] in ('filled','submitted','held'), 'COMPANY_RESULT_UNVERIFIED')
         require(entry.get('state') in ('pending','completed','held'), 'COMPANY_RESULT_UNVERIFIED')
-        observed = read_json(native._path(pid, 'observations'))
+        observed = self._read_json(native._path(pid, 'observations'))
         if observed is not None:
             require(isinstance(observed, dict) and type(observed.get('version')) is int and observed['version'] == 1
                     and observed.get('assessment_id') == pid and observed.get('binding_digest') == record['binding_digest'],
@@ -206,12 +210,12 @@ class WorkRequestStore:
         plan = native.followups.plan(entry['plan_id'])
         assistance = native.followups.read_assessment_record(pid)
         source = assistance['source']
-        cached = read_json(native.followups._path('observations', digest([source['account'], source['message_id']])+'.json'))
+        cached = self._read_json(native.followups._path('observations', digest([source['account'], source['message_id']])+'.json'))
         if cached is not None:
             native.followups._saved_source(cached)
             require((cached['account'], cached['message_id']) == (source['account'], source['message_id']),
                     'COMPANY_RESULT_UNVERIFIED')
-        latest = read_json(native.followups._path('latest.json'), {})
+        latest = self._read_json(native.followups._path('latest.json'), {})
         require(isinstance(latest, dict), 'COMPANY_RESULT_UNVERIFIED')
         latest_raw = latest.get(native.followups._request_slot(plan))
         try:
@@ -221,12 +225,22 @@ class WorkRequestStore:
             if error.code != 'FOLLOWUP_STALE': raise
             source_state = 'stale'
         snapshot = None
+        knowledge = None
         if work['state'] == 'filled':
             require(action == 'fill' and entry['state'] == 'pending', 'COMPANY_RESULT_UNVERIFIED')
             native.pending(raw, pid, action='fill')
             snapshot = native.snapshot(pid)  # Fresh local facts/files; no BrowserOwner/native IO.
             require(snapshot == attempt.get('snapshot') and work.get('native_receipt') == dict(
                 assessment_id=pid, snapshot_digest=snapshot['digest'], browser=snapshot['browser']), 'COMPANY_RESULT_STALE')
+            from assessment_work import assessment_definition, assessment_knowledge
+            from runtime import RegularReader
+            from site_adapters import SiteAdapters
+            knowledge = assessment_knowledge(binding, reader=RegularReader(SiteAdapters().root.resolve()))
+            steps = (observed or {}).get('steps')
+            require(isinstance(steps, list) and steps and isinstance(steps[-1], dict), 'COMPANY_RESULT_UNVERIFIED')
+            definition, _ = assessment_definition(steps[-1], binding=binding,
+                context=native.followups.read_assessment_source(pid)['assessment'], knowledge=knowledge)
+            require(definition == snapshot['definition'], 'COMPANY_RESULT_STALE')
         elif work['state'] == 'submitted':
             receipt = work.get('native_receipt')
             intent = entry.get('intent')
@@ -254,14 +268,15 @@ class WorkRequestStore:
             # Reuse the component's private-lease validator; construction performs no native IO.
             browser = OpenCLIBrowser({}, root=self.root)
             private = Agents._private_path(self.root, '.private/browser/' + lease['handle'] + '.json')
-            browser.state = read_json(private)
+            browser.state = self._read_json(private)
             require(isinstance(browser.state, dict), 'ASSESSMENT_BROWSER_CHANGED')
             from assessment_native import NativeAssessments
-            require(NativeAssessments(self.root, browser=browser)._owner(record) == lease, 'ASSESSMENT_BROWSER_CHANGED')
+            require(NativeAssessments(self.root, browser=browser, reader=self.reader)._owner(record) == lease, 'ASSESSMENT_BROWSER_CHANGED')
         evidence = dict(version=1, kind='native-assessment-terminal', request=digest(entry), plan=digest(plan),
             binding=digest(record), assistance=digest(assistance), current_source=digest(cached),
             observation=digest(observed), snapshot=digest(snapshot), source_current_state=source_state,
             facts=(snapshot or {}).get('facts_digest'), files=digest((snapshot or {}).get('files')),
+            metadata=digest(knowledge),
             latest_request=scope['current_request_id'] if latest_raw == raw else None, latest_raw=digest(latest_raw))
         return evidence, deepcopy(work), entry
 

@@ -7,6 +7,7 @@ import fcntl
 import json
 import os
 import re
+import stat
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -59,11 +60,94 @@ def now():
     return datetime.now(timezone.utc).isoformat()
 
 
-def read_json(path, default=None):
+def read_json(path, default=None, *, reader=None):
     try:
-        return json.loads(Path(path).read_text())
+        return json.loads(reader.text(path) if reader is not None else Path(path).read_text())
     except FileNotFoundError:
         return default
+
+
+class RegularReader:
+    """Opt-in scoped decoder using nonblocking, no-follow, named regular descriptors."""
+    def __init__(self, root):
+        self.root = Path(root).expanduser().resolve()
+
+    def _relative(self, path):
+        path = Path(path)
+        absolute = Path(os.path.abspath(path if path.is_absolute() else self.root / path))
+        if not absolute.is_relative_to(self.root) or absolute == self.root:
+            raise Refused('LOCAL_RECORD', 'Local evidence must stay inside its allowed root.')
+        return absolute, absolute.relative_to(self.root).parts
+
+    def is_file(self, path):
+        absolute, parts = self._relative(path)
+        current = self.root
+        for part in parts:
+            current /= part
+            if current.is_symlink():
+                raise Refused('LOCAL_RECORD', 'Local evidence must not follow links.')
+        try:
+            value = absolute.lstat()
+        except FileNotFoundError:
+            return False
+        if not stat.S_ISREG(value.st_mode):
+            raise Refused('LOCAL_RECORD', 'Local evidence must be a regular file.')
+        return True
+
+    def bytes(self, path):
+        absolute, parts = self._relative(path)
+        descriptors, names = [], []
+        def associated(parent, name, opened, directory=False):
+            try:
+                named = os.stat(name, dir_fd=parent, follow_symlinks=False)
+            except OSError:
+                raise Refused('LOCAL_RECORD', 'Local evidence changed during its read.') from None
+            kind = stat.S_ISDIR if directory else stat.S_ISREG
+            if not kind(named.st_mode) or (named.st_dev, named.st_ino) != (opened.st_dev, opened.st_ino):
+                raise Refused('LOCAL_RECORD', 'Local evidence changed during its read.')
+        def directories():
+            for parent, name, opened in names:
+                associated(parent, name, opened, directory=True)
+        flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
+        try:
+            fd = os.open(self.root, flags | os.O_DIRECTORY)
+            descriptors.append(fd)
+            names.append((None, self.root, os.fstat(fd)))
+            for part in parts[:-1]:
+                child = os.open(part, flags | os.O_DIRECTORY, dir_fd=fd)
+                descriptors.append(child)
+                names.append((fd, part, os.fstat(child)))
+                fd = child
+            directories()
+            opened_fd = os.open(parts[-1], flags, dir_fd=fd)
+            descriptors.append(opened_fd)
+            opened = os.fstat(opened_fd)
+            if not stat.S_ISREG(opened.st_mode):
+                raise Refused('LOCAL_RECORD', 'Local evidence must be a regular file.')
+            associated(fd, parts[-1], opened)
+            with os.fdopen(opened_fd, 'rb', closefd=False) as stream:
+                data = stream.read(opened.st_size + 1)
+            after = os.fstat(opened_fd)
+            keys = ('st_dev','st_ino','st_mode','st_size','st_mtime_ns','st_ctime_ns')
+            if len(data) != opened.st_size or any(getattr(opened, k) != getattr(after, k) for k in keys):
+                raise Refused('LOCAL_RECORD', 'Local evidence changed during its read.')
+            associated(fd, parts[-1], opened)
+            directories()
+            return data
+        except FileNotFoundError:
+            directories()
+            raise
+        except OSError:
+            raise Refused('LOCAL_RECORD', 'Local evidence could not be opened as a regular file.') from None
+        finally:
+            for fd in reversed(descriptors):
+                os.close(fd)
+
+    def text(self, path):
+        return self.bytes(path).decode('utf-8')
+
+    def json(self, path, default=None):
+        return read_json(path, default, reader=self)
 
 
 def write_text(path, text):

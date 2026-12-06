@@ -54,7 +54,7 @@ AUTH_FACT = re.compile(
 
 
 class Workflow:
-    def __init__(self, root=HOME, *, browser=None, agents=None, text=None, posting_id=None):
+    def __init__(self, root=HOME, *, browser=None, agents=None, text=None, posting_id=None, reader=None):
         from runtime import assert_writable
         assert_writable(root)
         from runtime import harness_root, material_root
@@ -62,7 +62,8 @@ class Workflow:
         self.root = material_root(root)
         self.posting_id = slug(posting_id) if posting_id is not None else None
         self._operation_pid = self.posting_id
-        self.settings = read_json(self.root / "settings.json", {})
+        self.reader = reader
+        self.settings = reader.json(self.root / "settings.json", {}) if reader is not None else read_json(self.root / "settings.json", {})
         self.browser = browser or OpenCLIBrowser(self.settings, root=self.root)
         self.agents = agents or Agents(self.settings,root=self.root)
         self.text = text or Text(settings=self.settings)
@@ -440,9 +441,9 @@ class Workflow:
 
     def profile(self):
         path = self.root / "profile.yml"
-        if not path.is_file():
+        if not (self.reader.is_file(path) if self.reader is not None else path.is_file()):
             raise Refused("SETUP_REQUIRED", "Read the resume and save the profile agreed in chat or Questions.")
-        return yaml.safe_load(path.read_text()) or {}
+        return yaml.safe_load(self.reader.text(path) if self.reader is not None else path.read_text()) or {}
 
     def material(self, rec, *, resume_source=None):
         profile = self.profile()
@@ -792,7 +793,8 @@ class Workflow:
 
     def earlier_answers(self, limit=None):
         """The person's submitted and approved custom answers, newest first, for the drafter to reuse."""
-        entries = read_json(self.answer_path('earlier.json'), {}).get("entries", [])
+        entries = (self.reader.json(self.answer_path('earlier.json'), {}) if self.reader is not None
+                   else read_json(self.answer_path('earlier.json'), {})).get("entries", [])
         keep = [e for e in entries if isinstance(e, dict) and e.get("status") in ("submitted", "approved") and e.get("answer")]
         keep.sort(key=lambda e: str(e.get("date") or ""), reverse=True)
         return [{k: e.get(k) for k in ("type", "status", "company", "role", "question", "answer")} for e in keep[:limit if limit is not None else self.settings.get("earlier_answer_limit",15)]]

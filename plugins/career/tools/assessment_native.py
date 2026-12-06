@@ -27,10 +27,14 @@ def hexid(value, size=32):
 
 
 class NativeAssessments:
-    def __init__(self, root, *, browser=None):
+    def __init__(self, root, *, browser=None, reader=None):
         from followups import Followups
-        self.followups = Followups(root)
+        self.followups = Followups(root, reader=reader)
         self.root, self.browser = self.followups.root, browser
+        self.reader = reader
+
+    def _read_json(self, path, default=None):
+        return self.reader.json(path, default) if self.reader is not None else read_json(path, default)
 
     def _path(self, aid, name):
         require(hexid(aid), 'ASSESSMENT_ID')
@@ -57,10 +61,10 @@ class NativeAssessments:
             pid = slug(binding['owned_application_id'])
             path = self.root / 'data/postings' / (pid + '.json')
             require(path.resolve().is_relative_to(self.root), 'ASSESSMENT_BINDING')
-            rec = read_json(path)
+            rec = self._read_json(path)
             require(isinstance(rec, dict) and rec.get('id') == pid, 'ASSESSMENT_BINDING')
             from workspace import company, company_identity
-            selected = company(self.root, rec)
+            selected = company(self.root, rec, reader=self.reader)
             identity = company_identity(rec, selected)
             revision = digest({'company': identity, 'name': rec.get('company'),
                                'identity_revision': selected.get('identity_revision')})
@@ -87,7 +91,7 @@ class NativeAssessments:
         return deepcopy(value)
 
     def _bound_record(self, assessment_id, source):
-        value = read_json(self._path(assessment_id, 'binding'))
+        value = self._read_json(self._path(assessment_id, 'binding'))
         require(isinstance(value, dict) and type(value.get('version')) is int and value['version'] == 1 and value.get('id') == assessment_id
                 and value.get('by') in PERSON_BY and value.get('binding_digest') ==
                 digest({k: v for k, v in value.items() if k != 'binding_digest'}), 'ASSESSMENT_BINDING')
@@ -123,20 +127,22 @@ class NativeAssessments:
                 'files': snapshot['files'], 'context_digest': snapshot['context_digest']}
 
     def fill(self, assessment_id):
-        value = read_json(self._path(assessment_id, 'fill'))
+        value = self._read_json(self._path(assessment_id, 'fill'))
         require(isinstance(value, dict) and value.get('id') == assessment_id and
                 value.get('digest') == digest({k: v for k, v in value.items() if k != 'digest'}), 'ASSESSMENT_FILL_REQUIRED')
         return value
 
     def _facts(self):
-        if (self.root / 'profile.yml').is_file():
+        profile = self.root / 'profile.yml'
+        if (self.reader.is_file(profile) if self.reader is not None else profile.is_file()):
             return self.followups.known_facts()
         from workflow import Workflow
-        workflow = Workflow(self.root)
+        workflow = Workflow(self.root, reader=self.reader)
         writing = workflow.writing_path()
-        return {'profile': None, 'answers': read_json(workflow.answer_path('saved.json'), {}),
+        return {'profile': None, 'answers': self._read_json(workflow.answer_path('saved.json'), {}),
                 'earlier_answers': workflow.earlier_answers(),
-                'writing': writing.read_text() if writing.is_file() else ''}
+                'writing': (self.reader.text(writing) if self.reader is not None else writing.read_text())
+                    if (self.reader.is_file(writing) if self.reader is not None else writing.is_file()) else ''}
 
     def _owner(self, record):
         from integrations import OpenCLIBrowser
@@ -152,7 +158,7 @@ class NativeAssessments:
                 'ASSESSMENT_BROWSER_CHANGED')
         private = self.browser._path(state['handle'])
         require(private.resolve().is_relative_to(self.root) and
-                not any(p.is_symlink() for p in (private, *private.parents)) and read_json(private) == state,
+                not any(p.is_symlink() for p in (private, *private.parents)) and self._read_json(private) == state,
                 'ASSESSMENT_BROWSER_CHANGED')
         return {k: state[k] for k in ('handle', 'tab', 'account', 'site', 'context')}
 
@@ -176,9 +182,10 @@ class NativeAssessments:
         for value in files:
             require(isinstance(value, dict) and all(text(value.get(k)) for k in ('path', 'name', 'sha256'))
                     and hexid(value['sha256'], 64), 'ASSESSMENT_FILE_CONTRACT_REQUIRED')
-            path = (self.root / value['path']).resolve()
+            path = self.root / value['path']
+            path = self.reader._relative(path)[0] if self.reader is not None else path.resolve()
             require(path.is_relative_to(self.root) and path.is_file() and path.name == value['name']
-                    and hashlib.sha256(path.read_bytes()).hexdigest() == value['sha256'], 'ASSESSMENT_FILES_CHANGED')
+                    and hashlib.sha256(self.reader.bytes(path) if self.reader is not None else path.read_bytes()).hexdigest() == value['sha256'], 'ASSESSMENT_FILES_CHANGED')
 
     @staticmethod
     def _page_errors(page):
@@ -308,7 +315,7 @@ class NativeAssessments:
                 and record.get('state') == state and record.get('plan_digest') == plan['digest']
                 and record.get('target') == plan['target'] and plan['action'] == action + '-assessment'
                 and plan['target'].get('assessment_id') == assessment_id, 'CURRENT_REQUEST_REQUIRED')
-        latest = read_json(self.followups._path('latest.json'), {})
+        latest = self._read_json(self.followups._path('latest.json'), {})
         require(latest.get(self.followups._request_slot(plan)) == request_id, 'CURRENT_REQUEST_REQUIRED')
         self.validate_plan(plan)
         if action == 'submit' and state != 'pending':

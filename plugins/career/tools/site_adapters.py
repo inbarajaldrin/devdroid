@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import hashlib
 import re
+import os
 from pathlib import Path
 
 from runtime import CODE, Refused
@@ -42,7 +43,7 @@ def validate_manifest(manifest,site):
     return generated
 
 
-def resolver_descriptor(directory,descriptor,*,kind=None):
+def resolver_descriptor(directory,descriptor,*,kind=None,reader=None):
     if descriptor is None:return None
     if (not isinstance(descriptor,dict) or type(descriptor.get('version')) is not int or descriptor['version']!=1 or
             not isinstance(descriptor.get('enabled',True),bool) or not isinstance(descriptor.get('arguments'),list) or
@@ -77,7 +78,9 @@ def resolver_descriptor(directory,descriptor,*,kind=None):
     for relative,expected in files.items():
         if not isinstance(expected,str) or not re.fullmatch(r'[0-9a-f]{64}',expected):
             raise Refused('ADAPTER_RESOLVER_FORMAT','Resolver files need exact SHA-256 digests.')
-        try:actual=hashlib.sha256(inside(directory,relative).read_bytes()).hexdigest()
+        try:
+            path=inside(directory,relative,reader=reader)
+            actual=hashlib.sha256(reader.bytes(path) if reader is not None else path.read_bytes()).hexdigest()
         except OSError as error:raise Refused('ADAPTER_RESOLVER_CHANGED','A resolver dependency is unavailable.') from error
         if actual!=expected:
             raise Refused('ADAPTER_RESOLVER_CHANGED','A resolver dependency differs from its declared digest.')
@@ -148,11 +151,12 @@ def identifier(value):
     return value
 
 
-def inside(directory, relative):
+def inside(directory, relative, *, reader=None):
     if not isinstance(relative, str) or not relative or Path(relative).is_absolute():
         raise Refused('ADAPTER_PATH', 'Adapter knowledge paths must be relative to the site directory.')
-    file = (directory / relative).resolve()
-    if not file.is_relative_to(directory.resolve()):
+    file = Path(os.path.abspath(directory / relative)) if reader is not None else (directory / relative).resolve()
+    base = Path(os.path.abspath(directory)) if reader is not None else directory.resolve()
+    if not file.is_relative_to(base):
         raise Refused('ADAPTER_PATH', 'Adapter knowledge must stay inside its site directory.')
     return file
 
@@ -166,10 +170,17 @@ class SiteAdapters:
     This module never accepts a grant or a boolean as submit authorization.
     """
 
-    def __init__(self, root=None, runner=None, *, normalizer=None):
+    def __init__(self, root=None, runner=None, *, normalizer=None, reader=None):
         self.root = Path(root) if root is not None else Path.home() / '.opencli/clis'
         self.runner = runner
         self.normalizer = normalizer
+        self.reader = reader
+
+    def _text(self, path):
+        return self.reader.text(path) if self.reader is not None else path.read_text()
+
+    def _bytes(self, path):
+        return self.reader.bytes(path) if self.reader is not None else path.read_bytes()
 
     def describe(self, site, *, company=None, application=None):
         site = identifier(site)
@@ -177,7 +188,7 @@ class SiteAdapters:
         if not directory.resolve().is_relative_to(self.root.resolve()):
             raise Refused('ADAPTER_PATH', 'The site directory must stay inside the adapter root.')
         try:
-            manifest = json.loads((directory / 'career.json').read_text())
+            manifest = json.loads(self._text(directory / 'career.json'))
         except FileNotFoundError as error:
             raise Refused('ADAPTER_MISSING', 'Create this site’s career.json beside its OpenCLI commands.') from error
         except (ValueError, OSError) as error:
@@ -226,14 +237,14 @@ class SiteAdapters:
                     raise Refused('ADAPTER_FORMAT','Adapter capabilities must be an operation map.')
                 capabilities.update(layer['capabilities'])
             for kind in ('field_resolver','entry_resolver','schema_resolver'):
-                if kind in layer:resolvers[kind]=resolver_descriptor(directory,layer[kind],kind=kind)
+                if kind in layer:resolvers[kind]=resolver_descriptor(directory,layer[kind],kind=kind,reader=self.reader)
             if 'observer_descriptor' in layer:
                 spec=layer['observer_descriptor']
                 if not isinstance(spec,dict) or set(spec)!={'path','sha256'}:
                     raise Refused('ADAPTER_OBSERVER_FORMAT','Observer metadata needs a relative file path and raw SHA-256.')
-                path=inside(directory,spec['path'])
+                path=inside(directory,spec['path'],reader=self.reader)
                 try:
-                    raw=path.read_bytes()
+                    raw=self._bytes(path)
                     value=json.loads(raw)
                 except (OSError,ValueError) as error:
                     raise Refused('ADAPTER_OBSERVER_CHANGED','The saved-file observer cannot be read.') from error
@@ -247,22 +258,22 @@ class SiteAdapters:
                 raise Refused('ADAPTER_FORMAT', 'Layer notes must be a list of relative paths.')
             for relative in files:
                 try:
-                    notes.append(dict(layer=name, path=relative, text=inside(directory, relative).read_text()))
+                    notes.append(dict(layer=name, path=relative, text=self._text(inside(directory, relative, reader=self.reader))))
                 except OSError as error:
                     raise Refused('ADAPTER_NOTES', 'A declared adapter notes file could not be read.') from error
             versions.append(dict(layer=name, version=layer['version']))
             if 'searches' in layer:
                 try:
-                    queries=json.loads(inside(directory,layer['searches']).read_text())
+                    queries=json.loads(self._text(inside(directory,layer['searches'],reader=self.reader)))
                 except (OSError,ValueError) as error:
                     raise Refused('ADAPTER_SEARCHES','Cannot read saved platform searches.') from error
                 if not isinstance(queries,list) or any(not isinstance(query,str) for query in queries):
                     raise Refused('ADAPTER_SEARCHES','Saved platform searches must be query strings.')
                 searches.extend(dict(layer=name,query=query,arguments=[query]) for query in queries)
             if 'field_rules' in layer:
-                path = inside(directory, layer['field_rules'])
+                path = inside(directory, layer['field_rules'], reader=self.reader)
                 try:
-                    rules = json.loads(path.read_text())
+                    rules = json.loads(self._text(path))
                 except (OSError, ValueError) as error:
                     raise Refused('ADAPTER_RULES', 'Cannot read the adapter field bindings.') from error
                 if not isinstance(rules, list) or any(not isinstance(rule,dict) or not isinstance(rule.get('pattern'),str) or
@@ -273,9 +284,9 @@ class SiteAdapters:
                 spec = layer['reader']
                 if not isinstance(spec, dict) or not isinstance(spec.get('sha256'), str):
                     raise Refused('ADAPTER_FORMAT', 'A reader requires a relative path and SHA-256 digest.')
-                path = inside(directory, spec.get('path'))
+                path = inside(directory, spec.get('path'), reader=self.reader)
                 try:
-                    data = path.read_bytes()
+                    data = self._bytes(path)
                 except OSError as error:
                     raise Refused('ADAPTER_READER', 'Cannot read the site reader.') from error
                 if hashlib.sha256(data).hexdigest() != spec['sha256']:
@@ -291,7 +302,7 @@ class SiteAdapters:
                     reader['source'] = text.replace('__CAREER_NORMALIZE_SITE_STATE__', '('+normalizer+')')
         # NOTES.md is automatic even for adapters whose manifest omits it.
         if (directory / 'NOTES.md').exists() and not any(n['path'] == 'NOTES.md' for n in notes):
-            notes.insert(0, dict(layer='platform', path='NOTES.md', text=inside(directory, 'NOTES.md').read_text()))
+            notes.insert(0, dict(layer='platform', path='NOTES.md', text=self._text(inside(directory, 'NOTES.md', reader=self.reader))))
         for operation in ('form','formfill','submit'):
             commands.setdefault(operation,dict(name=operation,help='Use the shared career engine in its owned jobs browser.',
                 engine_only=True,browser=True))

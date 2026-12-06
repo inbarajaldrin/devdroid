@@ -37,7 +37,11 @@ not inferred from an older filled receipt.
 
 A filled result requires the exact current component snapshot, local confirmed
 facts and file bytes, binding/context/definition/browser identity and current
-source/task request. This is local verification of a saved actual fill, not a
+source/task request. The saved observed task declaration is revalidated against
+current installed adapter knowledge by the same `assessment_definition` and
+`assessment_knowledge` functions used by `AssessmentBrowserOwner`. An installed
+reader generation change holds the fill. No reader is executed during recovery.
+This is local verification of a saved actual fill, not a
 fresh DOM or ready-to-submit claim. Source, facts, files or snapshot drift holds
 with old evidence and reservation retained.
 
@@ -46,6 +50,7 @@ exact frozen execution and intent, actual guarded-dom receipt/nonce and matching
 saved final request/receipt. Completion authority comes from the component's
 actual confirmation path. Later Gmail drift is historical status; it does not
 create a new task or invalidate the fact of that confirmed completed action.
+Current installed adapter metadata is not read for confirmed submitted history.
 The saved owned private lease is checked with the component's existing validator
 without reading a live browser. Changed local personal files are not substituted
 for the files recorded in the consumed execution.
@@ -80,6 +85,38 @@ Native person cancellation and public recovery issuance are separate designs.
 This backend does not rewrite a filled attempt into cancelled, close unknown
 mutations, manufacture confirmation or grant any new work permission.
 
+## Scoped local reads
+
+`runtime.RegularReader(root)` is the shared opt-in filesystem decoder. Its
+`json(path, default=None)` delegates to the existing JSON parser; the equivalent
+entry is `read_json(path, default=None, reader=reader)`. `text`, `bytes` and
+`is_file` support the nested component reads. Paths must remain inside the
+explicit normalized allowed root. Callers such as CompanyAdmin must use the same
+decoder for their direct latest-pointer and recovery-outcome reads before or
+after the helper. Safe decoding grants no action or ownership authority.
+
+Directory and file opens use `O_NONBLOCK | O_NOFOLLOW`, with regular-file `fstat`,
+named inode association before and after the read, and descriptor metadata checks.
+Directory associations are checked too. A successful earlier stat does not make
+the later open safe; a replacement with a FIFO or symlink refuses rather than
+blocking or following it. Missing JSON files return the supplied default;
+unsafe filesystem evidence raises `LOCAL_RECORD`, while malformed JSON retains
+the existing parser error. The broker translates malformed terminal data to its
+typed unverified hold.
+
+The recovery helper passes this decoder through WorkRequestStore,
+NativeAssessments and Followups to current attempt/pointer/observation, immutable
+assistance/plan/request/binding, source-cache/latest, fill snapshot, private lease,
+owned posting/company configuration, settings, profile, saved/earlier answers,
+writing and artifact bytes. Workflow changes are limited to constructor settings,
+profile and earlier-answer IO; Workspace changes only the company-record read.
+For a filled result, a separate adapter-root decoder reaches the genuine
+SiteAdapters manifest, reader, notes, searches, field rules, observer descriptor
+and resolver closure reads. These are optional trusted Python reader parameters,
+defaulting to `None`; ordinary callers retain their existing IO behavior. No
+global reader patch, separate JSON parser or duplicated authority validator is
+installed. Product-owned source files used by SiteAdapters itself are unchanged.
+
 ## Isolated proof
 
 `test_assessment_recovery.py` exercises the actual broker, sidecar, component
@@ -88,3 +125,9 @@ external guard receipts. Recovery native IO/owner construction is forbidden in
 the fixtures. These are pure local authority/receipt tests, not DOM, browser,
 service or public-route proof. Existing application recovery, projection, worker
 and source-current checks remain regression targets.
+
+`test_regular_reader.py` checks actual descriptor behavior and races, and
+`test_assessment_capture_io.py` replaces nested current evidence with FIFOs,
+exercises genuine installed-reader drift, and preserves confirmed submitted
+history even when current reader metadata becomes unreadable. Its artifact-byte
+case proves the local decoder seam, not a native file-upload workflow.
