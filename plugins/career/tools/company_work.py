@@ -26,7 +26,8 @@ class CompanyWork:
         self.contexts, self.context_lock = {}, Lock()
         self.publisher = journal
         self.workers = CompanyWorkers(self.root, agents=agents,
-            validate_scope=self.owned, verify_result=self.verify_result, journal=self.journal)
+            validate_scope=self.owned, verify_result=self.verify_result, journal=self.journal,
+            validate_live_scope=self._validate_live_scope)
 
     def _path(self, *parts):
         return Agents._private_path(self.root, str(Path('.private/company-work').joinpath(*parts)))
@@ -63,6 +64,9 @@ class CompanyWork:
 
     def owned(self, request_id, application_id, action):
         return self.requests.owned(request_id, application_id, action)
+
+    def _validate_live_scope(self, scope):
+        self.requests.selection(scope['current_request_id'], scope['application_id'], intent=scope['action'])
 
     def dispatch(self, application, *, current_request_id, action):
         from workspace import company_gate

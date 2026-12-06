@@ -22,9 +22,20 @@ These methods report historical identity only. Label/history changes, or even
 a changed message body, do not rewrite the saved source or its company. Existing
 `read_assessment_source`, `NativeAssessments.read`, `_native`, selection, new
 engine work and final authority still require the current cached source. Native
-`CompanyWork.dispatch` checks current selection before a new Ask. Historical
+`CompanyWork.dispatch` checks current selection before dispatch. The broker also
+supplies the trusted `CompanyWorkers.validate_live_scope(scope)` callback, which
+checks exact current selection again after durable dispatch publication and
+immediately before a new Ask. Historical
 membership supplies no new-work permission, source normalization, rebind, legacy
 migration or ready-state claim.
+
+That optional callback must raise on stale permission; its return value is not
+authority. Only new dispatch's final pre-transport validation invokes it. Ordinary
+terminal verification and delayed-session reconciliation keep their own checks:
+an actual submitted request can already be completed when its result arrives.
+These are bounded validation points, not an atomic transaction with future mail
+changes. A publication-time source refresh, person cancellation or superseding
+request denies Ask without replay or automatic reservation release.
 
 An actual filled attempt followed by source-cache drift still holds at ordinary
 result verification, preserving its old evidence and active reservation. This
@@ -137,6 +148,8 @@ writer/parser/lease and broker paths against emulated process replies and typed
 component reads; it proves mutation certainty and no replay without a DOM claim.
 `test_assessment_ownership.py` covers immutable membership, tampering, current
 source holds, no-Ask stale dispatch and successful delayed-session controls.
+`test_assessment_dispatch.py` exercises current permission after dispatch
+publication, separately from historical result and ACK validation.
 `test_assessment_journey.py` uses the real queue,
 company broker, Agents Ask argv/stock metadata contract, engine-owned browser,
 reader, writer and final guard against a disposable TLS loopback fixture. The
