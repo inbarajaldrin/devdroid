@@ -339,6 +339,37 @@ def test_resume_paths_use_imported_files_and_service_templates_use_final_home(mo
         assert str(target.parent / 'career-migrations').encode() not in template.read_bytes()
 
 
+def test_record_material_sources_use_forward_import_mappings_and_keep_originals_writable(move):
+    source,target,ops,calls=move
+    record=source/'harness/data/postings/acme--robot-intern.json'
+    rec=read_json(record)
+    rec['materials'].update(resume_pdf=str(source/'applications/acme/2026-11_robot-intern/file.pdf'),
+                            resume_source=str(source/'harness/../base/cv/main.pdf'))
+    record.write_text(json.dumps(rec))
+    before=snapshot(source)
+    original_mode=stat.S_IMODE((source/'base/cv/main.pdf').stat().st_mode)
+    plan=preview(source)
+    migrate(plan,confirmation=plan['digest'],operations=ops)
+    imported=read_json(target/'data/postings/acme--robot-intern.json')
+    assert imported['materials']['resume_source']=='resume/legacy/main.pdf'
+    assert imported['materials']['resume_pdf']=='applications/acme/2026-11_robot-intern/file.pdf'
+    assert (target/imported['materials']['resume_source']).read_bytes()==(source/'base/cv/main.pdf').read_bytes()
+    assert stat.S_IMODE((source/'base/cv/main.pdf').stat().st_mode)==original_mode
+    assert (source/'base/cv/main.pdf').stat().st_mode & stat.S_IWUSR
+    assert snapshot(source)==before
+
+
+def test_forward_mapping_prefers_explicit_nested_source_without_inverse_destination_aliases():
+    plan={'mappings':[{'source':'harness/resume','target':'resume'},
+                      {'source':'base/cv','target':'resume/legacy'},
+                      {'source':'base/cv/special','target':'resume/special'}]}
+    assert migration._mapped_relative(plan,Path('base/cv/special/CV.pdf'))==Path('resume/special/CV.pdf')
+    assert migration._mapped_relative(plan,Path('harness/resume/legacy/absent.pdf'))==Path('resume/legacy/absent.pdf')
+    assert migration._mapped_relative(plan,Path('site/portfolio.pdf')) is None
+    assert migration._mapped_relative(plan,Path('harness/tools/nonmaterial.py')) is None
+    with pytest.raises(Refused):migration._mapped_relative(plan,Path('../outside.pdf'))
+
+
 def test_resume_outside_source_refuses_without_outside_reads(move, tmp_path):
     source, target, ops, calls = move
     outside = tmp_path / 'outside.pdf'

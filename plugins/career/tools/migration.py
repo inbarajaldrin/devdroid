@@ -109,6 +109,27 @@ def _mappings(source, harness):
     return selected
 
 
+def _mapped_relative(plan, relative):
+    """Resolve a source path forward through its most specific import mapping."""
+    relative=Path(relative)
+    if relative.is_absolute() or '..' in relative.parts:
+        raise Refused('MIGRATION_PATH','An imported source reference must stay inside its source namespace.')
+    candidates=[]
+    for mapping in plan['mappings']:
+        original=Path(mapping['source'])
+        if relative==original or relative.is_relative_to(original):
+            candidates.append((len(original.parts),Path(mapping['target'])/relative.relative_to(original)))
+    if not candidates:return None
+    depth=max(row[0] for row in candidates)
+    targets={path for length,path in candidates if length==depth}
+    if len(targets)!=1:
+        raise Refused('MIGRATION_COLLISION','The selected source has conflicting forward import mappings.')
+    target=targets.pop()
+    if target.is_absolute() or '..' in target.parts:
+        raise Refused('MIGRATION_PATH','An imported material must stay inside the destination.')
+    return target
+
+
 def preview(source, *, destination=None, require_phone=True, operations=None, mail_account=None, mail_query=None,
             company_templates=None, site_mapping=None, binding_catalog=None):
     source, destination = _roots(source, destination or standard_home())
@@ -128,7 +149,8 @@ def preview(source, *, destination=None, require_phone=True, operations=None, ma
             'mail_account': mail_account, 'mail_query': mail_query,
             'company_templates': copy.deepcopy(company_templates), 'site_mapping': copy.deepcopy(site_mapping),
             'binding_catalog':copy.deepcopy(binding_catalog),
-            'archive_paths': ([m['source'] for m in _mappings(source, True)] +
+            'archive_paths': ([m['source'] for m in _mappings(source, True)
+                               if m['source']=='applications' or m['source'].startswith('harness/')] +
                               ['harness/tools', 'harness/app', 'harness/web']) if harness
                              else [m['source'] for m in _mappings(source, False)],
             'preservation': 'All source bytes backed up; non-job projects stay in the original folder.'}
@@ -731,13 +753,14 @@ def _native(stage, plan, raw):
         materials = rec.get('materials') or {}
         for key, value in materials.items():
             if isinstance(value, str) and Path(value).is_absolute():
-                old = Path(value)
+                old = Path(value).resolve()
+                mapped=_mapped_relative(plan,old.relative_to(source)) if old.is_relative_to(source) else None
+                if mapped is None:
+                    raise Refused('MIGRATION_PATH', 'An application material has no reviewed source mapping; review it before importing.')
                 if old.is_relative_to(source / 'applications'):
                     materials[key] = old.relative_to(source).as_posix()
-                elif old.is_relative_to(source / 'harness'):
-                    materials[key] = old.relative_to(source / 'harness').as_posix()
                 else:
-                    raise Refused('MIGRATION_PATH', 'An application artifact points outside the source; review it before importing.')
+                    materials[key]=mapped.as_posix()
         _archive_legacy_forms(stage, rec)
         write_json(path, rec)
     write_json(stage / 'data/chat.json', Workspace(source).listing('chat'))
@@ -763,11 +786,7 @@ def _resume_paths(stage, plan):
             candidate = candidate.resolve()
             if not candidate.is_relative_to(source) or candidate.relative_to(source).as_posix() not in known:
                 continue
-            for mapping in sorted(plan['mappings'], key=lambda m: len(m['source']), reverse=True):
-                original = source / mapping['source']
-                if candidate == original or candidate.is_relative_to(original):
-                    copied = Path(mapping['target']) / candidate.relative_to(original)
-                    break
+            copied = _mapped_relative(plan,candidate.relative_to(source))
             if copied is not None:
                 break
         if copied is None or not (stage / copied).is_file():
