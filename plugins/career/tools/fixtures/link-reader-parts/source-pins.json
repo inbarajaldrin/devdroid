@@ -1,0 +1,42 @@
+{
+  "source_raw_sha256": "3e9f5c353bec7b10b6236cf952ebd0823af300ebf0e8f31deb089209d8976f6c",
+  "fixture_raw_sha256": "8bf37125edb018f476744c6dd32958e4eaadd7819c6f14e37caeb94c0d15a0ab",
+  "syntax_sha256": "b566f630e2dbe717fa9e27d43479ae6b48a3a10b1bc1c41ef130f8d66885abe6",
+  "literals": {
+    "PRELUDE": {
+      "sha256": "e55e5bddc452a8016e991155a3a1b24520de9adf260a33e00afd4f53102e506e",
+      "ast_unparse_sha256": "5e91497a42135e12da76905c0f22aebb6b748744bb6f0ef7d17e8be3d9f6e1a1",
+      "line": 69
+    },
+    "STATE": {
+      "sha256": "ac0a52a75a385f63722b9fd1fe69f1cb23f039238b21a580eeafa79fcfac92a7",
+      "ast_unparse_sha256": "7ca9b8820eaaad4856d5b0e7502064e5be94e0122c4be7d223b11418576c8609",
+      "line": 161
+    },
+    "FIELDS": {
+      "sha256": "8d8f9f783c37fb155f67a7ebd8e6a0e255a5c587d742d364a1dbabc1d1f3d226",
+      "ast_unparse_sha256": "13b226ebdf543689ba47308d3fa11a511e9742fe44ddb5d86110810620d564be",
+      "line": 198
+    },
+    "READ": {
+      "sha256": "393acfef00d31f0c97beb85102d8fd74c96b597683652d1ecd39c93d7e6c4d5d",
+      "ast_unparse_sha256": "a61becbad2a85aea30079de82c4eae13c023aa0279b54932ecb6623a1cb7d700",
+      "line": 207
+    },
+    "OPTIONS": {
+      "sha256": "97952da87d9dfa36e6acc9a8f1045008acc0ae9caef62e724765b296c4aa4ccf",
+      "ast_unparse_sha256": "4766c1013ac741f390a33508eb2177edb8123973cdb220818ec74b857640c0ed",
+      "line": 225
+    },
+    "ADDS": {
+      "sha256": "bc9175d92ca5cb2a0ea3b01e52df647e24b8e927b82c2bb9bf6e487ad62497f1",
+      "ast_unparse_sha256": "63e4d65e68ae55f2e783115c696d0205a78d23130ede2fe8ef35d536807f629d",
+      "line": 245
+    },
+    "HEADING": {
+      "sha256": "96c71258e4434698016efb9ce741cd75f906fbf12b5c3cfafef1c1bb1ecb9626",
+      "ast_unparse_sha256": "5d3ec903cc9bca5624e65f4637e665c8c542c74eab071276581c8e3ee3cf67cc",
+      "line": 261
+    }
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "base": "801ff2c70f82cd73b376aa10b64486d78d474654",
+  "result_sha256": "e022f8fef35ce0c1050a7763d5466d684dc59c7fb6779b4fa395fecf080f49e6",
+  "generated_files": {
+    "link-bindings.py": "8673dd6b21968f924f931a2ecc04f8dcd1b32add8d39ed2995797ef95e005b72",
+    "link-bindings.js": "24f7a59010d0c982bcc6d722160b11cb26c6ee1e47ff186ef6037bd08c59c307"
+  },
+  "old_fixture_files": {
+    "source-pins.json": "e643b92bdbf3b59e900202bfa2277ae5e8d46884b596c967a559c9268aaec9d6",
+    "workday_page.py.txt": "11882ca77bdab600d991e935c9dd9086f0286a3c1a911388661f58306ef4ee72",
+    "README.md": "1ce82453336666ffc62ba61f9d3dc815726b380fe3ae0920e219bad64d01d1ef",
+    "apply_workday.py.txt": "d534ccc2e274cda9dcc3a50021358f7cc6c12fc097389e8c159f1ba87d43af92",
+    "apply.py.txt": "976e7e17c9e18dc45f9cc6df53373852596400a2b2bd1d7bf7a0706292537e5c"
+  }
+}

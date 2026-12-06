@@ -571,22 +571,20 @@ if __name__ == '__main__':
 '''
 
 
-def render_link_bindings(source, site):
-    """Opt-in public DATA projection; never installs a Workflow consumer."""
-    result = dict(files={}, command=None, proof=[], replacements={}, pending=[])
-    if site != 'workday':
-        return result
+def _link_context(source, *, reader=False):
     from site_adapter_import import Source
     from site_answer_bindings import _module_binding, _verify
     from site_helper_extensions import _Expansion
     from site_helper_port import stdlib_shadowed
     # A supplied Source may have cached ASTs. Bind the actual current files.
     source = Source(Path(getattr(source, 'root', source)), expected=getattr(source, 'expected', None))
-    binding = _module_binding(source, _LINK_MODULES)
+    admitted = {name:set(values) for name,values in _LINK_MODULES.items()}
+    if reader:
+        admitted['workday_page'].add(_LINK_READER_ENV)
+    binding = _module_binding(source, admitted)
     if binding is None or any(stdlib_shadowed(source.root, source.module(name)['tree'], implicit=('json','sys','copy'))
                               for name in _LINK_MODULES):
-        result['pending'] = [dict(source='apply_workday.py', symbol='fill_links', reason='Unrecognized current source closure or shadowed standard library')]
-        return result
+        return None
     function = next(n for n in source.module('apply_workday')['tree'].body
                     if isinstance(n, ast.FunctionDef) and n.name == 'fill_links')
     first = function.body[1].value
@@ -611,6 +609,21 @@ def render_link_bindings(source, site):
     sha = hashlib.sha256(ast.unparse(function).encode()).hexdigest()
     evidence = dict(source='apply_workday.py', symbol='fill_links', source_sha256=sha, modules=binding,
                     inline='fill_links closure sha256:' + sha + '; set_text/Add with no entry Save; require full native readback')
+    return source, binding, policy, tree, evidence, admitted
+
+
+def render_link_bindings(source, site):
+    """Opt-in public DATA projection; never installs a Workflow consumer."""
+    result = dict(files={}, command=None, proof=[], replacements={}, pending=[])
+    if site != 'workday':
+        return result
+    from site_adapter_import import Source
+    from site_answer_bindings import _module_binding
+    context = _link_context(source)
+    if context is None:
+        result['pending'] = [dict(source='apply_workday.py', symbol='fill_links', reason='Unrecognized current source closure or shadowed standard library')]
+        return result
+    source, binding, policy, tree, evidence, _ = context
     code = ('from __future__ import annotations\nimport json\n' + ast.unparse(tree) +
             '\nPOLICY = ' + repr(policy) + '\nEVIDENCE = ' + repr(evidence) + '\n' +
             RUNNER.split('def resolve_entries(', 1)[0] + _LINK_RUNNER)
@@ -622,4 +635,200 @@ def render_link_bindings(source, site):
         command=dict(name='link-bindings', site=site, browser=False, transport='public',
                      help='Project observed ordered scalar links; data only, no Workflow dispatch.'),
         policy=policy, proof=[dict(evidence, status='verified', subset='ordered scalar DATA only; no native/whole-helper retirement')])
+    return result
+
+
+# Separate inert reader environment adds the exact original STATE. The old
+# DATA-only environment deliberately has no STATE and remains independently bound.
+_LINK_READER_ENV = 'b566f630e2dbe717fa9e27d43479ae6b48a3a10b1bc1c41ef130f8d66885abe6'
+_LINK_READER_LITERALS = {
+    'PRELUDE':'e55e5bddc452a8016e991155a3a1b24520de9adf260a33e00afd4f53102e506e',
+    'STATE':'ac0a52a75a385f63722b9fd1fe69f1cb23f039238b21a580eeafa79fcfac92a7',
+    'FIELDS':'8d8f9f783c37fb155f67a7ebd8e6a0e255a5c587d742d364a1dbabc1d1f3d226',
+    'READ':'393acfef00d31f0c97beb85102d8fd74c96b597683652d1ecd39c93d7e6c4d5d',
+    'ADDS':'bc9175d92ca5cb2a0ea3b01e52df647e24b8e927b82c2bb9bf6e487ad62497f1',
+    'OPTIONS':'97952da87d9dfa36e6acc9a8f1045008acc0ae9caef62e724765b296c4aa4ccf',
+    'HEADING':'96c71258e4434698016efb9ce741cd75f906fbf12b5c3cfafef1c1bb1ecb9626',
+}
+
+_LINK_OBSERVATION = r'''(observation => {
+  const fail=()=>{throw Object.assign(Error('The source links observation is incomplete or collides with existing data'),{code:'ADAPTER_LINK_OBSERVATION'});};
+  if(!observation || !observation.state || Array.isArray(observation.state) ||
+      !Array.isArray(observation.fields))fail();
+  const existing=observation.state.entry_observations;
+  if(existing!==undefined && (!existing || typeof existing!=='object' || Array.isArray(existing) || 'links' in existing))fail();
+  const adds=(__ADDS__)(),options=(__OPTIONS__)();
+  if(!Array.isArray(adds) || !options || !Array.isArray(options.options))fail();
+  return {...observation,state:{...observation.state,entry_observations:{...(existing || {}),
+    links:{version:1,adds,options,evidence:__EVIDENCE__,holds:[]}}}};
+})'''
+
+_LINK_READER = r'''((page,observation,helpers) => {
+  __PRELUDE__
+  const evidence=__EVIDENCE__,policy=__POLICY__;
+  const state=page?.site_state;
+  // Only the new carrier and proven observation annotations may change.
+  const output={...page,site_state:state && typeof state==='object'?{...state}:state};
+  const carrier=state?.entry_observations?.links;
+  const capture=carrier && typeof carrier==='object'?{...carrier}:{version:1};
+  capture.holds=Array.isArray(carrier?.holds)?[...carrier.holds]:[];
+  const install=()=>{
+    if(output.site_state && typeof output.site_state==='object' && !Array.isArray(output.site_state))
+      output.site_state.entry_observations={...(state.entry_observations || {}),links:capture};
+    return output;
+  };
+  const need=(condition,reason)=>{if(!condition)throw Error(reason);};
+  try {
+    need(state && typeof state==='object' && !Array.isArray(state),'Missing source state');
+    need(carrier?.version===1 && Array.isArray(carrier.adds) && Array.isArray(carrier.options?.options) &&
+      JSON.stringify(carrier.evidence)===JSON.stringify(evidence) && Array.isArray(carrier.holds) &&
+      carrier.holds.length===0,'Missing or changed raw source capture');
+    need(Array.isArray(page.fields) && Array.isArray(page.controls) && Array.isArray(page.repeaters) &&
+      Array.isArray(observation.fields),'Missing complete given inventories');
+    need(page.url===state.url && page.url===location.href && page.text===document.body.innerText,
+      'The given page URL/body text does not match its source DOM observation');
+    need(!page.challenge && !page.signed_out && !page.blocked && !page.confirmation &&
+      !(page.unknown || []).length && !(page.unreadable || []).length,'Native safety observation remains held');
+    const safety=[...page.fields,...(page.safety_fields || [])];
+    need(safety.every(field=>field && !field.human_only && field.type!=='password'), 'Personal/authentication controls remain held');
+    need(page.repeaters.length===1,'One existing native collection group is required; absent/mixed groups are unsupported');
+    const dom=(__ROOT__)(document),structured=(__STRUCTURED__),observe=(__OBSERVER__);
+    const known=[...new Set([...page.fields.map(f=>f.selector),...page.repeaters.flatMap(g=>[
+      g.selector,g.add_control?.selector,...(g.entries || []).flatMap(e=>[e.selector,...(e.field_selectors || [])])])])];
+    need(known.every(value=>typeof value==='string' && value),'Document-root selectors are required');
+    const exact=selector=>{
+      const node=dom.resolve(selector);
+      need(dom.root(node)===document,'A collection reference crossed its document root');
+      return node;
+    };
+    const native=new Map(page.fields.map(field=>[field.selector,field]));
+    need(native.size===page.fields.length && new Set(page.fields.map(f=>f.name)).size===page.fields.length,'Native field identities are ambiguous');
+    const selector=node=>{
+      const refs=known.filter(value=>exact(value)===node);
+      return refs.length===1?refs[0]:dom.locator(node);
+    };
+    const discovered=structured({root:document,queryAll:dom.all,visible:VIS,selector,
+      label:node=>node.getAttribute('aria-label') || LABEL_FOR(node) || T(node),
+      humanOnly:node=>node.type==='password' || node.getAttribute('autocomplete')==='one-time-code'}).repeaters;
+    need(discovered.length===1,'Current DOM discovery has absent/mixed groups');
+    const given=page.repeaters[0],actual=discovered[0];
+    const scope=exact(given.selector);
+    const forms=dom.all('form').filter(VIS);
+    need(forms.length===1 && dom.contains(forms[0],scope),'The collection has no unique current native form');
+    const visibleWithin=(surface,control)=>{
+      const proof=observe({surface_selector:surface,control_selector:control,blocking_selectors:[]});
+      need(proof?.surface?.visible===true && proof?.control?.visible===true && proof.control.contained===true,
+        'The shared native observation cannot see the bounded control');
+      need(!dom.closest(exact(control),'[inert],[aria-hidden=true],[aria-disabled=true]'),
+        'The bounded control has an inactive native ancestor');
+    };
+    need(typeof given.name==='string' && given.name && !given.collapsed && !given.unreadable &&
+      typeof actual.selector==='string' && actual.selector===given.selector && actual.name===given.name,
+      'Given group does not match native DOM discovery');
+    need(Array.isArray(given.entries) && given.entries.length>0 && given.entries.length===actual.entries.length &&
+      new Set(given.entries.map(e=>e.selector)).size===given.entries.length &&
+      new Set(given.entries.map(e=>e.name)).size===given.entries.length,'Given entry identities are absent or ambiguous');
+    const ref=reference=>{
+      need(reference && typeof reference.sel==='string' && reference.nth==null &&
+        Object.keys(reference).every(key=>['sel','nth','facts'].includes(key)),'Source nth/root references are unsupported');
+      const node=exact(reference.sel),facts=reference.facts || {};
+      need(typeof facts==='object' && !Array.isArray(facts) &&
+        !['id','root','roots','root_id','root_path'].some(key=>key in facts) &&
+        (!facts.tag || facts.tag===node.localName) && (facts.type==null || facts.type===node.getAttribute('type')) &&
+        (facts.role==null || facts.role===node.getAttribute('role')) &&
+        (!facts.aid || facts.aid===node.id || facts.aid===node.getAttribute('data-automation-id')),'Source reference facts changed');
+      return node;
+    };
+    const urls=observation.fields.filter(field=>policy.url_aids.includes(field.aid));
+    const owned=new Set();
+    for(let index=0;index<given.entries.length;index++) {
+      const entry=given.entries[index],live=actual.entries[index];
+      need(typeof entry.selector==='string' && entry.selector===live.selector && entry.name===live.name &&
+        typeof entry.name==='string' && entry.name && dom.contains(scope,exact(entry.selector)) &&
+        Object.hasOwn(entry,'save_control') && entry.save_control===null && live.save_control===null,
+        'An existing row lacks exact inline/no-Save ownership');
+      need(Array.isArray(entry.field_selectors) && entry.field_selectors.length===1 &&
+        JSON.stringify(entry.field_selectors)===JSON.stringify(live.field_selectors),'The whole scalar row is not represented');
+      const key=entry.field_selectors[0],field=native.get(key),node=exact(key);
+      visibleWithin(entry.selector,key);
+      need(!owned.has(key) && field && dom.contains(exact(entry.selector),node) &&
+        ['text','textarea','url'].includes(field.type) && !field.disabled && !field.readonly &&
+        JSON.stringify(field.write)==='{"command":"fill"}' && JSON.stringify(field.compare)==='{"mode":"exact"}' &&
+        typeof field.form==='string' && exact(field.form)===forms[0] && node.form===forms[0] &&
+        !node.matches(':disabled') && !node.readOnly && !node.hasAttribute('inert') && VIS(node),
+        'The native scalar field contract is unsupported');
+      const matches=urls.filter(row=>ref(row.refs?.input)===node);
+      need(matches.length===1 && matches[0].value===field.value && node.value===field.value,
+        'Source/native/DOM values or ownership disagree');
+      owned.add(key);
+    }
+    need(owned.size===urls.length,'Every physical URL row must be retained exactly once');
+    const adds=carrier.adds.filter(add=>typeof add?.ctx==='string' && policy.add_contexts.some(word=>add.ctx.includes(word)));
+    const add=given.add_control,button=exact(add?.selector);
+    visibleWithin(given.selector,add.selector);
+    need(add && actual.add_control?.selector===add.selector && adds.length>0 && ref(adds[0].ref)===button &&
+      dom.contains(scope,button) && button.matches('button[type=button],input[type=button]') &&
+      typeof add.form==='string' && exact(add.form)===forms[0] && button.form===forms[0] &&
+      !button.matches(':disabled') && button.getAttribute('aria-disabled')!=='true' && !button.hasAttribute('formaction') &&
+      !button.hasAttribute('inert') && VIS(button) && add.type==='button' && add.enabled===true &&
+      add.tag===button.localName && actual.add_control.tag===add.tag &&
+      !add.final && !add.submitting && T(button)===add.visible_name &&
+      (button.getAttribute('aria-label') || T(button))===add.accessible_name && add.name===actual.add_control.name,
+      'The source Add is not the exact bounded native non-final control');
+    const actions=dom.all('button,input[type=button],input[type=submit],a[href]',scope).filter(VIS);
+    need(actions.length===1 && actions[0]===button,'The collection contains another unsupported action');
+    const controls=page.controls.filter(control=>control.selector===add.selector);
+    need(controls.length===1 && controls[0].type==='button' && controls[0].enabled===true &&
+      controls[0].tag===add.tag && controls[0].name===add.name && controls[0].form===add.form &&
+      controls[0].visible_name===add.visible_name && controls[0].accessible_name===add.accessible_name,
+      'The complete native control inventory disagrees about Add');
+    output.repeaters=page.repeaters.map(group=>({...group,observed_complete:true,
+      add_control:{...group.add_control,non_submitting:true,evidence:evidence.inline}}));
+    capture.attestation={group_selector:given.selector,entry_selectors:given.entries.map(e=>e.selector),
+      completion:{mode:'inline',evidence:evidence.inline}};
+  } catch(error) {
+    capture.holds.push({code:'ADAPTER_LINK_OBSERVATION',reason:'Unsupported or changed source/native collection observation'});
+  }
+  return install();
+})'''
+
+
+def link_reader_parts(source, site):
+    """Return opt-in read-only composition parts, never activation or an action."""
+    result = dict(observation_transform=None, reader_extension=None, evidence=[], pending=[])
+    if site != 'workday':
+        return result
+    context = _link_context(source, reader=True)
+    if context is None:
+        result['pending'] = [dict(source='workday_page.py', reason='Unrecognized current links reader closure')]
+        return result
+    source, binding, policy, _, evidence, admitted = context
+    from site_adapter_import import _page_parts, Source
+    from site_answer_bindings import _module_binding
+    from root_actions import root_source
+    from dismiss_controls import observer_source
+    try:
+        scripts = {name:source.constant('workday_page', name) for name in _LINK_READER_LITERALS}
+        prelude, state, actual = _page_parts(source,'workday_page')
+        if (any(not isinstance(value,str) or hashlib.sha256(value.encode()).hexdigest()!=_LINK_READER_LITERALS[name]
+                for name,value in scripts.items()) or prelude!=scripts['PRELUDE'] or state!=scripts['STATE'] or
+                actual.get('FIELDS')!=scripts['FIELDS']):
+            raise ValueError('Reader literal binding changed')
+    except (KeyError, ValueError, TypeError, FileNotFoundError):
+        result['pending'] = [dict(source='workday_page.py', reason='Exact STATE/PRELUDE/reader literal closure required')]
+        return result
+    root = root_source()
+    observer = observer_source()
+    structured = Path(__file__).with_name('structured-page.js').read_text().strip()
+    evidence = dict(evidence, reader_literals=dict(_LINK_READER_LITERALS), shared={
+        'dom-roots.js':hashlib.sha256(root.encode()).hexdigest(),
+        'structured-page.js':hashlib.sha256(structured.encode()).hexdigest(),
+        'dismiss_controls.observer_source':hashlib.sha256(observer.encode()).hexdigest()})
+    transform = _LINK_OBSERVATION.replace('__ADDS__',scripts['ADDS']).replace('__OPTIONS__',scripts['OPTIONS']).replace('__EVIDENCE__',json.dumps(evidence))
+    extension = (_LINK_READER.replace('__PRELUDE__',scripts['PRELUDE']).replace('__ROOT__',root)
+        .replace('__STRUCTURED__',structured).replace('__OBSERVER__',observer)
+        .replace('__POLICY__',json.dumps(policy)).replace('__EVIDENCE__',json.dumps(evidence)))
+    if _module_binding(Source(source.root,expected=source.expected),admitted)!=binding:
+        raise Refused('ADAPTER_SOURCE_CHANGED','The links reader source changed during composition.')
+    result.update(observation_transform=transform, reader_extension=extension, evidence=[evidence])
     return result
