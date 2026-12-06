@@ -69,7 +69,8 @@ function describeRuleChanges(changes,permissions,names,speakers={}){
 const fullAccess = target => target?.permissions?.sandbox === 'danger-full-access' || target?.permissions?.permissionMode === 'bypassPermissions';
 // A script whose command says image "first-line" prints an image path, then its caption.
 function scriptReply(command, output) {
-  if (command.image !== 'first-line') return [output];
+  // The newline that ends a printed line is not part of the message.
+  if (command.image !== 'first-line') return [String(output ?? '').replace(/\s+$/, '')];
   const [first, ...rest] = String(output || '').split('\n');
   const file = first.trim();
   insist(path.isAbsolute(file) && /\.(png|jpe?g|webp)$/i.test(file) && fs.existsSync(file), 'SCRIPT_IMAGE', 'The script did not print an existing image path on its first line');
@@ -484,8 +485,10 @@ class Engine {
         const existing=Object.values(this.state.proposals).find(p=>p.type==='rules'&&p.status==='held'&&digest(p.data.bundle)===digest(bundle));if(existing)return {ok:true,held:true,proposalId:existing.id};
         const chats = [...new Set([...before.rules, ...bundle.rules].map(r => r.chat))];
         const changes = chats.map(chat => ({ chat, before: before.rules.find(r => r.chat === chat) || null, after: bundle.rules.find(r => r.chat === chat) || null })).filter(change => digest(change.before) !== digest(change.after));
-        // Setup asks what the AI is called in every chat with other people; a rule saved without it would show the general prefix there.
-        const unnamed=changes.find(c=>c.after && !c.before && c.chat!==this.config.ownerChat && c.chat!==this.config.noticeChat && !c.after.private && !c.after.aiName);
+        // Setup asks what the AI is called in every chat with other people where an agent can speak; a rule saved without it would show the general prefix there.
+        // A rule that wakes nothing and only posts the user's header-less schedule words has no AI voice to name.
+        const speaks=r=>{const t=r.triggers||{};return !!(t.keywords?.length||t.mention||t.every||t.ownerEvery)||Object.keys(r.named||{}).length>0||Object.keys(r.commands||{}).length>0||Object.values(r.schedules||{}).some(s=>s.type!=='script'||s.header!=='none');};
+        const unnamed=changes.find(c=>c.after && !c.before && c.chat!==this.config.ownerChat && c.chat!==this.config.noticeChat && !c.after.private && !c.after.aiName && speaks(c.after));
         insist(!unnamed,'AI_NAME_REQUIRED','Ask the user what the AI is called in '+(unnamed?.after.label||'this chat')+' and save it as aiName');
         const risk=changes.filter(c=>c.after && c.chat!==this.config.ownerChat && !c.after.private).map(c=>{
           const t=c.after.target,name=c.after.label||'This chat',level=ACCESS[t.permissions?.sandbox||t.permissions?.permissionMode];
@@ -1889,7 +1892,9 @@ class Engine {
       const result=await this.post(this.noticeChat(d.chat),this.config.aiPrefix+'Private answer from '+this.label(d.chat)+':\n'+message,null,media,d.target,{kind:'owner-only-chat',body:message,deliveryId:d.id});d.responseReceipt=result;this.save();return result;
     }
     if (d.revisingDraftId) return this.request({ cmd: 'draft-revise', draftId: d.revisingDraftId, message, media });
-    const confirmWords = this.confirmWords(d.chat, message, header);
+    // Words a schedule listed were approved with its rule; any other output still waits for the user's "send this?".
+    const listed = d.schedule && d.command?.words?.some(w => w.trim() === String(message || '').trim());
+    const confirmWords = !listed && this.confirmWords(d.chat, message, header);
     if (d.chat!==this.config.ownerChat && (d.mode==='draft' || d.rule?.answerMode==='draft' || confirmWords)) return this.hold({ ...d, deliveryId: d.id, header, confirmWords }, message, media);
     const result = await this.post(d.chat, formatted, d.replyTo, media, d.target,
       { kind: d.own ? 'owner-request' : 'confirmed-answer-rule', revision: digest(d.rule), deliveryId:d.id, body:message });
