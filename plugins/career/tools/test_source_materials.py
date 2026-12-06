@@ -502,3 +502,14 @@ def test_observed_record_projection_omits_only_actual_unused_references(world):
     assert owner.record_input(record,'resume',observed=used.evidence)==record
     with pytest.raises(Refused):owner.record_input(record,'resume',observed=selected.evidence)
     with pytest.raises(Refused):owner.record_input(record,'portfolio',observed=used.evidence)
+
+
+def test_unused_other_home_reference_cannot_hold_an_explicit_source_argument(world,monkeypatch):
+    world['admit']();owner=world['owner']()
+    record={'id':'posting','materials':{'resume_pdf':'~old-user/unread.pdf'}}
+    chosen=owner.select(record,'resume',{'resume_arg':'/career/base/cv/file.pdf'})
+    assert chosen.read_verified()==b'fixture CV'
+    assert chosen.evidence['result']['record_reads']==[]
+    assert [row['request']['path'] for row in chosen.evidence['observations']]==['/career/base/cv/file.pdf']
+    monkeypatch.setattr(owner,'_lookup',lambda *a:pytest.fail('An unbound user home must never become a host lookup.'))
+    with pytest.raises(Refused):owner.select(record,'resume',{})

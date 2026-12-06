@@ -415,7 +415,7 @@ class SourceMaterials:
             if not isinstance(value,str):continue
             p=PurePosixPath(value)
             if value=='~' or value.startswith('~/'):allowed.add(_join(roots['home']['namespace'],value[2:]))
-            elif value.startswith('~'):_fail('Another user home is unbound.','SOURCE_MATERIAL_SCOPE')
+            elif value.startswith('~'):continue  # No admission for an unbound home; unused references do not hold another branch.
             elif p.is_absolute():allowed.add(str(p))
             else:
                 for anchor in ('career','harness','cwd'):allowed.add(_join(roots[anchor]['namespace'],str(p)))
