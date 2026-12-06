@@ -7,6 +7,8 @@ defaults to settings.application_materials (an optional object):
   resume/portfolio/cover_letter: {mode: ready|generate, source?, recipe?,
                                 instructions?, evidence?: {sha256, policy_digest}}
   resume/portfolio: {mode: source-policy, inputs?: {resume_arg?, generic?, resume?}}
+  resume/portfolio/cover_letter: {mode: source-stage, plan: {path, sha256},
+                                 operation, inputs: {adir, ...source_inputs}}
   source_policy: explicit reviewed adapter descriptor plus pinned private binding
   recipes: {name: {source_format: text|latex, template?, resource_roots?, executable_sha256, dependencies: {path: sha},
                   argv: [absolute_executable, ...{source}...{output}...],
@@ -61,6 +63,7 @@ import re
 import subprocess
 import tempfile
 import uuid
+import stat
 
 from answer_fields import draft_supported
 from roles import RoleCatalog
@@ -515,12 +518,13 @@ def _policy_digest(workflow, rec, role, strategy, choice, policy, config, **kwar
     return _digest(_policy_input(workflow,rec,role,strategy,choice,policy,config,**kwargs))
 
 
-def _publish(parent, attempt, role, policy_digest, name, data):
+def _publish(parent, attempt, role, policy_digest, name, data,*,stage=None):
     """Publish without replacing a prior object, including a concurrent publisher."""
     base = parent / 'prepared'
     if any(part.is_symlink() for part in (parent, *parent.parents)):
         raise Refused('MATERIAL_COLLISION', 'Prepared material directories cannot traverse symbolic links.')
     target = base / role / policy_digest / _sha(data) / name
+    if stage is not None:stage.guard()
     for directory in (base, base/role, base/role/policy_digest, target.parent):
         if directory.is_symlink() or directory.exists() and not directory.is_dir():
             raise Refused('MATERIAL_COLLISION', 'An immutable material destination is not a regular directory.')
@@ -528,22 +532,65 @@ def _publish(parent, attempt, role, policy_digest, name, data):
     def verify():
         if target.is_symlink() or not target.is_file() or target.stat().st_size != len(data) or target.read_bytes() != data:
             raise Refused('MATERIAL_COLLISION', 'Existing prepared bytes differ; retain and reconcile the collision.')
-    if target.exists() or target.is_symlink():
+    if stage is None and (target.exists() or target.is_symlink()):
         verify()
         return target
     fd, temporary = tempfile.mkstemp(dir=attempt, prefix='.publish-')
     try:
-        with os.fdopen(fd, 'wb') as stream:
+        with os.fdopen(fd, 'w+b',closefd=False) as stream:
             stream.write(data)
             stream.flush()
+            if stage is not None:
+                stream.seek(0)
+                if stream.read()!=data:raise Refused('MATERIAL_CHANGED','The new stage FD bytes differ.')
+                stage.decorate(fd)
             os.fsync(stream.fileno())
-        try:
-            os.link(temporary, target)
-        except FileExistsError:
-            pass  # A concurrent publisher must have written exactly these bytes.
-        verify()
+        if stage is None:
+            try:os.link(temporary,target)
+            except FileExistsError:pass
+            verify()
+        else:
+            root=stage.owner._root
+            source_dir=root.directory(str(Path(temporary).parent.relative_to(root.path)))
+            target_dir=root.directory(str(target.parent.relative_to(root.path)))
+            try:
+                expected=os.fstat(fd);named=os.stat(Path(temporary).name,dir_fd=source_dir,follow_symlinks=False)
+                if (expected.st_dev,expected.st_ino)!=(named.st_dev,named.st_ino):raise Refused('MATERIAL_CHANGED','The new stage FD lost its temporary name.')
+                stage.guard()
+                try:os.link(Path(temporary).name,target.name,src_dir_fd=source_dir,dst_dir_fd=target_dir,follow_symlinks=False)
+                except FileExistsError:
+                    existing=os.open(target.name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=target_dir)
+                    try:
+                        before=os.fstat(existing);metadata=stage.publication()['metadata']
+                        if (not stat.S_ISREG(before.st_mode) or
+                                (stat.S_IMODE(before.st_mode),before.st_atime_ns,before.st_mtime_ns,getattr(before,'st_flags',None))!=
+                                (metadata['mode'],metadata['atime_ns'],metadata['mtime_ns'],0)):
+                            raise Refused('MATERIAL_COLLISION','Existing stage metadata differs; it was not modified.')
+                        chunks=[]
+                        while True:
+                            block=os.read(existing,1024*1024)
+                            if not block:break
+                            chunks.append(block)
+                        if b''.join(chunks)!=data:raise Refused('MATERIAL_COLLISION','Existing stage bytes differ.')
+                        expected=os.fstat(existing)
+                    finally:os.close(existing)
+                named=os.stat(target.name,dir_fd=target_dir,follow_symlinks=False)
+                if (named.st_dev,named.st_ino)!=(expected.st_dev,expected.st_ino):raise Refused('MATERIAL_CHANGED','Published stage name differs from its held inode.')
+                stage.guard()
+            finally:os.close(source_dir);os.close(target_dir)
     finally:
-        Path(temporary).unlink(missing_ok=True)
+        try:
+            if stage is None:Path(temporary).unlink(missing_ok=True)
+            else:
+                directory=stage.owner._root.directory(str(Path(temporary).parent.relative_to(stage.owner._root.path)))
+                try:
+                    try:named=os.stat(Path(temporary).name,dir_fd=directory,follow_symlinks=False)
+                    except FileNotFoundError:named=None
+                    held=os.fstat(fd)
+                    if named is not None and (named.st_dev,named.st_ino)==(held.st_dev,held.st_ino):
+                        os.unlink(Path(temporary).name,dir_fd=directory)
+                finally:os.close(directory)
+        finally:os.close(fd)
     return target
 
 
@@ -626,6 +673,9 @@ def prepare(workflow, rec, *, choices=None, roles=None, run=None):
             if choice.get('mode') == 'source-policy':
                 receipt['files'][role] = _prepare_source(workflow,rec,role,strategy,choice,policy,config,parent,directory)
                 continue
+            if choice.get('mode') == 'source-stage':
+                receipt['files'][role] = _prepare_stage(workflow,rec,role,strategy,choice,policy,config,parent,directory)
+                continue
             policy_digest = _policy_digest(workflow, rec, role, strategy, choice, policy, config)
             if choice.get('mode') not in (None, 'ready', 'generate'):
                 raise Refused('MATERIAL_CHOICE', 'Choose ready or generate explicitly.')
@@ -696,7 +746,7 @@ def prepare(workflow, rec, *, choices=None, roles=None, run=None):
                 recipe = old_choice.get('recipe') if isinstance(old_choice, dict) else None
                 if (old_choice != new_choice or config.get('policies', {}).get(role) != current_config.get('policies', {}).get(role)
                         or recipe and config.get('recipes', {}).get(recipe) != current_config.get('recipes', {}).get(recipe)
-                        or old_choice.get('mode') == 'source-policy' and config.get('source_policy') != current_config.get('source_policy')):
+                        or old_choice.get('mode') in ('source-policy','source-stage') and config.get('source_policy') != current_config.get('source_policy')):
                     receipt['holds'].append(dict(role=role, code='MATERIAL_POLICY_CHANGED',
                                                 message='Requested material choices changed during preparation.'))
     except Refused as error:
@@ -734,7 +784,7 @@ def _relevant_config(config, role):
     recipes = _object(config.get('recipes', {}), 'Material recipes')
     result = dict(choice={key:value for key,value in choice.items() if key!='evidence'},
                 policy=policies.get(role), recipe=recipes.get(choice.get('recipe')) if choice.get('mode')=='generate' else None)
-    if choice.get('mode') == 'source-policy':result['source_policy'] = config.get('source_policy')
+    if choice.get('mode') in ('source-policy','source-stage'):result['source_policy'] = config.get('source_policy')
     return result
 
 
@@ -820,6 +870,11 @@ rerender during approved restoration. Receipt/proof fields are data, not grants.
             if not material.get(role+'_pdf') or _source(root, material[role+'_pdf']) != Path(entry['path']):
                 raise Refused('MATERIAL_SELECTION_CHANGED', 'The record no longer selects the exact prepared '+role+' file.')
             choice = _object(config.get(role, {}), role+' choice')
+            if choice.get('mode')=='source-stage':
+                verify_source_stage(workflow,rec,role,entry,config=config)
+                _constraints(root,role,Path(entry['path']),rec,selected_paths,config.get('policies',{}).get(role))
+                validated[role]=entry
+                continue
             if choice.get('mode') == 'source-policy':
                 context = _stored_source_context(entry,role,pid)
                 bound, selection = _select_source(workflow,rec,role,choice,config,previous=context['evidence'])
@@ -849,3 +904,344 @@ rerender during approved restoration. Receipt/proof fields are data, not grants.
         return validated
     except (OSError, ValueError, TypeError, KeyError) as error:
         raise Refused('MATERIAL_VERIFY', 'Stored material preparation cannot be verified without fresh preparation.') from error
+
+
+_STAGE_MARKER = object()
+SOURCE_STAGE_ORIGIN = 'settings.application_materials.source_stage'
+
+
+class _OwnedStageProjection:
+    """Private preparer-owned namespace capability, not an adapter receipt."""
+    def __init__(self,workflow,rec,role,choice,*,readonly=False):
+        from source_materials import _Root,_virtual
+        self.marker=_STAGE_MARKER;self.root=_Root(workflow.root);self.pid=rec['id'];self.role=role;self.readonly=readonly
+        self.app=Path(workflow.adir(self.pid)).resolve();self.relative=str(self.app.relative_to(self.root.path))
+        if not self.relative.startswith('data/applications/'):
+            raise Refused('SOURCE_STAGE_PROJECTION','Stage publication belongs to its canonical application.')
+        self.virtual_directory=choice.get('inputs',{}).get('adir');self.plan_ref=copy.deepcopy(choice.get('plan'))
+        if (not isinstance(self.virtual_directory,str) or _virtual(self.virtual_directory)!=self.virtual_directory or
+                self.virtual_directory=='/'):
+            raise Refused('SOURCE_STAGE_EXPLICIT_DIRECTORY_REQUIRED','Native staging requires an explicit virtual application directory.')
+        self.ledger_path=self.relative+'/materials/stage-projections.json';self.lock_fd=None;self.owner=None
+        self.aliases={};prepared=(rec.get('materials') or {}).get('prepared') or {}
+        for old in prepared.values():
+            if isinstance(old,dict) and old.get('source_origin')==SOURCE_STAGE_ORIGIN and isinstance(old.get('path'),str):
+                self.aliases[old['path']]=old
+        self.observed_objects={};self.destination=None
+
+    def enter(self,owner):
+        import fcntl
+        from source_materials import _join,_under
+        if owner._root.path!=self.root.path:raise Refused('SOURCE_STAGE_PROJECTION','The stage owner and application root differ.')
+        self.owner=owner;binding,index,_,_=owner._load()
+        matches=[m for m in binding['mounts'] if _under(self.virtual_directory,m['virtual_prefix']) and
+            _join(m['logical_prefix'],self.virtual_directory[len(m['virtual_prefix']):].lstrip('/'))==self.relative]
+        if len(matches)!=1:raise Refused('SOURCE_STAGE_PROJECTION','The virtual directory needs its exact reviewed forward application mapping.')
+        owner._checked_virtual(binding,index,self.virtual_directory)
+        self.app_fd=self.root.directory(self.relative);self.app_identity=os.fstat(self.app_fd)
+        self.material_fd=self.root.directory(self.relative+'/materials');self.material_identity=os.fstat(self.material_fd)
+        self.lock_fd=os.open('stage-projections.lock',os.O_RDONLY|os.O_NOFOLLOW if self.readonly else os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o600,dir_fd=self.material_fd)
+        fcntl.flock(self.lock_fd,fcntl.LOCK_SH if self.readonly else fcntl.LOCK_EX)
+        self.before,self.ledger_sha=self._read_ledger();self.guard()
+
+    def _read_ledger(self):
+        try:raw,_=self.root.read(self.ledger_path)
+        except Refused:
+            try:self.root.node(self.ledger_path)
+            except FileNotFoundError:return dict(version=1,application_id=self.pid,entries={}),None
+            raise
+        try:value=json.loads(raw)
+        except ValueError as error:raise Refused('SOURCE_STAGE_PROJECTION','The projection ledger is not JSON.') from error
+        if (not isinstance(value,dict) or set(value)!={'version','application_id','entries'} or
+                type(value['version']) is not int or value['version']!=1 or value['application_id']!=self.pid or
+                not isinstance(value['entries'],dict)):
+            raise Refused('SOURCE_STAGE_PROJECTION','The stage projection ledger is malformed.')
+        for row in value['entries'].values():
+            if (not isinstance(row,dict) or set(row)!={'version','application_id','role','virtual_directory','virtual_destination','revision','object','stage_policy_digest'} or
+                    type(row.get('version')) is not int or row['version']!=1 or row['application_id']!=self.pid or row['role'] not in ROLES or
+                    not isinstance(row['virtual_directory'],str) or not isinstance(row['virtual_destination'],str) or
+                    Path(row['virtual_destination']).parent.as_posix()!=row['virtual_directory'] or
+                    type(row['revision']) is not int or row['revision']<1 or not isinstance(row['object'],dict) or
+                    not isinstance(row['stage_policy_digest'],str) or not re.fullmatch('[0-9a-f]{64}',row['stage_policy_digest'])):
+                raise Refused('SOURCE_STAGE_PROJECTION','A projection entry has no exact native revision and object scope.')
+        return value,_sha(raw)
+
+    def guard(self):
+        if self.lock_fd is None:raise Refused('SOURCE_STAGE_PROJECTION','Stage projection is closed.')
+        current=self.root.node(self.relative)
+        if (current.st_dev,current.st_ino)!=(self.app_identity.st_dev,self.app_identity.st_ino):
+            raise Refused('SOURCE_STAGE_CHANGED','The named application directory changed.')
+        current=self.root.node(self.relative+'/materials')
+        if (current.st_dev,current.st_ino)!=(self.material_identity.st_dev,self.material_identity.st_ino):
+            raise Refused('SOURCE_STAGE_CHANGED','The named material directory changed.')
+        _,digest=self._read_ledger()
+        if digest!=self.ledger_sha:raise Refused('SOURCE_STAGE_CHANGED','The stage projection CAS revision changed.')
+
+    def contains(self,path):
+        return path==self.virtual_directory or Path(path).parent.as_posix()==self.virtual_directory or path in self.aliases or path in self.observed_objects
+    def is_destination(self,path):return isinstance(path,str) and Path(path).parent.as_posix()==self.virtual_directory
+    def _key(self,path):return _digest(dict(role=self.role,destination=path))
+
+    def _owned(self,row):
+        reference=row.get('object')
+        if not isinstance(reference,dict):raise Refused('SOURCE_STAGE_UNPREPARED','A no-copy destination needs its actual owned immutable object.')
+        path=reference.get('receipt')
+        if not isinstance(path,str) or not path.startswith(self.relative+'/materials/'):
+            raise Refused('SOURCE_STAGE_PROJECTION','The immutable origin receipt belongs to this application.')
+        raw,_=self.root.read(path)
+        if _sha(raw)!=reference.get('receipt_sha256'):raise Refused('SOURCE_STAGE_CHANGED','The immutable origin receipt changed.')
+        try:receipt=json.loads(raw)
+        except ValueError as error:raise Refused('SOURCE_STAGE_PROJECTION','The owned object receipt is malformed.') from error
+        if not isinstance(receipt,dict) or not isinstance(receipt.get('object'),dict):
+            raise Refused('SOURCE_STAGE_PROJECTION','The owned object receipt needs exact file data.')
+        obj=receipt['object']
+        if (receipt.get('version')!=1 or receipt.get('application_id')!=self.pid or receipt.get('role')!=self.role or
+                receipt.get('virtual_destination')!=row.get('virtual_destination') or obj!=reference.get('file') or
+                _digest(receipt.get('policy'))!=obj.get('policy_digest')):
+            raise Refused('SOURCE_STAGE_PROJECTION','The projection does not match its durable immutable origin.')
+        target=Path(obj.get('path',''))
+        expected=self.app/'materials/prepared'/self.role/obj.get('policy_digest','')/obj.get('sha256','')/obj.get('name','')
+        if target!=expected or Path(obj.get('name','')).name!=obj.get('name'):
+            raise Refused('SOURCE_STAGE_PROJECTION','An immutable object has no canonical identity path.')
+        logical=str(target.relative_to(self.root.path));data,proof=self.root.read(logical);node=self.root.node(logical)
+        metadata=obj.get('metadata',{})
+        if (_sha(data)!=obj.get('sha256') or len(data)!=obj.get('size') or
+                (stat.S_IMODE(node.st_mode),node.st_mtime_ns,getattr(node,'st_flags',None))!=
+                (metadata.get('mode'),metadata.get('mtime_ns'),metadata.get('flags'))):
+            raise Refused('SOURCE_STAGE_CHANGED','The owned stage object bytes or stable metadata changed.')
+        return obj,logical,proof
+
+    def observe(self,path):
+        from source_materials import _join
+        if path==self.virtual_directory:
+            return dict(lookup=dict(path=path,kind='directory'),proof=dict(application_id=self.pid,logical_path=self.relative,kind='directory'))
+        if path in self.aliases:
+            old=self.aliases[path]
+            matches=[row for row in self.before['entries'].values() if (row.get('object') or {}).get('file',{}).get('path')==path]
+            if len(matches)!=1:raise Refused('SOURCE_STAGE_PROJECTION','The prepared alias has no exact owned virtual destination.')
+            row=matches[0];obj,logical,proof=self._owned(row)
+            if old.get('policy_digest')!=obj['policy_digest'] or old.get('sha256')!=obj['sha256']:
+                raise Refused('SOURCE_STAGE_PROJECTION','The record alias differs from its owned object.')
+            self.observed_objects[row['virtual_destination']]=row
+        else:row=self.observed_objects.get(path) or self.before['entries'].get(self._key(path))
+        if row is None:return None
+        obj,logical,proof=self._owned(row)
+        return dict(entry=dict(path=path,canonical=row['virtual_destination'],logical_path=logical,
+            mtime=proof['mtime_ns']/1e9,size=proof['size'],sha256=proof['sha256']),proof=dict(owned_object=True,logical_path=logical,current=proof))
+
+    def snapshot(self):
+        row=self.before['entries'].get(self._key(self.destination)) if self.destination else None
+        return dict(version=1,application_id=self.pid,role=self.role,virtual_directory=self.virtual_directory,
+            virtual_destination=self.destination,revision=row.get('revision',0) if row else 0,object=copy.deepcopy(row.get('object')) if row else None)
+
+    def bind(self,path):
+        if not self.is_destination(path):raise Refused('SOURCE_STAGE_PROJECTION','The returned path is not one direct child of its owned directory.')
+        self.destination=path
+
+    def commit(self,object_reference,stage_digest):
+        if self.readonly:raise Refused('SOURCE_STAGE_PROJECTION','A read-only projection cannot commit.')
+        self.guard();before=self.snapshot();after=dict(before,revision=before['revision']+1,object=copy.deepcopy(object_reference),stage_policy_digest=stage_digest)
+        self.before['entries'][self._key(self.destination)]=after
+        raw=json.dumps(self.before,sort_keys=True,separators=(',',':'),allow_nan=False).encode();temporary='.stage-'+uuid.uuid4().hex
+        fd=os.open(temporary,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=self.material_fd)
+        try:
+            with os.fdopen(fd,'wb') as stream:stream.write(raw);stream.flush();os.fsync(stream.fileno())
+            os.replace(temporary,'stage-projections.json',src_dir_fd=self.material_fd,dst_dir_fd=self.material_fd)
+        finally:
+            try:os.unlink(temporary,dir_fd=self.material_fd)
+            except FileNotFoundError:pass
+        self.ledger_sha=_sha(raw);self.guard()
+        return after
+
+    def realize_mkdir(self):
+        self.guard();parent=str(Path(self.relative).parent);directory=self.root.directory(parent)
+        try:
+            try:os.mkdir(Path(self.relative).name,mode=0o700,dir_fd=directory)
+            except FileExistsError:pass
+        finally:os.close(directory)
+        self.guard()
+
+    def close(self):
+        import fcntl
+        if self.lock_fd is not None:
+            fcntl.flock(self.lock_fd,fcntl.LOCK_UN);os.close(self.lock_fd);self.lock_fd=None
+        if hasattr(self,'app_fd'):os.close(self.app_fd);del self.app_fd
+        if hasattr(self,'material_fd'):os.close(self.material_fd);del self.material_fd
+
+
+def _stage_choice(choice,role):
+    if (role not in ROLES or set(choice)!={'mode','plan','operation','inputs'} or choice['mode']!='source-stage' or
+            choice['operation'] not in ('stage_for_submission','pick_submission_resume') or
+            not isinstance(choice['inputs'],dict) or not isinstance(choice['inputs'].get('adir'),str)):
+        raise Refused('MATERIAL_CONFIG','Source staging requires its explicit plan, operation and directory inputs.')
+    if choice['operation']=='pick_submission_resume' and role!='resume':
+        raise Refused('MATERIAL_ROLE','pick_submission_resume belongs only to the resume role.')
+    if choice['operation']=='stage_for_submission' and choice['inputs'].get('kind','resume')!=role:
+        raise Refused('MATERIAL_ROLE','The source stage kind must equal its explicit role.')
+
+
+def _stage_record(owner,rec,capability):
+    result={key:copy.deepcopy(rec[key]) for key in ('id','company') if key in rec}
+    values=rec.get('materials') or {};materials={}
+    for ref in capability['readset']['record_fields']:
+        if ref.startswith('materials.') and ref.split('.')[1] in values:materials[ref.split('.')[1]]=copy.deepcopy(values[ref.split('.')[1]])
+    if materials:result['materials']=materials
+    return result
+
+
+def _write_stage_object(directory,body,root):
+    from source_materials import _Root
+    path=directory/'stage-object.json';raw=json.dumps(body,sort_keys=True,separators=(',',':'),allow_nan=False).encode()
+    owner=_Root(root);parent=owner.directory(str(directory.relative_to(root)))
+    try:fd=os.open('stage-object.json',os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=parent)
+    finally:os.close(parent)
+    try:
+        with os.fdopen(fd,'wb') as stream:stream.write(raw);stream.flush();os.fsync(stream.fileno())
+    except BaseException:raise
+    return dict(receipt=str(path.relative_to(root)),receipt_sha256=_sha(raw),file=copy.deepcopy(body['object']))
+
+
+def _prepare_stage(workflow,rec,role,strategy,choice,policy,config,parent,directory):
+    _stage_choice(choice,role)
+    if role=='resume' and (not strategy or strategy.get('name')!='as-is' or strategy['instructions'] or strategy['update_resume'] or strategy['convert_latex']):
+        raise Refused('MATERIAL_POLICY_UNPROVEN','Source staging preserves existing bytes; generation requires its own strategy.')
+    owner=_source_owner(workflow,config);cap=owner.stage_capability(choice['plan'])
+    record=_stage_record(owner,rec,cap);projection=_OwnedStageProjection(workflow,rec,role,choice)
+    with owner.capture_stage(record,choice['operation'],choice['inputs'],projection=projection) as stage:
+        publication=stage.publication();result=stage.plan['result'];name=Path(result['path']).name
+        if not name or name in ('.','..') or any(c in name for c in ('\\','\0')):
+            raise Refused('MATERIAL_PATH','The source must return one local submission filename.')
+        stage_input=dict(role=role,strategy=strategy if role=='resume' else None,choice=_choice_semantics(choice),
+            policy=copy.deepcopy(policy),target=_target(workflow,rec),source_policy=copy.deepcopy(config['source_policy']),
+            stage=stage.evidence)
+        stage_digest=_digest(stage_input);work=directory/role;work.mkdir(mode=0o700)
+        for effect in stage.plan['effects']:
+            if effect['op']=='mkdir':
+                if effect['path']!=choice['inputs']['adir']:raise Refused('SOURCE_STAGE_SCOPE','A mkdir effect exceeded its application directory.')
+                projection.realize_mkdir()
+        if publication is None:
+            row=projection.before['entries'].get(projection._key(stage.destination))
+            if row is None:raise Refused('SOURCE_STAGE_UNPREPARED','A no-copy result has no prior owned immutable projection.')
+            obj,logical,_=projection._owned(row);object_ref=copy.deepcopy(row['object']);path=owner._root.path/logical
+            data=owner._root.read(logical)[0]
+        else:
+            data=publication['data'];_pdf(data)
+            source=owner._root.path/publication['source_logical']
+            _constraints(owner._root.path,role,source,rec,{r:(rec.get('materials') or {}).get(r+'_pdf') for r in ROLES},policy)
+            path=_publish(parent,work,role,stage_digest,name,data,stage=stage)
+            stage.guard();metadata=publication['metadata']
+            obj=dict(path=str(path),name=name,sha256=_sha(data),size=len(data),policy_digest=stage_digest,
+                metadata=copy.deepcopy(metadata))
+            body=dict(version=1,application_id=rec['id'],role=role,virtual_destination=stage.destination,object=obj,
+                stage_policy_digest=stage_digest,plan_digest=_digest(stage.evidence),policy=stage_input)
+            object_ref=_write_stage_object(directory,body,owner._root.path)
+        _pdf(data);_constraints(owner._root.path,role,path,rec,{r:(rec.get('materials') or {}).get(r+'_pdf') for r in ROLES},policy);stage.guard()
+        after=projection.commit(object_ref,stage_digest)
+        context=dict(version=1,operation=choice['operation'],record=copy.deepcopy(stage.record),inputs=copy.deepcopy(choice['inputs']),
+            evidence=stage.evidence,policy=stage_input,stage_policy_digest=stage_digest,
+            projection_before=stage.evidence['projection_before'],projection_after=after,object_receipt=object_ref)
+        return dict(path=str(path),name=obj['name'],sha256=obj['sha256'],policy_digest=obj['policy_digest'],
+            object_policy_digest=obj['policy_digest'],stage_policy_digest=stage_digest,source_origin=SOURCE_STAGE_ORIGIN,
+            source_path=str(path) if publication is None else str(owner._root.path/publication['source_logical']),
+            source_sha256=obj['sha256'],mode='source-stage',policy=copy.deepcopy(policy),stage_context=context)
+
+
+def verify_source_stage(workflow,rec,role,entry,*,config=None):
+    """Read-only verification/fingerprint of a consumed native stage decision.
+
+    Supports resume, portfolio and cover_letter; pick_submission_resume is
+    resume-only. Verify the saved decision and current owned after-projection,
+    without replaying the plan or publishing. Workflow can hash this proof.
+    """
+    from source_materials import _NativeStageFile
+    root=Path(workflow.root).resolve()
+    if (rec.get('materials') or {}).get(role+'_pdf')!=entry.get('path'):
+        raise Refused('MATERIAL_SELECTION_CHANGED','The record no longer selects this owned stage object.')
+    if config is None:config=_object(read_json(root/'settings.json',workflow.settings).get('application_materials',{}),'Material choices')
+    choice=_object(config.get(role),role+' choice');_stage_choice(choice,role)
+    context=_object(entry.get('stage_context'),'Native stage context');evidence=_object(context.get('evidence'),'Stage observations')
+    policy=_object(context.get('policy'),'Stage decision policy')
+    settings=read_json(root/'settings.json',workflow.settings)
+    if (context.get('version')!=1 or _digest(policy)!=context.get('stage_policy_digest') or
+            context.get('stage_policy_digest')!=entry.get('stage_policy_digest') or policy.get('stage')!=evidence or
+            policy.get('choice')!=_choice_semantics(choice) or policy.get('source_policy')!=config.get('source_policy') or
+            policy.get('target')!=_target(workflow,rec) or context.get('inputs')!=choice['inputs'] or
+            policy.get('policy')!=config.get('policies',{}).get(role) or
+            role=='resume' and policy.get('strategy')!=_strategy(root,settings) or
+            entry.get('source_origin')!=SOURCE_STAGE_ORIGIN or entry.get('object_policy_digest')!=entry.get('policy_digest')):
+        raise Refused('MATERIAL_PROVENANCE','The native stage decision context changed.')
+    owner=_source_owner(workflow,config);binding,index,_,identity=owner._load()
+    if identity!=evidence.get('identity'):raise Refused('SOURCE_STAGE_CHANGED','The source stage policy or binding changed.')
+    cap=owner.stage_capability(choice['plan']);current=_stage_record(owner,rec,cap)
+    fields=current.get('materials',{});key=role+'_pdf'
+    if fields.get(key)==entry.get('path'):
+        original=context['record'].get('materials') or {}
+        if key in original:fields[key]=copy.deepcopy(original[key])
+        else:fields.pop(key,None)
+    if not fields:current.pop('materials',None)
+    current=owner._project(binding,current)
+    reads=evidence.get('plan',{}).get('record_reads')
+    if not isinstance(reads,list):raise Refused('MATERIAL_PROVENANCE','The stage record readset is missing.')
+    used={key:value for key,value in (current.get('materials') or {}).items() if 'record.materials.'+key in reads}
+    current.pop('materials',None)
+    if used:current['materials']=used
+    if current!=evidence.get('record'):raise Refused('SOURCE_STAGE_CHANGED','The current stage input record changed.')
+    directory=choice['inputs']['adir'];lookups=evidence.get('lookups',{})
+    if not isinstance(lookups,dict):raise Refused('MATERIAL_PROVENANCE','Stage lookup evidence is malformed.')
+    source_proofs=[]
+    for path,observed in lookups.items():
+        if path==directory or Path(path).parent.as_posix()==directory or observed.get('entry',{}).get('canonical')==context['projection_after']['virtual_destination']:
+            continue
+        fresh=owner._lookup(binding,index,path)
+        if fresh!=observed:raise Refused('SOURCE_STAGE_CHANGED','A native stage source or negative lookup changed.')
+    for file in evidence.get('files',[]):
+        paths=[path for path,observed in lookups.items() if observed.get('entry',{}).get('logical_path')==file.get('logical_path') and
+            observed['entry']['canonical']!=context['projection_after']['virtual_destination']]
+        if not paths:continue
+        row=owner._lookup(binding,index,paths[0])
+        if row.get('entry',{}).get('logical_path')!=file.get('logical_path'):
+            raise Refused('MATERIAL_PROVENANCE','The stage source lost its private origin mapping.')
+        native=owner._root.node(file['logical_path'])
+        if list(_NativeStageFile._stable(native))!=file.get('stable'):
+            raise Refused('SOURCE_STAGE_CHANGED','Stable stage source metadata or identity changed.')
+        source_proofs.append(dict(path=paths[0],sha256=file['sha256'],size=file['size'],stable=file['stable']))
+    for observation in evidence.get('observations',[]):
+        request=observation['request']
+        if request['op']=='rglob' and owner._glob(binding,index,request['path'],request['pattern'])!=observation['result']:
+            raise Refused('SOURCE_STAGE_CHANGED','The complete source query changed.')
+    projection=_OwnedStageProjection(workflow,rec,role,choice,readonly=True)
+    try:
+        projection.enter(owner);projection.bind(context['projection_after']['virtual_destination'])
+        row=projection.before['entries'].get(projection._key(projection.destination))
+        if row!=context['projection_after'] or row.get('object')!=context.get('object_receipt'):
+            raise Refused('SOURCE_STAGE_CHANGED','The owned stage projection advanced or changed.')
+        obj,_,_=projection._owned(row)
+        if (obj.get('path'),obj.get('sha256'),obj.get('policy_digest'))!=(entry.get('path'),entry.get('sha256'),entry.get('policy_digest')):
+            raise Refused('MATERIAL_PROVENANCE','The stage receipt no longer selects its owned object.')
+        projection.guard()
+    finally:projection.close()
+    return dict(version=1,stage_policy_digest=context['stage_policy_digest'],object_policy_digest=entry['policy_digest'],
+        projection=copy.deepcopy(context['projection_after']),sources=source_proofs,identity=identity)
+
+
+def stage_fingerprint(workflow,rec,role):
+    """Fingerprint one explicit source-stage role, without preparing it.
+
+    An unprepared result describes configuration/target intent only and proves
+    no current source bytes, destination or ready material. An owned entry uses
+    verify_source_stage for the saved decision's current proof. This entrance
+    does not change ordinary source-policy selection or fingerprinting.
+    """
+    config=_object(read_json(Path(workflow.root)/'settings.json',workflow.settings).get('application_materials',{}),'Material choices')
+    choice=_object(config.get(role),role+' choice');_stage_choice(choice,role)
+    old=((rec.get('materials') or {}).get('prepared') or {}).get(role)
+    if not isinstance(old,dict) or old.get('source_origin')!=SOURCE_STAGE_ORIGIN:
+        return dict(version=1,state='unprepared',choice=_choice_semantics(choice),source_policy=config.get('source_policy'),target=_target(workflow,rec))
+    reference=old.get('receipt');directory=Path(workflow.adir(rec['id'])).resolve()
+    if not isinstance(reference,str) or Path(reference).is_absolute():raise Refused('MATERIAL_PROVENANCE','Stage preparation needs its exact receipt.')
+    path=directory/reference
+    if not path.resolve().is_relative_to(directory):raise Refused('MATERIAL_PROVENANCE','Stage receipt belongs to its application.')
+    receipt=read_json(path,{});entry=choose(receipt,role)
+    if any(old.get(key)!=entry.get(key) for key in ('path','sha256','policy_digest')):
+        raise Refused('MATERIAL_PROVENANCE','Stage record metadata differs from its receipt.')
+    return verify_source_stage(workflow,rec,role,entry,config=config)

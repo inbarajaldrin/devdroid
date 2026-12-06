@@ -16,6 +16,7 @@ import posixpath
 import re
 import stat
 import unicodedata
+import sys
 
 from runtime import Refused
 from site_adapters import SiteAdapters,opencli_version
@@ -353,7 +354,11 @@ class SourceMaterials:
             if not _hash(digest) or hashlib.sha256(raw).hexdigest()!=digest:_fail('The installed policy closure changed.','SOURCE_MATERIAL_CHANGED')
             try:artifacts[name]=raw.decode('utf-8')
             except UnicodeDecodeError:_fail('Policy artifacts must remain UTF-8.','SOURCE_MATERIAL_POLICY')
-        validate_port_artifacts(artifacts,commands={'detail':dict(command,site=policy['adapter'])})
+        validation_key=_digest(dict(files=files,command=command,runtime=opencli_version(),
+            parser=hashlib.sha256(Path(__file__).with_name('site-feed-knowledge.mjs').read_bytes()).hexdigest()))
+        if getattr(self,'_artifact_validation_key',None)!=validation_key:
+            validate_port_artifacts(artifacts,commands={'detail':dict(command,site=policy['adapter'])})
+            self._artifact_validation_key=validation_key
         if policy['notes']!=[dict(path='MATERIAL_POLICY.md',sha256=files['MATERIAL_POLICY.md'])]:_fail('Bind source policy notes explicitly.','SOURCE_MATERIAL_POLICY')
         if not any(row.get('path')=='MATERIAL_POLICY.md' and row.get('text')==artifacts['MATERIAL_POLICY.md'] for row in knowledge['notes']):
             _fail('Selected adapter notes differ from the reviewed policy.','SOURCE_MATERIAL_POLICY')
@@ -536,7 +541,7 @@ class SourceMaterials:
         if stat.S_ISREG(node.st_mode):return None
         _fail('Links and special files cannot prove native absence.','SOURCE_MATERIAL_SCOPE')
 
-    def _glob(self,binding,index,path,pattern):
+    def _glob(self,binding,index,path,pattern,*,entry_reader=None):
         normalized=self._checked_virtual(binding,index,path)
         if any(_under(_opaque_name(_join(index['root_namespace'],relative)),_opaque_name(normalized)) or
                _under(_opaque_name(normalized),_opaque_name(_join(index['root_namespace'],relative))) for relative in index.get('opaque',{})):
@@ -560,7 +565,8 @@ class SourceMaterials:
                             _fail('A matching directory cannot be represented as a verified file candidate.','SOURCE_MATERIAL_SCOPE')
                         directories.append(item.name)
                     elif PurePosixPath(item.name).match(pattern):
-                        observed=self._lookup(binding,index,_join(virtual,item.name))
+                        observed=(entry_reader(_join(virtual,item.name)) if entry_reader is not None else
+                                  self._lookup(binding,index,_join(virtual,item.name)))
                         if 'entry' not in observed:_fail('A glob candidate lacks positive file admission.','SOURCE_MATERIAL_SCOPE')
                         rows.append(observed['entry']);proofs.append(observed['proof'])
                 for name in directories:walk(_join(relative,name),_join(virtual,name))
@@ -578,6 +584,33 @@ class SourceMaterials:
             actual=(self._lookup(binding,index,request['path']) if request['op']=='is_file' else
                     self._glob(binding,index,request['path'],request['pattern']))
             if actual!=observation['result']:_fail('An exact source lookup or ordered glob changed.','SOURCE_MATERIAL_CHANGED')
+
+    def stage_capability(self,reference):
+        """Read an explicitly selected, fully hashed stage-only capability."""
+        self._load()
+        if (not _keys(reference,'path sha256') or not _hash(reference['sha256']) or
+                self._policy['files'].get(reference['path'])!=reference['sha256']):
+            _fail('Pin the exact installed stage capability.','SOURCE_STAGE_POLICY')
+        directory=_Root(Path(self._adapters.root)/self._policy['adapter'])
+        raw,_=directory.read(reference['path'])
+        if hashlib.sha256(raw).hexdigest()!=reference['sha256']:_fail('The stage capability changed.','SOURCE_STAGE_CHANGED')
+        try:capability=json.loads(raw)
+        except ValueError:_fail('The stage capability is malformed.','SOURCE_STAGE_POLICY')
+        if (capability.get('version')!=2 or capability.get('helper')!='plan-material' or
+                capability.get('arguments')!=['--helper','plan-material'] or not isinstance(capability.get('readset'),dict)):
+            _fail('Native staging requires the gated version-two stage readset.','SOURCE_STAGE_POLICY')
+        return capability
+
+    def capture_stage(self,record,operation,inputs,*,projection):
+        """Capture a full plan with a private application-owned projection."""
+        from application_materials import _OwnedStageProjection,_STAGE_MARKER
+        if type(projection) is not _OwnedStageProjection or projection.marker is not _STAGE_MARKER:
+            _fail('Only the preparer can create a stage destination capability.','SOURCE_STAGE_PROJECTION')
+        if (not isinstance(inputs,dict) or not isinstance(inputs.get('adir'),str) or
+                _virtual(inputs['adir'])!=inputs['adir'] or inputs['adir']=='/' or
+                inputs['adir']!=projection.virtual_directory):
+            _fail('The first native stage profile requires an explicit owned virtual directory.','SOURCE_STAGE_EXPLICIT_DIRECTORY_REQUIRED')
+        return BoundStage(self,record,operation,inputs,projection)
 
     def select(self,rec,role,inputs,previous=None,*,deferred_paths=()):
         """Run the same data selector until every demanded query is observed."""
@@ -650,3 +683,220 @@ class SourceMaterials:
             if current!=selected['current']:_fail('Selected bytes changed after query verification.','SOURCE_MATERIAL_CHANGED')
         if previous is not None and previous!=evidence:_fail('The prior source selection is stale; a fresh selection is required.','SOURCE_MATERIAL_CHANGED')
         return BoundSource(self,rec,role,inputs,evidence)
+
+
+class _NativeStageFile:
+    """One admitted regular-file FD and its named association, never JSON authority."""
+    def __init__(self,owner,logical,entry,alias=None):
+        self.owner=owner;self.logical=_relative(logical);self.entry=copy.deepcopy(entry);self.alias=alias
+        path=PurePosixPath(logical);directory=owner._root.directory('' if str(path.parent)=='.' else str(path.parent))
+        try:self.fd=os.open(path.name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=directory)
+        finally:os.close(directory)
+        try:
+            self.stable=self._stable(os.fstat(self.fd))
+            if not stat.S_ISREG(os.fstat(self.fd).st_mode):_fail('Stage sources must be regular files.','SOURCE_STAGE_CHANGED')
+            blocks=[]
+            while True:
+                block=os.read(self.fd,1024*1024)
+                if not block:break
+                blocks.append(block)
+                if sum(map(len,blocks))>32*1024*1024:_fail('Stage source exceeds the material size limit.','SOURCE_STAGE_CHANGED')
+            self.data=b''.join(blocks);self.sha=hashlib.sha256(self.data).hexdigest();self.guard()
+            if (self.sha,len(self.data))!=(entry['sha256'],entry['size']):_fail('Source bytes changed during capture.','SOURCE_STAGE_CHANGED')
+        except BaseException:
+            os.close(self.fd);self.fd=None;raise
+
+    @staticmethod
+    def _stable(st):return (st.st_dev,st.st_ino,st.st_mode,st.st_size,st.st_mtime_ns,st.st_ctime_ns,getattr(st,'st_flags',None))
+    def guard(self):
+        current=os.fstat(self.fd);named=self.owner._root.node(self.logical)
+        if self._stable(current)!=self.stable or self._stable(named)!=self.stable:
+            _fail('A stage source or named FD association changed.','SOURCE_STAGE_CHANGED')
+        if self.alias:
+            path,target,device,inode=self.alias;node=self.owner._root.node(path)
+            if (not stat.S_ISLNK(node.st_mode) or (node.st_dev,node.st_ino)!=(device,inode) or self.owner._root.link(path)!=target):
+                _fail('An admitted stage source alias changed.','SOURCE_STAGE_CHANGED')
+    def metadata(self):
+        self.guard();st=os.fstat(self.fd)
+        if sys.platform!='darwin' or getattr(st,'st_flags',None)!=0 or not hasattr(os,'fchmod') or os.utime not in os.supports_fd:
+            _fail('This native stage profile supports zero flags and FD mode/time setters only.','SOURCE_STAGE_METADATA_UNSUPPORTED')
+        return dict(profile='macos-fd-zero-v1',mode=stat.S_IMODE(st.st_mode),atime_ns=st.st_atime_ns,mtime_ns=st.st_mtime_ns,flags=0)
+    def close(self):
+        if self.fd is not None:os.close(self.fd);self.fd=None
+
+
+class BoundStage:
+    """Private stage transaction; only the preparer can provide its projection."""
+    def __init__(self,owner,record,operation,inputs,projection):
+        self.owner=owner;self.record=copy.deepcopy(record);self.operation=operation;self.inputs=copy.deepcopy(inputs)
+        self.projection=projection;self.files={};self.lookups={};self.observations=[];self._evidence=None;self._closed=True
+
+    @property
+    def evidence(self):return copy.deepcopy(self._evidence)
+
+    def __enter__(self):
+        try:
+            self.projection.enter(self.owner);self._closed=False;self._capture();return self
+        except BaseException:self.__exit__(None,None,None);raise
+    def __exit__(self,*unused):
+        for value in self.files.values():value.close()
+        self.files.clear();self.projection.close();self._closed=True
+
+    def _file(self,path,result):
+        entry=result['entry'];logical=entry['logical_path']
+        if logical not in self.files:
+            alias=None;proof=result.get('proof',{})
+            if proof.get('alias'):
+                origin=next(o for o in self.binding['origins'] if o['id']==proof['origin'])
+                node=self.owner._root.node(origin['logical_path'])
+                alias=(origin['logical_path'],proof['alias'],node.st_dev,node.st_ino)
+            self.files[logical]=_NativeStageFile(self.owner,logical,entry,alias)
+        self.files[logical].guard();return self.files[logical]
+
+    def _lookup(self,path):
+        if path in self.lookups:
+            result=self.lookups[path]
+            if 'entry' in result:self._file(path,result)
+            return result
+        result=self.projection.observe(path)
+        if result is None:result=self.owner._lookup(self.binding,self.index,path)
+        self.lookups[path]=copy.deepcopy(result)
+        if 'entry' in result:
+            file=self._file(path,result)
+            self._entries[path]=result['entry']
+            self.allowed.add(result['entry']['canonical'])
+        elif 'lookup' in result:self._negatives[path]=result['lookup']
+        return result
+
+    def _permitted(self,request):
+        path=request.get('path')
+        if request['op']=='clock':_fail('Default app_dir/clock staging is deferred.','SOURCE_STAGE_EXPLICIT_DIRECTORY_REQUIRED')
+        if not isinstance(path,str):_fail('Stage requests need exact virtual paths.','SOURCE_STAGE_SCOPE')
+        self.owner._checked_virtual(self.binding,self.index,path)
+        if self.projection.contains(path) or path in self.allowed:return
+        if request['op']=='resolve' and path in [self.binding['roots'][key]['namespace'] for key in self.readset['canonical_roots']]:return
+        probe=dict(op='rglob' if request['op']=='rglob' else 'is_file',path=path)
+        if probe['op']=='rglob':probe['pattern']=request.get('pattern')
+        if not self.owner._allowed(self.readset,self.binding,self.operation,self.args,probe):
+            _fail('Stage query exceeds its source-owned readset.','SOURCE_STAGE_SCOPE')
+
+    def _observe(self,request):
+        self._permitted(request);op=request['op'];path=request.get('path')
+        if op=='rglob':
+            def observed_file(value):return self._lookup(value)
+            result=self.owner._glob(self.binding,self.index,path,request['pattern'],entry_reader=observed_file)
+            self.fs.setdefault('glob_observations',[]).append(result['glob'])
+            self.observations.append(dict(request=request,result=result));return
+        if op=='resolve' and path==self.binding['roots']['career']['namespace']:
+            row=dict(path=path,canonical=path,kind='directory')
+        else:
+            observed=self._lookup(path)
+            kind='file' if 'entry' in observed else observed['lookup']['kind']
+            if op=='is_file':
+                self.observations.append(dict(request=request,result=observed));return
+            if op=='resolve':
+                row=dict(path=path,canonical=observed['entry']['canonical'] if kind=='file' else path,kind=kind)
+            elif op in ('read-bytes','copy2-metadata'):
+                if kind!='file':_fail('Stage content requires an admitted file.','SOURCE_STAGE_CHANGED')
+                file=self._file(path,observed)
+                if op=='read-bytes':row=dict(path=path,ref='content-'+str(len(self.effects['contents'])),sha256=file.sha,size=len(file.data))
+                else:
+                    metadata=file.metadata();ref='metadata-'+str(len(self.effects['metadata']))
+                    self.native_metadata[ref]=dict(file=file,values=metadata)
+                    row=dict(path=path,ref=ref,digest=_digest(metadata),profile='python-shutil-copy2')
+            else:_fail('Unsupported native stage observation.','SOURCE_STAGE_SCOPE')
+        target={'resolve':'resolutions','read-bytes':'contents','copy2-metadata':'metadata'}[op]
+        self.effects[target].append(row)
+
+    def _capture(self):
+        self.binding,self.index,_,self.identity=self.owner._load()
+        capability=self.owner.stage_capability(self.projection.plan_ref)
+        if self.operation not in capability['operations']:_fail('Unknown stage operation.','SOURCE_STAGE_SCOPE')
+        self.readset=capability['readset'];self.allowed=set();self._entries={};self._negatives={};self.native_metadata={}
+        self.record=self.owner._project(self.binding,self.record)
+        self.args=dict(operation=self.operation,record=self.record,**self.inputs)
+        self.fs=dict(version=2,readset_sha256=self.owner._policy['readset']['sha256'],
+            roots={key:value['namespace'] for key,value in self.binding['roots'].items()},entries=[],lookup_observations=[])
+        self.effects=dict(version=1,resolutions=[],contents=[],metadata=[],clock=None)
+        seen=set()
+        for _ in range(256):
+            self.fs['entries']=list(self._entries.values());self.fs['lookup_observations']=list(self._negatives.values())
+            context=dict(filesystem=self.fs,effect_observations=self.effects)
+            value=self.owner._adapters.invoke(self.owner._policy['adapter'],'detail',
+                ['--helper','plan-material','--input',_json(self.args),'--context',_json(context)],company=self.owner._policy['company'])
+            receipt=value.get('result',{});result=receipt.get('data')
+            if (receipt.get('ok') is not True or not isinstance(result,dict) or result.get('operation')!=self.operation or
+                    result.get('input_digest')!=_digest(self.args) or result.get('context_digest')!=_digest(context) or
+                    result.get('scope')!='material-stage-effect-plan'):_fail('The stage receipt differs from its snapshot.','SOURCE_STAGE_RECEIPT')
+            if result.get('status')=='planned':
+                reads=result.get('record_reads')
+                if not isinstance(reads,list):_fail('Stage record observations are missing.','SOURCE_STAGE_RECEIPT')
+                materials=self.args['record'].get('materials') or {}
+                used={key:value for key,value in materials.items() if 'record.materials.'+key in reads}
+                projected={key:copy.deepcopy(value) for key,value in self.args['record'].items() if key!='materials'}
+                if used:projected['materials']=used
+                if projected!=self.args['record']:
+                    self.args['record']=projected;self.record=projected;continue
+                break
+            requests=result.get('requests')
+            if result.get('status')!='needs-observation' or not isinstance(requests,list) or len(requests)!=1 or 'effects' in result:
+                _fail('No incomplete stage prefix may execute.','SOURCE_STAGE_RECEIPT')
+            request=requests[0];key=_json(request)
+            if key in seen:_fail('Stage repeated an observed request.','SOURCE_STAGE_RECEIPT')
+            seen.add(key);self._observe(request)
+        else:_fail('Stage observation budget exceeded.','SOURCE_STAGE_SCOPE')
+        self.plan=copy.deepcopy(result)
+        if (result.get('result',{}).get('path') is None):_fail('The source selected no stage material.','SOURCE_STAGE_UNAVAILABLE')
+        self.destination=result['result']['path']
+        if not self.projection.is_destination(self.destination):_fail('The stage result is outside its owned application.','SOURCE_STAGE_SCOPE')
+        self.projection.bind(self.destination)
+        self.output_before=self._lookup(self.destination)
+        if self.output_before.get('lookup',{}).get('kind')=='directory':_fail('A raw directory result is not a ready material.','SOURCE_STAGE_DIRECTORY_RESULT')
+        self._evidence=dict(version=1,identity=self.identity,record=copy.deepcopy(self.record),inputs=copy.deepcopy(self.inputs),
+            operation=self.operation,context=copy.deepcopy(context),plan=self.plan,projection_before=self.projection.snapshot(),
+            lookups=copy.deepcopy(self.lookups),files=[dict(logical_path=file.logical,stable=list(file.stable),sha256=file.sha,size=len(file.data)) for file in self.files.values()],
+            observations=copy.deepcopy(self.observations))
+        self.guard()
+
+    def guard(self):
+        if self._closed:_fail('Stage capability is closed.','SOURCE_STAGE_CHANGED')
+        if self.owner._load()[3]!=self.identity:_fail('The source stage policy or binding changed.','SOURCE_STAGE_CHANGED')
+        self.projection.guard()
+        for file in self.files.values():file.guard()
+        for path,result in self.lookups.items():
+            if 'entry' in result:continue
+            fresh=self.projection.observe(path)
+            if fresh is None:fresh=self.owner._lookup(self.binding,self.index,path)
+            if fresh!=result:_fail('A stage destination or negative observation changed.','SOURCE_STAGE_CHANGED')
+        for observation in self.observations:
+            request=observation['request']
+            if request['op']=='rglob':
+                def cached(path):
+                    if path not in self.lookups:_fail('Stage glob membership changed.','SOURCE_STAGE_CHANGED')
+                    return self.lookups[path]
+                fresh=self.owner._glob(self.binding,self.index,request['path'],request['pattern'],entry_reader=cached)
+                if fresh!=observation['result']:_fail('Stage glob order changed.','SOURCE_STAGE_CHANGED')
+
+    def publication(self):
+        self.guard();effects=self.plan['effects'];copies=[row for row in effects if row['op']=='copy2']
+        if any(row['op'] not in ('mkdir','copy2') for row in effects) or len(copies)>1:_fail('Unsupported stage effects.','SOURCE_STAGE_RECEIPT')
+        if not copies:
+            return None
+        copy_effect=copies[0]
+        if copy_effect['actual_destination']!=self.destination or copy_effect['destination_argument']!=self.destination:
+            _fail('Directory-copy targets cannot become raw returned files.','SOURCE_STAGE_DIRECTORY_RESULT')
+        ref=copy_effect['metadata_ref'];native=self.native_metadata.get(ref)
+        if native is None:_fail('Stage copy lacks native metadata.','SOURCE_STAGE_RECEIPT')
+        file=native['file'];file.guard()
+        return dict(data=file.data,sha256=file.sha,metadata=copy.deepcopy(native['values']),source_logical=file.logical)
+
+    def decorate(self,fd):
+        self.guard();publication=self.publication()
+        if publication is None:_fail('No-copy plans cannot decorate files.','SOURCE_STAGE_RECEIPT')
+        before=os.fstat(fd)
+        if not stat.S_ISREG(before.st_mode) or getattr(before,'st_flags',None)!=0:_fail('The new stage FD has unsupported metadata.','SOURCE_STAGE_METADATA_UNSUPPORTED')
+        metadata=publication['metadata'];os.utime(fd,ns=(metadata['atime_ns'],metadata['mtime_ns']));os.fchmod(fd,metadata['mode'])
+        after=os.fstat(fd)
+        if ((before.st_dev,before.st_ino)!=(after.st_dev,after.st_ino) or
+                (stat.S_IMODE(after.st_mode),after.st_atime_ns,after.st_mtime_ns,getattr(after,'st_flags',None))!=
+                (metadata['mode'],metadata['atime_ns'],metadata['mtime_ns'],0)):_fail('Native stage metadata readback differs.','SOURCE_STAGE_METADATA_UNSUPPORTED')

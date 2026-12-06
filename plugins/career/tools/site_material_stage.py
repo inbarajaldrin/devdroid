@@ -40,7 +40,16 @@ def capability(source,tree,nodes,values,recognized,bindings,fs_schema):
                 metadata=rows(dict(path=path,ref=ref,digest=sha,profile=dict(const='python-shutil-copy2'))),
                 clock=dict(oneOf=[dict(type='null'),dict(type='object',additionalProperties=False,
                     required=['local_datetime','ref'],properties=dict(local_datetime=dict(type='string'),ref=ref))])))))
-    return dict(version=1,helper='plan-material',arguments=['--helper','plan-material'],
+    default=next(node.value.right.value for node in nodes['pick_resume'].body if isinstance(node,ast.Assign) and
+        any(isinstance(target,ast.Name) and target.id=='default' for target in node.targets))
+    readset=dict(version=1,operations={
+        'stage_for_submission':dict(lookup_refs=['input.src'],literal_files=[],glob_queries=[]),
+        'pick_submission_resume':dict(lookup_refs=['input.resume_arg','record.materials.resume_pdf','record.materials.resume_source'],
+            literal_files=[dict(anchor='career',parts=['base','cv','flavors',default])],
+            glob_queries=[dict(anchor='career',parts=['base','cv','flavors'],pattern='*.pdf')])},
+        canonical_roots=['career'],destination=dict(anchor='input.adir',depth=1),
+        record_fields=['id','company','materials.resume_pdf','materials.resume_source'])
+    return dict(version=2,helper='plan-material',arguments=['--helper','plan-material'],readset=readset,
         operations=['stage_for_submission','pick_submission_resume'],scope=SCOPE,
         input_schema=dict(type='object',required=['operation','record'],additionalProperties=False,properties={
             'operation':dict(enum=['stage_for_submission','pick_submission_resume']),
@@ -194,17 +203,19 @@ def stage_run(payload):
     FS=Inventory(context['filesystem']);PLAN=_StagePlan(context['effect_observations'])
     CAREER=Path(FS.roots['career']);HARNESS=Path(FS.roots['harness']);FLAVORS=CAREER/'base'/'cv'/'flavors';APPLICATIONS=CAREER/'applications'
     adir=Path(args['adir']) if args.get('adir') is not None else None
+    record_reads=[];record=_RecordReads(args['record'],record_reads)
     try:
         if operation=='stage_for_submission':
-            path=stage_for_submission(Path(args['src']),args['record'],args.get('kind','resume'),adir,generic=args.get('generic',False))
+            path=stage_for_submission(Path(args['src']),record,args.get('kind','resume'),adir,generic=args.get('generic',False))
             result=dict(path=str(path))
         else:
-            path,how,source=pick_submission_resume(args.get('resume_arg'),args['record'],adir,generic=args.get('generic',False))
+            path,how,source=pick_submission_resume(args.get('resume_arg'),record,adir,generic=args.get('generic',False))
             result=dict(path=str(path) if path is not None else None,how=how,source=source)
     except ObservationRequired as demand:
         return dict(version=1,status='needs-observation',operation=operation,requests=[demand.request],
-            input_digest=data_digest(args),context_digest=data_digest(context),read_trace=list(FS.trace),scope='material-stage-effect-plan')
+            input_digest=data_digest(args),context_digest=data_digest(context),read_trace=list(FS.trace),scope='material-stage-effect-plan',record_reads=record_reads)
     return dict(version=1,status='planned',operation=operation,effects=list(PLAN.effects),result=result,
         input_digest=data_digest(args),context_digest=data_digest(context),read_trace=list(FS.trace),scope='material-stage-effect-plan',
+        record_reads=record_reads,
         pending_effects=['host-publication','copy2-metadata','destination-projection'])
 '''

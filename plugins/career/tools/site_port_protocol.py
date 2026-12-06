@@ -15,8 +15,11 @@ from site_adapters import identifier, validate_observer_descriptor, validate_sto
 def javascript_knowledge(text,mode):
     from integrations import script
     entry=script('SIGN_IN_SCRIPT','scripts/sign-in.mjs','.devdroid/browser/runtime/scripts/sign-in.mjs')
-    result=subprocess.run(['node',str(Path(__file__).with_name('site-feed-knowledge.mjs')),entry,mode],
-        input=text,capture_output=True,text=True,timeout=15)
+    try:
+        result=subprocess.run(['node',str(Path(__file__).with_name('site-feed-knowledge.mjs')),entry,mode],
+            input=text,capture_output=True,text=True,timeout=15)
+    except subprocess.TimeoutExpired as error:
+        raise Refused('ADAPTER_SOURCE_METADATA','The trusted syntax reader timed out; no target source was executed.') from error
     if result.returncode:
         raise Refused('ADAPTER_SOURCE_METADATA','Read adapter declarations with the installed OpenCLI syntax parser; source code was not executed.')
     return json.loads(result.stdout)
@@ -182,13 +185,22 @@ def _prepare_port(source,site,variant,rendered,*,browser=False):
             raise Refused('ADAPTER_PORT_FORMAT','The stage prediction capability needs its exact emitted artifact.')
         try:stage=json.loads(files[stage_plan['path']])
         except (ValueError,TypeError):raise Refused('ADAPTER_PORT_FORMAT','The stage capability must be JSON data.')
-        if (not isinstance(stage,dict) or set(stage)!={'version','helper','arguments','operations','scope','input_schema','context_schema','sources'} or
-                type(stage['version']) is not int or stage['version']!=1 or stage['helper']!='plan-material' or
+        stage_keys={'version','helper','arguments','operations','scope','input_schema','context_schema','sources'}
+        if (not isinstance(stage,dict) or type(stage.get('version')) is not int or stage['version'] not in (1,2) or
+                set(stage)!=stage_keys|({'readset'} if stage['version']==2 else set()) or stage['helper']!='plan-material' or
                 stage['arguments']!=['--helper','plan-material'] or stage['scope']!='material-stage-effect-plan' or
                 stage['operations']!=['stage_for_submission','pick_submission_resume'] or
                 not isinstance(stage['input_schema'],dict) or not isinstance(stage['context_schema'],dict) or
                 not isinstance(stage['sources'],list) or not stage['sources']):
             raise Refused('ADAPTER_PORT_FORMAT','Stage capabilities describe pure data predictions, never host authority.')
+        if stage['version']==2:
+            readset=stage['readset']
+            if (not isinstance(readset,dict) or set(readset)!={'version','operations','canonical_roots','destination','record_fields'} or
+                    readset.get('version')!=1 or readset.get('canonical_roots')!=['career'] or
+                    readset.get('destination')!={'anchor':'input.adir','depth':1} or
+                    readset.get('record_fields')!=['id','company','materials.resume_pdf','materials.resume_source'] or
+                    not isinstance(readset.get('operations'),dict) or set(readset['operations'])!=set(stage['operations'])):
+                raise Refused('ADAPTER_PORT_FORMAT','The stage host requires an explicit source-owned operation readset.')
         expected_stage={'stage_for_submission','pick_submission_resume','app_dir','slug','rel_career','resolve_path','pick_resume','submission_name'}
         if (len(stage['sources'])!=len(expected_stage) or any(not isinstance(symbol,dict) or
                 set(symbol)!={'source','symbol','source_sha256'} or

@@ -404,3 +404,14 @@ def test_stage_plan_consistent_exact_canonical_endpoint_remains_usable(source,tm
     next(r for r in ctx['effect_observations']['resolutions'] if r['path']==DEST)['canonical']=canonical+'/'+NAME
     ctx['filesystem']['lookup_observations']=[dict(path=canonical,kind=kind)]
     assert planned(source,tmp_path,ctx=ctx)['result']['path']==DEST
+
+
+def test_trusted_syntax_timeout_is_a_typed_refusal(monkeypatch):
+    import site_port_protocol as protocol
+    import integrations
+    import subprocess
+    monkeypatch.setattr(integrations,'script',lambda *args:'/fixture/sign-in.mjs')
+    def timeout(*args,**kwargs):raise subprocess.TimeoutExpired(args[0],15)
+    monkeypatch.setattr(protocol.subprocess,'run',timeout)
+    with pytest.raises(Refused) as error:protocol.javascript_knowledge('const data=1','imports')
+    assert error.value.code=='ADAPTER_SOURCE_METADATA'

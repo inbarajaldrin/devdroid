@@ -513,3 +513,15 @@ def test_unused_other_home_reference_cannot_hold_an_explicit_source_argument(wor
     assert [row['request']['path'] for row in chosen.evidence['observations']]==['/career/base/cv/file.pdf']
     monkeypatch.setattr(owner,'_lookup',lambda *a:pytest.fail('An unbound user home must never become a host lookup.'))
     with pytest.raises(Refused):owner.select(record,'resume',{})
+
+
+def test_static_validation_cache_still_reads_current_artifact_bytes(world,monkeypatch):
+    import source_materials
+    world['admit']();owner=world['owner']();original=source_materials.validate_port_artifacts;calls=[]
+    def validate(*args,**kwargs):calls.append(1);return original(*args,**kwargs)
+    monkeypatch.setattr(source_materials,'validate_port_artifacts',validate)
+    owner.record_input({'id':'posting'},'resume');owner.record_input({'id':'posting'},'resume')
+    assert len(calls)==1
+    path=world['site']/'material-policy.py';path.write_bytes(path.read_bytes()+b'\n')
+    with pytest.raises(Refused):owner.record_input({'id':'posting'},'resume')
+    assert len(calls)==1

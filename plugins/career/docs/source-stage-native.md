@@ -1,0 +1,104 @@
+# Explicit native source-stage tracer
+
+Native staging is an explicit material choice. It is never activated by migration
+or by discovering a stage capability:
+
+```
+application_materials: {
+ source_policy: REVIEWED_EXISTING_SOURCE_POLICY,
+ resume: {
+   mode: 'source-stage',
+   plan: {path:'material-stage-plan.json',sha256:RAW_ARTIFACT_SHA},
+   operation:'pick_submission_resume',
+   inputs:{adir:'/old/Career/applications/EXACT_APPLICATION',resume_arg:SOURCE_OR_NULL,generic:false}
+ }
+}
+```
+
+For an explicit admitted source, `stage_for_submission` also supports resume,
+portfolio and cover_letter roles, with `inputs.src` and matching `inputs.kind`.
+The first native profile requires an explicit absolute virtual adir. Default
+app_dir/clock staging remains deferred. The virtual directory must map FORWARD
+through exactly one reviewed private binding mount to this posting's canonical
+application directory. An adir string or null object does not grant absence,
+file access or publication. Existing source-policy mode and its seven-key
+selector descriptor are unchanged.
+
+Stage capability version 2 adds a source-owned operation readset under the same
+full AST gates. Legacy capability v1 remains a DATA helper and is refused for
+native consumption. The existing shared VM reports actual material record reads;
+no host branch or filename selector is duplicated. No original source module,
+initializer or live account executes.
+
+`SourceMaterials.capture_stage(record,operation,inputs,projection=...)` returns a
+private BoundStage context manager. Only the preparer constructs the required
+_OwnedStageProjection; JSON dictionaries cannot supply it. The capsule owns
+admitted regular source FDs, data, source observations and the complete public
+VM plan. Native source opens use root-relative no-follow directory walks,
+O_NOFOLLOW/O_NONBLOCK, and before/after FD plus named inode checks. Content,
+stable metadata and admitted alias relations are rechecked before publication.
+
+`application_materials.prepare` routes the explicit mode through that SAME
+owner and SAME _publish. Predicted prefixes never execute while observations
+are incomplete. Same-canonical paths produce zero stage effects; equal bytes
+retain the prior owned immutable object and perform no copystat. Those no-copy
+paths require a prior exact owned projection; an imported file cannot be
+relabeled as a prepared object. Raw directory returns are not ready materials.
+A source original-refresh is decided by the complete source AST using the
+owned earlier STAGED virtual destination and the explicit resume_source. Raw
+returned lineage stays DATA; this tracer does not add/mutate resume_source in
+the record.
+
+Copy effects decorate only a new unpublished FD. The first bounded native
+profile is macOS mode/utime FD setters with flags exactly zero; nonzero flags,
+including UF_NODUMP, hold rather than being cleared or silently dropped. The
+prior scratch experiment supported benign FD flag operations, but this profile
+does not promise them. Metadata is captured after payload reads, applied after
+byte verification, and verified without a final payload reread that would alter
+copied atime. Atime is historical publication metadata, not a perpetual freshness
+key. Stable mode/mtime/flags and source identity remain guarded. No mutable
+existing object is decorated. Link-no-replace collisions verify bytes/metadata
+or hold. Named temporary/target checks bind publication to its held inode.
+
+Projection state is in the existing application's material receipt area,
+protected by an advisory lock and whole-ledger CAS. Writes use held directory
+FDs and an atomic replacement. Each successful decision advances its revision;
+copy produces a new immutable object while retaining the previous one.
+`stage-object.json` is the immutable origin receipt, raw-hashed by its projection.
+The ordinary preparation receipt carries stage_context with the saved decision,
+source evidence, before/after projection and object reference. Its
+stage_policy_digest is distinct from the reused object's original policy_digest.
+Old object identities/receipts are never relabeled. Private 0700 directories
+are an explicit core projection boundary, not identical old umask permissions.
+
+## Read-only parent integration
+
+```
+verify_source_stage(workflow,record,role,owned_stage_entry,config=None) -> fingerprint
+stage_fingerprint(workflow,record,role) -> fingerprint
+```
+
+Both helpers live in application_materials.py and use the same owner. The first
+verifies an already owned stage entry; the second resolves the current record's
+exact owned receipt and calls that SAME verifier. Without a prepared stage
+entry it returns `state:'unprepared'` configuration/target intent only: no native
+source, projection or ready-material proof is implied. Supported roles are
+resume, portfolio and cover_letter; pick_submission_resume is resume-only.
+
+Prepared fingerprints verify the SAVED consumed decision, exact after-projection
+and immutable object, current policy/semantic inputs and current source bytes,
+metadata and aliases. They do not replan against the destination that the
+transaction itself changed. Before-decision identity is computed before adding
+publication references, avoiding policy/projection cycles. Status/history-only
+changes do not enter the semantic record; actual VM material reads drive its
+projection. Source byte/alias drift holds without applying or copying anything.
+
+Parent Workflow.material_digest must explicitly call this helper for source-stage
+choices before claiming fill/current-request freshness. That bridge is outside
+this slice. Existing source-policy fingerprint integration is unchanged. No
+retirement/catalog claim follows from these filesystem fixtures; whole source
+43/helper and 44/binding accountability remains separate.
+
+Native-effect tests use the actual public OpenCLI helper and ordinary disposable
+scratch files. Native means filesystem FD operations here: zero Chrome, employer
+accounts, services, browser writes or original source execution.
