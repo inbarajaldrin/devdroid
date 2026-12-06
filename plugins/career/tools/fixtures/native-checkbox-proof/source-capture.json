@@ -50,48 +50,64 @@
     "workday_page.py": {
       "raw_sha256": "3e9f5c353bec7b10b6236cf952ebd0823af300ebf0e8f31deb089209d8976f6c",
       "symbols": {
+        "SUBMIT_WORD": {
+          "start": 55,
+          "end": 55,
+          "raw_sha256": "03dd3cb666ad674cd9dd4e88052ab051395831ed393d2e76feadbfc865a3ef60",
+          "ast_sha256": "4c6819a3bd747f1ed1f19a9250ab04a80019c66827ba50f565992291952fd437",
+          "capture_start": 3,
+          "capture_end": 3
+        },
         "PRELUDE": {
           "start": 69,
           "end": 159,
           "raw_sha256": "da632b094ec9563c62358b786d2fde910cc12b5288488ddfa186f0cd64093209",
           "ast_sha256": "5e91497a42135e12da76905c0f22aebb6b748744bb6f0ef7d17e8be3d9f6e1a1",
-          "capture_start": 3,
-          "capture_end": 93
+          "capture_start": 5,
+          "capture_end": 95
+        },
+        "FIELDS": {
+          "start": 198,
+          "end": 205,
+          "raw_sha256": "acc4cccb693951de5ee2212f53a16d6a00ebd11bcd4ca3a478dd28bcfe712b08",
+          "ast_sha256": "13b226ebdf543689ba47308d3fa11a511e9742fe44ddb5d86110810620d564be",
+          "capture_start": 97,
+          "capture_end": 104
         },
         "READ": {
           "start": 207,
           "end": 213,
           "raw_sha256": "90bc230e4153d09564b70148611cc582ffb9851f5ad4a17ce1ba0b69bf3cc028",
           "ast_sha256": "a61becbad2a85aea30079de82c4eae13c023aa0279b54932ecb6623a1cb7d700",
-          "capture_start": 95,
-          "capture_end": 101
+          "capture_start": 106,
+          "capture_end": 112
         },
         "Page": {
           "start": 287,
           "end": 412,
           "raw_sha256": "a36311aa1ea1b696c963931043d56c56f0c75f6d44311ab602d955c21c012188",
           "ast_sha256": "cf040b3eb58b7ad3bd7afd154b35b0d9d734b3c0d9c573bfcceb4475df5775cd",
-          "capture_start": 103,
-          "capture_end": 228
+          "capture_start": 114,
+          "capture_end": 239
         },
         "guarded": {
           "start": 418,
           "end": 427,
           "raw_sha256": "29b78d10a859d9552a6f38e561d1371c81c90a7f13acd08785387df1c8dc3c30",
           "ast_sha256": "aff7c83c4b20239319f5a6f7d369853ab3f961c44e974999e6cc9314668f1892",
-          "capture_start": 230,
-          "capture_end": 239
+          "capture_start": 241,
+          "capture_end": 250
         },
         "set_checkbox": {
           "start": 600,
           "end": 607,
           "raw_sha256": "b850534240b271e54498301c2489b4488a84d0cb77e01857cbe29c78c81ea559",
           "ast_sha256": "2cf452bf63b042b12184b9ba39605651ffbd94d65d15fcdbe6514a356e392957",
-          "capture_start": 241,
-          "capture_end": 248
+          "capture_start": 252,
+          "capture_end": 259
         }
       },
-      "capture_sha256": "875c83fbd7aaa09855c4fc68864105280a24361c36ec6a7ed8eecd4bad215eb6"
+      "capture_sha256": "3d80cc029835714d5adec7580729bd2f4a4b617cdb05d3bd623a6b955d285610"
     },
     "apply_workday.py": {
       "raw_sha256": "3978446a595ec1a96527c910d56b3a27adfe0a51765b57dea0bb2dbc56fdd092",
@@ -106,6 +122,36 @@
         }
       },
       "capture_sha256": "58acb18a98614d5e659f5860f43ab2e0fc9ce138dd7d915083f13bac8a2a61dd"
+    },
+    "apply.py": {
+      "raw_sha256": "4e0e5d54b3688b2389f44927ec507aa6a6c94b9efca6d1f973477158ebf8fb55",
+      "symbols": {
+        "guard_names": {
+          "start": 872,
+          "end": 879,
+          "raw_sha256": "1a11a805e4cef3be1e28b498d875be50cbc01d81cd152794dff34f078435c289",
+          "ast_sha256": "c17fe76d7d0b44ea21fe21659f353509ff60e269654c9cfac97b38a31db27c2f",
+          "capture_start": 3,
+          "capture_end": 10
+        },
+        "_clickable": {
+          "start": 882,
+          "end": 883,
+          "raw_sha256": "569ffe52cf374fdfddf8850016caaff271c869cc141980e646cb1de8e34437aa",
+          "ast_sha256": "d03eafdb0eeee3e08778082f88656fdcff1e42b8a59b603ed6a0de88f8a40b2a",
+          "capture_start": 12,
+          "capture_end": 13
+        },
+        "is_submit_control": {
+          "start": 886,
+          "end": 907,
+          "raw_sha256": "270faf5640bc94241356a061fad5d500833b11acdf5eaff59dccdd4dce5c635e",
+          "ast_sha256": "0f5d4823e0061200219c769e834a784bf7864812f6f9304dab6dd1e008377858",
+          "capture_start": 15,
+          "capture_end": 36
+        }
+      },
+      "capture_sha256": "b7e5480d8f86629202fd81ad10a4fb00f753855a85b1269b0d6586511f4afd8d"
     }
   },
   "scope": "native-checkbox-body-effects",

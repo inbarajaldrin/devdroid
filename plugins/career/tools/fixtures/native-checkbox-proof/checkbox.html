@@ -3,7 +3,7 @@
 <form id="application">
   <div data-automation-id="formField-productUpdates">
     <label for="updates">Product updates</label>
-    <input type="checkbox" id="updates" name="updates">
+    <input type="checkbox" id="updates" name="updates" data-fixture-key="target">
   </div>
   <button type="submit">Submit application</button>
 </form>
@@ -12,16 +12,16 @@ window.fixtureEffects = {clicks: [], changes: [], submits: 0, faults: []};
 document.querySelector('#application').addEventListener('submit', event => {
   event.preventDefault(); window.fixtureEffects.submits++;
 });
-document.querySelector('#updates').addEventListener('click', event => {
+document.querySelector('[data-fixture-key=target]').addEventListener('click', event => {
   window.fixtureEffects.clicks.push({id:event.target.id, checked:event.target.checked});
 });
-document.querySelector('#updates').addEventListener('change', event => {
+document.querySelector('[data-fixture-key=target]').addEventListener('change', event => {
   window.fixtureEffects.changes.push({id:event.target.id, checked:event.target.checked});
 });
 // Declared test-only faults injected at the external native command boundary.
 window.fixtureFault = mode => {
   window.fixtureEffects.faults.push(mode);
-  const checkbox=document.querySelector('#updates');
+  const checkbox=document.querySelector('[data-fixture-key=target]');
   if(mode==='remove')checkbox.remove();
   else if(mode==='revert')checkbox.checked=!checkbox.checked;
   else throw Error('UNKNOWN_FIXTURE_FAULT');

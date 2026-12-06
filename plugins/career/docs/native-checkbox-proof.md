@@ -33,6 +33,38 @@ another helper. The defensive first-option reference fallback is represented
 as data pointing to that same single native checkbox; it does not authorize
 the first checkbox of an arbitrary group.
 
+`ref-data.json` declares source-format fixture data, not an output recorded by
+running the old code. Every reference has the actual `{sel,nth,facts}` shape;
+the retained proof includes the full source field, chosen reference and the
+selector/optional `--nth` argv implied by the captured `Page._target` AST. The
+unique-ID, data-automation-ID/ordinal and tag/ordinal cases use the captured
+`REF` rules. Ordinal fixtures put a real decoy input before the intended input
+in a footer form (outside the core's application-form inventory). The old selector is not sent as a write command: the test
+proves its DOM target equals the current core command's target.
+
+`ref-observer.js` is an independent, test-only read-only validator of this data.
+It is not generated from or evaluated out of the original source, not adapter
+code, and not a production normalizer. In one native evaluation it requires the
+source selector/ordinal and unique current core locator to resolve to the same
+connected document-local input, form and single-checkbox source container. It
+checks every fresh `FACTS` field, source option/value data, the limited source
+field/read domain and the precise REF selector rule. Before each native
+mutation dispatch the test rechecks that binding and the actual core argv.
+
+Guard equivalence is limited to the observed authored `input[type=checkbox]`
+shape, non-clickable role and source names without the source Submit word.
+The captured `Page.guard`, `SUBMIT_WORD`, `apply._clickable`, `guard_names` and
+`is_submit_control` ASTs support that structural conclusion; none executes.
+Current core context/grant/type/credential guards remain the write authority.
+Other facts, malformed references, invalid indices, unresolved forms and
+out-of-domain fields are `unsupported-source-binding-data`. Those tests make
+no product write attempt and do not pretend core produced a safe hold.
+
+The observer is wrapped by a MutationObserver and before/after native checkbox
+and event-counter snapshots. Every publication requires zero DOM mutation
+records and unchanged native state. This is observation-only fixture evidence,
+not permission to turn the observer into a ported source normalizer later.
+
 ## Effects under test
 
 | Source body effect | Owned public facility and observation |
@@ -79,10 +111,19 @@ These stops do not extend the source helper's allowed domain.
 
 ## Proof binding and limits
 
-Every native case writes `effect-proof.json` in its temporary test directory.
+Every native case writes a unique `case-*.json` outside pytest's managed
+temporary directories. Set `CAREER_CHECKBOX_PROOF_DIR` to a new retained output
+directory; without it the suite creates a persistent `career-checkbox-proof-*`
+directory with `mkdtemp`, without automatic teardown deletion. A run manifest
+indexes artifact hashes, and source captures plus mapping fixtures are copied
+beside them. The pytest result/log is separate from this nonretiring manifest.
 It binds the full source AST/capture, current production-core raw file hashes,
 fixture and harness hashes, pinned stock package version/raw hashes, owned
 lease, actual before/after DOM observations, mutation commands and refusal code.
+Positive artifacts also retain `source_field`, `chosen_ref`,
+`source_target_argv`, `core_locator`, `guard_domain`, the binding at dispatch
+and fresh post-action binding. Sharing a native state-effect path between
+primary/fallback cases alone is not source-binding proof.
 The conservative core closure includes all local production Python/JS/JSON
 modules; its bytes must remain unchanged during each case. This is stronger
 provenance than naming a generic facility, and still is not a retirement grant.
@@ -98,7 +139,8 @@ submission or migration completion is proved.
 Run only after reserving the serial Chrome slot:
 
 ```sh
-CAREER_TEST_OPENCLI=/tmp/career-adapter-opencli/node_modules/@jackwener/opencli \
+CAREER_CHECKBOX_PROOF_DIR=/absolute/new/retained-checkbox-proof-directory \
+  CAREER_TEST_OPENCLI=/tmp/career-adapter-opencli/node_modules/@jackwener/opencli \
   /tmp/career-day-test-venv/bin/python -m pytest -q \
   plugins/career/tools/test_source_checkbox_effects.py --tb=short
 ```

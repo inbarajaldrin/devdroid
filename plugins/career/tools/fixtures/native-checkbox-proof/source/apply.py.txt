@@ -1,0 +1,37 @@
+raise RuntimeError("CHECKBOX_SOURCE_CAPTURE_MUST_NOT_EXECUTE")
+
+def guard_names(facts: dict) -> list[str]:
+    """Every string that names the control (not `name`: a machine id), whitespace-collapsed, deduplicated."""
+    out: list[str] = []
+    for k in ("aria", "placeholder", "text", "value", "title", "alt"):
+        v = re.sub(r"\s+", " ", str(facts.get(k) or "")).strip()
+        if v and v not in out:
+            out.append(v)
+    return out
+
+def _clickable(tag: str, typ: str, role: str) -> bool:
+    return tag in ("button", "a") or role in ("button", "link") or (tag == "input" and typ in ("button", "submit", "reset", "image"))
+
+def is_submit_control(facts: dict) -> bool:
+    """career-ops isSubmitControl. facts: tag, type (authored attr), role, in_form, aria, placeholder, text, value,
+    title, alt. HARNESS deviation: in_form may be None (unknown — OpenCLI `find` does not report it); the wording
+    and silence rules then assume a form (refuse), while the typeless-<button> rule needs in_form True, because
+    Ashby renders its Yes/No answers as typeless <button>s outside any <form> (fixtures/guard_buttons_ashby_1x.json)."""
+    tag, typ = (facts.get("tag") or "").lower(), (facts.get("type") or "").lower()
+    role = (facts.get("role") or "").lower()
+    in_form = facts.get("in_form")
+    if tag == "input" and typ in ("submit", "image"):
+        return True
+    if tag == "button" and (typ == "submit" or (typ not in ("submit", "reset", "button") and in_form is True)):
+        return True
+    named = guard_names(facts)
+    clickable = _clickable(tag, typ, role)
+    if clickable and any(GUARD_SUBMIT_RX.search(n) or GUARD_CJK_SUBMIT_RX.search(n) for n in named):
+        return True
+    maybe_form = in_form is not False
+    if maybe_form and clickable and any(GUARD_IN_FORM_RX.search(n) or GUARD_CJK_IN_FORM_RX.search(n) for n in named):
+        return True
+    if not named and maybe_form and clickable:            # icon-only / silent control: refuse, don't guess
+        return True
+    return False
+

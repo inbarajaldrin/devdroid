@@ -1,0 +1,53 @@
+{
+  "unique-id": {
+    "sel": "#updates",
+    "nth": null,
+    "facts": {
+      "tag": "input",
+      "type": "checkbox",
+      "role": null,
+      "in_form": true,
+      "aria": null,
+      "placeholder": null,
+      "text": "",
+      "value": null,
+      "title": null,
+      "alt": null,
+      "aid": null
+    }
+  },
+  "aid-nth": {
+    "sel": "[data-automation-id=\"checkboxOption\"]",
+    "nth": 1,
+    "facts": {
+      "tag": "input",
+      "type": "checkbox",
+      "role": null,
+      "in_form": true,
+      "aria": "Product updates",
+      "placeholder": null,
+      "text": "",
+      "value": null,
+      "title": null,
+      "alt": null,
+      "aid": "checkboxOption"
+    }
+  },
+  "tag-nth": {
+    "sel": "input",
+    "nth": 1,
+    "facts": {
+      "tag": "input",
+      "type": "checkbox",
+      "role": null,
+      "in_form": true,
+      "aria": "Product updates",
+      "placeholder": null,
+      "text": "",
+      "value": null,
+      "title": null,
+      "alt": null,
+      "aid": null
+    }
+  }
+}

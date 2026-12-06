@@ -1,5 +1,7 @@
 raise RuntimeError("CHECKBOX_SOURCE_CAPTURE_MUST_NOT_EXECUTE")
 
+SUBMIT_WORD = re.compile(r"\bsubmit\b", re.I)
+
 PRELUDE = r"""
 const T = el => (el ? (el.innerText || el.textContent || '') : '').replace(/\s+/g, ' ').trim();
 const VIS = el => { if (!el) return false; const r = el.getBoundingClientRect(), s = getComputedStyle(el);
@@ -91,6 +93,15 @@ const FIELD = f => {
   return o;
 };
 """
+
+FIELDS = r"""() => {
+  const counts = {};
+  return CONTAINERS().map((f, key) => {
+    const aid = f.getAttribute('data-automation-id') || '';
+    const aidNth = counts[aid] = (counts[aid] === undefined ? 0 : counts[aid] + 1);
+    return Object.assign({ key, aid, aidNth, visible: VIS(f) }, FIELD(f));
+  }).filter(x => x.visible);
+}"""
 
 READ = r"""(arg) => {
   const all = CONTAINERS();
