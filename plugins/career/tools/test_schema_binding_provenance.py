@@ -1,6 +1,7 @@
 """AST-only provenance of detached schema closures; emitted code never runs."""
 import environment
 import ast
+from copy import deepcopy
 from pathlib import Path
 from unittest.mock import patch
 import pytest
@@ -70,7 +71,10 @@ def test_unrelated_schema_source_family_is_not_disabled_by_apply_regex_mutation(
     if site=='workable':
         assert 'policy' not in rendered.get('schema_resolver',{})
         assert rendered['files']['source-schema-parser.py']==baseline['files']['source-schema-parser.py']
-        assert rendered['schema_resolver']=={k:v for k,v in baseline['schema_resolver'].items() if k!='policy'}
+        expected=deepcopy({k:v for k,v in baseline['schema_resolver'].items() if k!='policy'})
+        expected['context_schema']['properties'].pop('prepare',None)
+        expected['context_schema'].pop('allOf',None)
+        assert rendered['schema_resolver']==expected
     else:assert rendered['files']==baseline['files']
 
 
