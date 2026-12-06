@@ -120,6 +120,8 @@ test('a header-less schedule posts the words its rule listed as the user\'s own;
   f.rule.chat='family@g.us';f.rule.private=false;f.rule.answerMode='answer';write(f.options.rulesFile,{version:1,rules:[f.rule]});f.restart();
   f.at('2035-01-01T00:01:00Z');await f.e.retry();
   assert.deepEqual(f.sends.filter(s=>s.chat==='family@g.us').map(s=>s.text),['Leaving for church']);
+  // A script's post names no agent, so a swipe-reply to it reaches nobody.
+  assert.equal(Object.values(f.e.state.sent).find(s=>s.chat==='family@g.us').target,null);
   assert.equal(Object.values(f.e.state.drafts).filter(d=>d.confirmWords).length,1);
   assert.throws(()=>validate({version:1,rules:[{...f.rule,schedules:{bad:script({everyMinutes:1},'',{words:['x']})}}]}),{code:'INVALID_SCHEDULE'});
   // A new chat with other people needs an AI name only when an agent can speak there.

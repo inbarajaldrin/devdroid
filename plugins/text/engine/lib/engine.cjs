@@ -30,6 +30,7 @@ function describeRuleChanges(changes,permissions,names,speakers={}){
   const lines=[];
   for(const {before,after} of changes){
     const name=(after||before).label||'This chat',rule=after||before;
+    if(!before&&!speaks(rule)){lines.push(`Connect ${name}: nothing there reaches an agent; it only runs ${Object.keys(rule.schedules||{}).join(', ')||'nothing'} as you.`);continue;}
     if(!before){lines.push(`Connect ${name}: ${wake(rule)} goes to ${agent(rule.target)}${rule.answerMode?`, in ${rule.answerMode} mode`:''}${rule.aiName?`; the AI there is called "${rule.aiName}"`:''}.`);
       if(rule.helpIntro)lines.push(`${name}: /help starts with "${rule.helpIntro.trim()}".`);
       for(const [word,target] of Object.entries(rule.named||{}))lines.push(`@${word} in ${name} goes to ${agent(target)}.`);
@@ -80,6 +81,9 @@ const terminal = value => !value.pending?.length && ['sent','accepted','discarde
 const requestRefusal=e=>e instanceof Refusal && (/^(INVALID_|UNKNOWN_)/.test(e.code) || ['CONFIRM_REQUIRED','CONTEXT_ONLY','EXTERNAL_MEDIA_DISABLED','ALREADY_RESPONDED','DRAFT_REQUIRED','RESEND_ALREADY_RELEASED','RESEND_REQUIRED','ACCEPTANCE_UNKNOWN','RULE_CHANGED','RULE_EXPIRED','ALIASES_UNRESOLVED','CHAT_UNRESOLVED','MESSAGE_REQUIRED','TARGET_REQUIRED','HOME_CAPACITY','INSPECTION_REQUIRED','HELD_MESSAGE_EXISTS','ACCOUNT_CONFLICT','AMBIGUOUS_DELIVERY','NOT_YOUR_DELIVERY'].includes(e.code));
 const postKey=op=>digest([op.args[0],op.args[1],op.args[2] || null,op.args[3] ? {...op.args[3],source:undefined} : null,op.args[4]]);
 // What wakes which agent does not change where an answer may go, so editing it keeps work in flight.
+// An agent speaks in a chat when something there can wake it or run its commands, or when a schedule posts with a header or
+// through an agent. A rule that wakes nothing and only posts the user's header-less schedule words has no agent voice.
+const speaks=r=>{const t=r.triggers||{};return !!(t.keywords?.length||t.mention||t.every||t.ownerEvery)||Object.keys(r.named||{}).length>0||Object.keys(r.commands||{}).length>0||Object.values(r.schedules||{}).some(s=>s.type!=='script'||s.header!=='none');};
 const answerRule=rule=>rule?digest({...rule,named:undefined,triggers:undefined,commands:undefined,schedules:undefined}):digest(rule);
 // Binding a saved return address preserves the caller's identity for held-request deduplication.
 const savedRequestKey=Symbol('saved request identity');
@@ -486,8 +490,6 @@ class Engine {
         const chats = [...new Set([...before.rules, ...bundle.rules].map(r => r.chat))];
         const changes = chats.map(chat => ({ chat, before: before.rules.find(r => r.chat === chat) || null, after: bundle.rules.find(r => r.chat === chat) || null })).filter(change => digest(change.before) !== digest(change.after));
         // Setup asks what the AI is called in every chat with other people where an agent can speak; a rule saved without it would show the general prefix there.
-        // A rule that wakes nothing and only posts the user's header-less schedule words has no AI voice to name.
-        const speaks=r=>{const t=r.triggers||{};return !!(t.keywords?.length||t.mention||t.every||t.ownerEvery)||Object.keys(r.named||{}).length>0||Object.keys(r.commands||{}).length>0||Object.values(r.schedules||{}).some(s=>s.type!=='script'||s.header!=='none');};
         const unnamed=changes.find(c=>c.after && !c.before && c.chat!==this.config.ownerChat && c.chat!==this.config.noticeChat && !c.after.private && !c.after.aiName && speaks(c.after));
         insist(!unnamed,'AI_NAME_REQUIRED','Ask the user what the AI is called in '+(unnamed?.after.label||'this chat')+' and save it as aiName');
         const risk=changes.filter(c=>c.after && c.chat!==this.config.ownerChat && !c.after.private).map(c=>{
@@ -1896,7 +1898,8 @@ class Engine {
     const listed = d.schedule && d.command?.words?.some(w => w.trim() === String(message || '').trim());
     const confirmWords = !listed && this.confirmWords(d.chat, message, header);
     if (d.chat!==this.config.ownerChat && (d.mode==='draft' || d.rule?.answerMode==='draft' || confirmWords)) return this.hold({ ...d, deliveryId: d.id, header, confirmWords }, message, media);
-    const result = await this.post(d.chat, formatted, d.replyTo, media, d.target,
+    // A script's output is not an agent's words, so a swipe-reply to it reaches no agent.
+    const result = await this.post(d.chat, formatted, d.replyTo, media, d.command?.type === 'script' ? null : d.target,
       { kind: d.own ? 'owner-request' : 'confirmed-answer-rule', revision: digest(d.rule), deliveryId:d.id, body:message });
     d.responseReceipt = result; this.save(); return result;
   }
