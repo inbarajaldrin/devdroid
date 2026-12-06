@@ -153,7 +153,10 @@ class CompanyAdmin:
             company_key=scope['company_key'],nonce=latest['nonce'],state=verified['state'],
             scope_digest=fingerprint(scope),dispatch_digest=fingerprint(record),evidence_digest=fingerprint(evidence),
             request_state=entry['state'],current_request=evidence['latest_request']==scope['current_request_id'])
-        if native:plan.update(target_kind='assessment',source_current_state=evidence['source_current_state'])
+        if native:
+            plan.update(target_kind='assessment',source_current_state=evidence['source_current_state'])
+            if evidence['kind']=='native-assessment-cancellation':
+                plan.update(reconciliation_kind=evidence['reconciliation_kind'],prior_work_state=evidence['prior_work_state'])
         plan['digest']=fingerprint(plan)
         return plan,scope,result,evidence
 

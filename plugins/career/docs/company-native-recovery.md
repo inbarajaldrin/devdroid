@@ -26,6 +26,10 @@ operations. The mount supplies the person origin. A contradictory origin refuses
 
 An assessment plan adds `target_kind: "assessment"` and the historical
 `source_current_state`. It exposes states and digests, not answer snapshots.
+For an actual personally cancelled fill, it also names
+`reconciliation_kind: "person-cancelled-native-fill"` and the existing
+`prior_work_state` (`filled` or `held`). Both the displayed state and
+`request_state` are `cancelled`; these fields are bound by the plan digest.
 Preview does not complete work or release admission. Apply recaptures the exact
 plan, records the personal confirmation, and uses the shared result journal before
 releasing the actor and closing its exact reservation. A durable outcome makes an
@@ -139,9 +143,10 @@ returns the already-cancelled raw record unchanged; it never calls
 `finish_native` to manufacture cancellation. Only the reconciliation projection
 and existing sidecar result journal are written. Publication precedes actor
 release, and the parent closes only the exact reservation after success. Failed
-publication remains held without callback replay. Public person-plan additions
-for cancellation states/digests are owned by the public integration; the helper
-is not an agent operation or a new request issuer.
+publication remains held without callback replay. The public plan reports that
+actual cancellation and its prior work state through the same personal recovery
+entrances; neither preview nor apply issues a cancellation or creates work
+authority.
 
 ## Shared journal and local projection
 
@@ -224,3 +229,8 @@ publisher failure/restart, old nonce history, and cancellation before stock ACK
 reconciliation of the same session. It forbids new browser construction, facts/
 file readiness checks and adapter metadata loading in cancellation capture. These
 are local pure contracts, not a new browser, file-upload or provider journey.
+
+`test_company_assessment_cancel.py` checks the personal plan and both authenticated
+mounts, unchanged cancelled-request and engine history, exact replay, capture
+changes before and during confirmation, and same-company issuance while the
+confirmation gate is held. Recovery performs no native IO in these fixtures.
