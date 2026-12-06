@@ -39,6 +39,14 @@ preserves other material roles, and reports incomplete choices. It calls no mode
 or build. An already consumed configuration remains idempotent after its accepted
 profile changes naturally make the old suggestion stale.
 
+CV-derived profile facts retain their own receipt dependency. Applying only the
+profile step still validates that dependency; choosing newer document guidance
+does not remove it. Complete supplied recipes are installed under stable content
+addresses, with the selected CV's recipe reference updated in the displayed
+configuration proposal. Existing recipe names and other roles' references remain
+unchanged, so an old dependency or another role's renderer cannot be silently
+merged into the new CV recipe.
+
 ## Operations
 
 ```python

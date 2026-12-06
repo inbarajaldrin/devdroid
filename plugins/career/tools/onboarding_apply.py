@@ -102,6 +102,33 @@ def _cadence(values, current):
     return result
 
 
+def _material_choices(current, proposed):
+    """Replace complete recipes while retaining unaffected roles' bindings."""
+    result=copy.deepcopy(current)
+    if not isinstance(result,dict) or not isinstance(proposed,dict):
+        raise Refused('ONBOARDING_CONFIG','Material choices must be an object.')
+    recipes=copy.deepcopy(result.get('recipes',{}))
+    if not isinstance(recipes,dict) or not isinstance(proposed.get('recipes',{}),dict):
+        raise Refused('ONBOARDING_CONFIG','Material recipes must be an object.')
+    names={}
+    for name,recipe in proposed.get('recipes',{}).items():
+        # Content-addressed names avoid silently changing a portfolio or cover
+        # letter that uses the same short recipe name as the new CV guidance.
+        target='cv-setup-'+_digest(recipe)
+        if target in recipes and recipes[target]!=recipe:
+            raise Refused('ONBOARDING_CONFIG','The addressed CV recipe has different contents; preserve and inspect it.')
+        recipes[target]=copy.deepcopy(recipe)
+        names[name]=target
+    if 'recipes' in proposed:result['recipes']=recipes
+    for key,value in proposed.items():
+        if key=='recipes':continue
+        chosen=copy.deepcopy(value)
+        if key in ('resume','portfolio','cover_letter') and isinstance(chosen,dict) and chosen.get('recipe') in names:
+            chosen['recipe']=names[chosen['recipe']]
+        result[key]=chosen
+    return result
+
+
 def _build(home, expected_revision, steps, *, by=None):
     root = _root(home)
     _, state_path = onboarding._path(root)
@@ -135,6 +162,16 @@ def _build(home, expected_revision, steps, *, by=None):
     pending = []
     cv_receipts = []
     role_overrides = {}
+    if 'profile' in selected and state.get('cv_profile') is not None:
+        dependency=state['cv_profile']
+        if (not isinstance(dependency,dict) or set(dependency)!={'version','selection','confirmed_by','answer_digest'}
+                or type(dependency.get('version')) is not int or dependency['version']!=1
+                or dependency.get('answer_digest')!=_digest(choices['profile'])):
+            raise Refused('CV_SETUP_RECEIPT','The CV-derived profile answer differs from its confirmed receipt dependency.')
+        onboarding._cv_packet(root,state,dependency['selection'],dependency['confirmed_by'])
+        import cv_setup
+        cv_receipts.append(cv_setup.verify(root,dependency['selection']['suggestion_id'],
+            source=dependency['selection'].get('source')))
     def put(name, value, *, kind='json'):
         _path(root, name)
         files[name] = (json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False) + '\n').encode() if kind == 'json' else (
@@ -260,11 +297,7 @@ def _build(home, expected_revision, steps, *, by=None):
             settings['resume']=extracted['result']['text']['path']
             for key,value in values['settings'].items():
                 if key=='application_materials':
-                    previous=copy.deepcopy(settings.get(key,{}))
-                    if not isinstance(previous,dict):raise Refused('ONBOARDING_CONFIG','Material choices must be an object.')
-                    for role,choice in value.items():
-                        previous[role]=_merge(previous.get(role,{}),choice) if role=='recipes' else copy.deepcopy(choice)
-                    settings[key]=previous
+                    settings[key]=_material_choices(settings.get(key,{}),value)
                 else:settings[key]=copy.deepcopy(value)
             if 'resume_strategy' in values['settings']:
                 selection=json.loads(files['resume/selection.json']) if 'resume/selection.json' in files else _object(root,'resume/selection.json')

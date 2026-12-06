@@ -282,6 +282,16 @@ def _store_answer(state, step_id, values):
     if step_id=='review_policy':state['learning_window']=values['learning_window']
 
 
+def _bind_cv_profile(state,selection,by):
+    if selection.get('suggestion_id') is not None and selection.get('accepted_paths'):
+        from onboarding_apply import _digest
+        reference={key:copy.deepcopy(selection[key]) for key in ('suggestion_id','accepted_paths')}
+        reference['seen']={'suggestion':selection['seen']['suggestion']}
+        if 'source' in selection:reference['source']=selection['source']
+        state['cv_profile']={'version':1,'selection':reference,'confirmed_by':by,
+                             'answer_digest':_digest(state['answers']['profile'])}
+
+
 def answer(home, step_id, values, *, expected_revision=None, cv_documents=None, by=None):
     """Save only the current step; stale revisions and out-of-order answers refuse.
 
@@ -302,6 +312,7 @@ def answer(home, step_id, values, *, expected_revision=None, cv_documents=None, 
                 values=_merge(packet['profile_answer'],values or {'facts':{}})
             state['cv_documents']={'selection':copy.deepcopy(cv_documents),'confirmed_by':by,**packet['cv_documents']}
         _store_answer(state,step_id,values)
+        if cv_documents is not None and step_id=='profile':_bind_cv_profile(state,cv_documents,by)
         return _save(path, state)
 
 
@@ -315,6 +326,7 @@ def select_cv(home, selection, *, expected_revision, by):
         if 'profile_answer' in packet:
             if _next(state)!='profile':raise Refused('ONBOARDING_ORDER','Confirm CV-derived facts in the profile step.')
             _store_answer(state,'profile',packet['profile_answer'])
+            _bind_cv_profile(state,selection,by)
         state['cv_documents']={'selection':copy.deepcopy(selection),'confirmed_by':by,**packet['cv_documents']}
         return _save(path,state)
 

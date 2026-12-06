@@ -152,3 +152,54 @@ def test_omitting_guidance_does_not_discard_existing_document_policy(system,tmp_
     current=onboarding.select_cv(system.root,choice,expected_revision=view['revision'],by='web')
     plan=onboarding_apply.proposal(system.root,expected_revision=current['revision'],steps=['profile','cv_documents'])
     assert plan['settings'].get('application_materials')==before.get('application_materials')
+
+
+@pytest.mark.parametrize('guidance_only',[False,True])
+def test_profile_only_configuration_still_checks_its_original_cv_fact_dependency(system,tmp_path,tools,guidance_only):
+    view,_,_,guidance,selected=proposals(system,tmp_path,tools)
+    view=onboarding.select_cv(system.root,selected,expected_revision=view['revision'],by='web')
+    if guidance_only:
+        newer=dict(guidance_id=guidance['id'],accepted_paths=[],seen={'guidance':guidance['seen']})
+        view=onboarding.select_cv(system.root,newer,expected_revision=view['revision'],by='web')
+    Path(read_json(system.root/'settings.json')['resume_source']).write_bytes(b'%PDF Changed after fact selection')
+    before=snapshot(system.root)
+    with pytest.raises(Refused):
+        onboarding_apply.configure(system.root,expected_revision=view['revision'],steps=['profile'],by='web')
+    assert snapshot(system.root)==before
+
+
+def test_current_profile_only_apply_is_idempotent_without_applying_document_choices(system,tmp_path,tools):
+    view,_,_,_,selected=proposals(system,tmp_path,tools)
+    view=onboarding.select_cv(system.root,selected,expected_revision=view['revision'],by='web')
+    plan=onboarding_apply.proposal(system.root,expected_revision=view['revision'],steps=['profile'],by='web')
+    assert plan['steps']==['profile'] and 'application_materials' not in plan['settings']
+    assert onboarding_apply.configure(system.root,expected_revision=view['revision'],steps=['profile'],by='web',expected_digest=plan['digest'])['applied_steps']==['profile']
+    before=snapshot(system.root)
+    assert onboarding_apply.configure(system.root,expected_revision=view['revision'],steps=['profile'],by='web')['applied_steps']==[]
+    assert snapshot(system.root)==before
+
+
+def test_guided_recipe_installs_exact_definition_without_rewriting_other_roles(system,tmp_path,tools):
+    # Configure an unrelated role before producing current guidance, so the
+    # receipt binds the actual old configuration being reviewed.
+    source=real_pdf(tmp_path,tools)
+    view=interview(system,source,strategy='latex');configured(system,tmp_path)
+    old_recipe=dict(tools[1],dependencies={'old-support.txt':'f'*64})
+    settings=read_json(system.root/'settings.json')
+    settings['application_materials']={'recipes':{'chosen-cv':old_recipe},
+        'portfolio':{'mode':'generate','source':'portfolio.txt','recipe':'chosen-cv'}}
+    write_json(system.root/'settings.json',settings)
+    extraction=cv_setup.extract(system.root,tools_id=cv_setup.tools(system.root,**tool_options(tools))['id'])
+    guidance=cv_setup.guidance(system.root,extraction_id=extraction['id'],recipe=tools[1])
+    selection=dict(guidance_id=guidance['id'],accepted_paths=[],seen={'guidance':guidance['seen']})
+    view=onboarding.select_cv(system.root,selection,expected_revision=view['revision'],by='web')
+    plan=onboarding_apply.proposal(system.root,expected_revision=view['revision'],steps=['cv_documents'],by='web')
+    proposed=plan['settings']['application_materials']
+    new_name=proposed['resume']['recipe']
+    assert new_name!='chosen-cv'
+    assert proposed['recipes'][new_name]==guidance['result']['settings']['application_materials']['recipes']['chosen-cv']
+    assert proposed['recipes'][new_name]['dependencies']=={}
+    assert proposed['portfolio']==settings['application_materials']['portfolio']
+    assert proposed['recipes']['chosen-cv']==old_recipe
+    assert onboarding_apply.configure(system.root,expected_revision=view['revision'],steps=['cv_documents'],by='web',expected_digest=plan['digest'])['ok']
+    assert read_json(system.root/'settings.json')['application_materials']==proposed
