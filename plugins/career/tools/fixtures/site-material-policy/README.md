@@ -50,3 +50,9 @@ request with explicit private forward origins and admit actual false observation
 only from native stat. An unbound path or escaping link must hold, not become a
 negative lookup. A selected v2 response still declares snapshot metadata only;
 the host rechecks the full query, origin association and actual selected bytes.
+
+Selector helper captures are checked at module scope too. Annotated assignments
+and container/default references can expose the same function object for
+`__code__` or defaults mutation even when its FunctionDef text is unchanged.
+Such captures withhold only the dependent operation closures; an unaffected
+resume or portfolio sibling remains available.

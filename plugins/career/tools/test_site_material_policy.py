@@ -420,3 +420,22 @@ def test_source_reports_actual_record_accesses_without_changing_its_body(source,
     status,body=execute_rendered(source,tmp_path,dict(kind=kind,record=record,resume_arg=arg),snapshot(rows))
     assert status==0,body
     assert body['data']['record_reads']==expected
+
+
+@pytest.mark.parametrize('helper,expected',[
+    ('resolve_path',set()),('submission_name',set()),('pick_resume',{'portfolio'}),('portfolio_pdf',{'resume'}),
+])
+@pytest.mark.parametrize('alias',[
+    'aliased = HELPER',
+    'aliased: object = HELPER',
+    'aliased = [HELPER][0]',
+])
+def test_selector_module_helper_capture_with_code_mutation_withholds_only_dependent_operations(source,helper,expected,alias):
+    path=source.root/'apply.py'
+    path.write_text(path.read_text()+'\ndef unknown_replacement(*args,**kwargs):\n    return None\n'+
+        alias.replace('HELPER',helper)+'\naliased.__code__=unknown_replacement.__code__\n')
+    rendered=render_material_policy(Source(source.root))
+    assert set(rendered.get('material_resolver',{}).get('operations',[]))==expected
+    if expected:
+        emitted=ast.parse(rendered['files']['material-policy.py'])
+        assert not any(isinstance(node,ast.FunctionDef) and node.name in (helper,'unknown_replacement') for node in emitted.body)

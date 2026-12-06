@@ -382,7 +382,8 @@ def test_stage_plan_annotated_or_container_alias_mutation_withholds_capability(s
 def test_stage_plan_shared_helper_captured_alias_is_also_checked(source,helper):
     path=source.root/'apply.py';path.write_text(path.read_text()+f'\naliased: object=[{helper}][0]\naliased.__defaults__=None\n')
     rendered=render_material_policy(Source(source.root))
-    assert rendered['material_resolver'] and rendered['material_stage_plan'] is None
+    assert set(rendered.get('material_resolver',{}).get('operations',[]))==({'portfolio'} if helper=='pick_resume' else set())
+    assert rendered.get('material_stage_plan') is None
 
 
 @pytest.mark.parametrize('kind,negative',[('directory','absent'),('absent','directory')])
