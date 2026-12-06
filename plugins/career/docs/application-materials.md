@@ -33,9 +33,18 @@ material directory. Missing or excluded files hold without trying another ready
 source. The receipt binds the descriptor, original declared record inputs, read
 trace, current file proof and source-owned name into its policy fingerprint.
 Repeated preparation restores a replaced record input only through that exact
-owned receipt and its canonical byte/policy path. History and status edits do not
+owned receipt and its canonical byte/policy path, when the source actually reads
+that fallback. An explicit argument fast path does not open an unused old
+receipt. History and status edits do not
 become source inputs. A changed original file permits fresh preparation and
 invalidates prior verification; old prepared bytes remain unchanged.
+
+Portfolio selection receives the resume actually selected by the current source
+policy, including an explicit resume argument override. An explicit comparison
+input must identify that same admitted origin. The source's exclusion therefore
+compares against the file selected for upload as well as its record references.
+This backend currently requires the resume to use the same source-policy
+selection; another resume backend holds until an owned comparison can be proved.
 
 Reuse and `Workflow.material_digest` re-run the same source owner against current
 inputs. Verification never prepares a replacement, builds a document or starts a

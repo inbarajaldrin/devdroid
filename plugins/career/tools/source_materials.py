@@ -250,6 +250,13 @@ class _Root:
         finally:os.close(fd)
 
 
+class SourceInputRequired(Refused):
+    """The source demanded a value whose owned record projection is deferred."""
+    def __init__(self,path):
+        super().__init__('SOURCE_MATERIAL_RECORD_INPUT','Resolve the owned record input demanded by the source.')
+        self.path=path
+
+
 class BoundSource:
     """Captured selection; read_verified is the only byte entrance."""
     def __init__(self,owner,record,role,inputs,evidence):
@@ -279,11 +286,11 @@ class SourceMaterials:
         if not isinstance(adapters,SiteAdapters):_fail('Inject an actual SiteAdapters instance.','SOURCE_MATERIAL_POLICY')
         self._root=_Root(root);self._adapters=adapters;self._policy=copy.deepcopy(policy)
 
-    def record_input(self,record,role):
+    def record_input(self,record,role,*,observed=None):
         """Project only source-declared record reads, plus identity and naming data."""
         if not isinstance(record,dict):_fail('Select with an explicit current record.','SOURCE_MATERIAL_CONTEXT')
         if role not in ('resume','portfolio'):_fail('Use an explicitly supported material role.','SOURCE_MATERIAL_CONTEXT')
-        _,_,readset,_=self._load()
+        _,_,readset,identity=self._load()
         if role not in readset['operations']:_fail('The source operation is not recognized.','SOURCE_MATERIAL_POLICY')
         result={key:copy.deepcopy(record[key]) for key in ('id','company') if key in record}
         materials=record.get('materials')
@@ -292,7 +299,17 @@ class SourceMaterials:
         refs=readset['operations'][role].get('lookup_refs')
         if not isinstance(refs,list) or any(not isinstance(ref,str) for ref in refs):
             _fail('The source must declare explicit record references.','SOURCE_MATERIAL_POLICY')
+        if observed is not None:
+            if (not isinstance(observed,dict) or observed.get('identity')!=identity or
+                    observed.get('record_digest')!=_digest(record) or
+                    (observed.get('result') or {}).get('kind')!=role):
+                _fail('Use the actual source observation for this record.','SOURCE_MATERIAL_CHANGED')
+            reads=(observed.get('result') or {}).get('record_reads')
+            if (not isinstance(reads,list) or any(not isinstance(ref,str) or ref not in refs+['record.materials'] for ref in reads)):
+                _fail('The selector must report its actual declared record reads.','SOURCE_MATERIAL_RECEIPT')
+            refs=reads
         for ref in refs:
+            if ref=='record.materials':continue
             if not ref.startswith('record.'):continue
             if ref not in {'record.'+field for field in _FIELDS}:
                 _fail('The source declares an unsupported record read.','SOURCE_MATERIAL_POLICY')
@@ -393,7 +410,9 @@ class SourceMaterials:
             for part in ref.replace('input.','',1).split('.'):
                 value=value.get(part) if isinstance(value,dict) else None
             if not value:continue
-            if not isinstance(value,str):_fail('Source path references must be explicit strings.','SOURCE_MATERIAL_CONTEXT')
+            # A reference not consumed by the source cannot hold another
+            # branch. The compiled source validates it if it is actually used.
+            if not isinstance(value,str):continue
             p=PurePosixPath(value)
             if value=='~' or value.startswith('~/'):allowed.add(_join(roots['home']['namespace'],value[2:]))
             elif value.startswith('~'):_fail('Another user home is unbound.','SOURCE_MATERIAL_SCOPE')
@@ -560,10 +579,12 @@ class SourceMaterials:
                     self._glob(binding,index,request['path'],request['pattern']))
             if actual!=observation['result']:_fail('An exact source lookup or ordered glob changed.','SOURCE_MATERIAL_CHANGED')
 
-    def select(self,rec,role,inputs,previous=None):
+    def select(self,rec,role,inputs,previous=None,*,deferred_paths=()):
         """Run the same data selector until every demanded query is observed."""
         if (role not in ('resume','portfolio') or not isinstance(inputs,dict) or
                 set(inputs)-{'resume_arg','generic','resume'}):_fail('Supply explicit material inputs only.','SOURCE_MATERIAL_CONTEXT')
+        if not isinstance(deferred_paths,(list,tuple)) or any(not isinstance(p,str) for p in deferred_paths):
+            _fail('Deferred record values must be explicit path data.','SOURCE_MATERIAL_CONTEXT')
         binding,index,readset,identity=self._load()
         if role not in self._policy['operations']:_fail('The source operation is not recognized.','SOURCE_MATERIAL_POLICY')
         record=self._project(binding,rec);args=dict(kind=role,record=record,**copy.deepcopy(inputs))
@@ -588,6 +609,8 @@ class SourceMaterials:
             if not isinstance(requests,list) or len(requests)!=1:_fail('Observe exactly one source demand at a time.','SOURCE_MATERIAL_RECEIPT')
             request=requests[0]
             if not self._allowed(readset,binding,role,args,request):_fail('The source request is outside its reviewed readset.','SOURCE_MATERIAL_SCOPE')
+            if request['op']=='is_file' and request['path'] in deferred_paths:
+                raise SourceInputRequired(request['path'])
             key=_json(request)
             if key in requests_seen:_fail('The source repeated an already observed request.','SOURCE_MATERIAL_RECEIPT')
             requests_seen.add(key)
@@ -617,7 +640,8 @@ class SourceMaterials:
                 expected=next((o for o in binding['origins'] if o['id']==link['origin_id']),None)
                 if expected is None or expected['canonical_origin']!=proof['canonical_origin']:
                     _fail('The chosen record source no longer resolves to its explicitly linked origin.','SOURCE_MATERIAL_CHANGED')
-            selected=dict(logical_path=entry['logical_path'],origin=proof['canonical_origin'],initial=origins[0]['imported'],current=proof['current'])
+            selected=dict(logical_path=entry['logical_path'],virtual_path=entry['canonical'],
+                          origin=proof['canonical_origin'],initial=origins[0]['imported'],current=proof['current'])
         evidence=dict(version=1,identity=identity,record_digest=_digest(rec),input_digest=_digest(inputs),semantic_input=args,
             observations=observations,result=data,selected=selected)
         self._recheck(evidence)

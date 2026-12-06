@@ -415,13 +415,14 @@ def _source_copy_entry(root, rec, role, previous, directory):
     return entry
 
 
-def _source_record(workflow, rec, role, owner):
+def _source_record(workflow, rec, role, owner, demanded=()):
     """Restore source inputs only through a byte- and policy-bound prepared receipt."""
     root = Path(workflow.root).resolve()
     projected = owner.record_input(rec, role)
     fields = projected.get('materials', {})
     material = _object(rec.get('materials') or {}, 'Record materials')
     prepared = _object(material.get('prepared') or {}, 'Prepared material metadata')
+    deferred = []
     for previous_role in ('resume','portfolio'):
         field = previous_role+'_pdf'
         old = prepared.get(previous_role)
@@ -429,26 +430,63 @@ def _source_record(workflow, rec, role, owner):
             continue
         if material.get(field) != old.get('path'):
             continue
-        previous = _prepared_record(root, previous_role, _source(root, material[field]), rec)
+        if material[field] not in demanded:
+            deferred.append(material[field])
+            continue
+        context_role = previous_role
+        target = prepared.get(role)
+        if (isinstance(target,dict) and target.get('source_origin') == SOURCE_POLICY_ORIGIN and
+                material.get(role+'_pdf') == target.get('path')):
+            context_role = role
+        previous = _prepared_record(root, context_role, _source(root, material[context_role+'_pdf']), rec)
         directory = Path(workflow.adir(rec['id'])).resolve()
-        entry = _source_copy_entry(root,rec,previous_role,previous,directory)
-        context = _stored_source_context(entry,previous_role,rec['id'])
+        entry = _source_copy_entry(root,rec,context_role,previous,directory)
+        context = _stored_source_context(entry,context_role,rec['id'])
         original = context['record'].get('materials', {})
         if field in original:
             fields[field] = copy.deepcopy(original[field])
         else:
+            if 'record.materials' not in context['evidence']['result'].get('record_reads',[]):
+                raise Refused('MATERIAL_PROVENANCE','The prior source never read this fallback; explicitly select its original reference before using it.')
             fields.pop(field,None)
     if not fields:projected.pop('materials',None)
-    return projected
+    return projected, deferred
 
 
 def _select_source(workflow, rec, role, choice, config, *, previous=None):
     if set(choice)-{'mode','inputs','evidence'} or not isinstance(choice.get('inputs',{}),dict):
         raise Refused('MATERIAL_CONFIG', 'Source selection accepts only its explicit inputs; drafting choices need a generation recipe.')
     owner = _source_owner(workflow,config)
-    record = _source_record(workflow,rec,role,owner)
-    bound = owner.select(record,role,choice.get('inputs',{}),previous=previous)
-    return bound, dict(record=record,evidence=bound.evidence)
+    inputs = copy.deepcopy(choice.get('inputs',{}))
+    if role == 'portfolio':
+        resume_choice = _object(config.get('resume',{}), 'Resume choice')
+        if resume_choice.get('mode') != 'source-policy':
+            raise Refused('MATERIAL_SOURCE_REQUIRED', 'Portfolio source selection needs the current resume selected through this source policy.')
+        resume, _ = _select_source(workflow,rec,'resume',resume_choice,config)
+        resume.read_verified()
+        actual = resume.evidence['selected']
+        if inputs.get('resume') is not None:
+            compared = owner.select(owner.record_input(rec,'resume'),'resume',{'resume_arg':inputs['resume']})
+            compared.read_verified()
+            if compared.evidence['selected']['origin'] != actual['origin']:
+                raise Refused('MATERIAL_SOURCE_CHANGED', 'The portfolio comparison input differs from the resume actually selected for upload.')
+        inputs['resume'] = actual['virtual_path']
+    from source_materials import SourceInputRequired
+    demanded = []
+    for _ in range(3):
+        record, deferred = _source_record(workflow,rec,role,owner,demanded)
+        try:
+            bound = owner.select(record,role,inputs,deferred_paths=deferred)
+            used = owner.record_input(record,role,observed=bound.evidence)
+            if used != record or previous is not None:
+                bound = owner.select(used,role,inputs,previous=previous)
+                record = used
+            return bound, dict(record=record,evidence=bound.evidence)
+        except SourceInputRequired as request:
+            if request.path not in deferred or request.path in demanded:
+                raise Refused('MATERIAL_PROVENANCE','The source requested an unresolved record projection.') from request
+            demanded.append(request.path)
+    raise Refused('MATERIAL_PROVENANCE','The source record projection did not settle.')
 
 
 def _policy_input(workflow, rec, role, strategy, choice, policy, config, *, source_selection=None):

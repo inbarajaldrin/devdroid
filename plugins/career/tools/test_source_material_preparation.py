@@ -196,3 +196,54 @@ def test_public_cli_prepare_then_actual_fill_request_binds_source_bytes(selected
     path.write_bytes(CHANGED)
     with pytest.raises(Refused):requests.validate(system,request['id'],'job-one')
     assert Path(entry['path']).read_bytes()==PDF
+
+
+@pytest.mark.parametrize('comparison',[None,'/career/base/cv/file.pdf'])
+def test_actual_explicit_resume_override_is_never_published_as_portfolio(selected,comparison):
+    system,world,path=selected
+    world['admit']('base/cv/override.pdf',PDF.replace(b'Explicit source',b'Explicit override'))
+    world['owner']()
+    settings=read_json(system.root/'settings.json');config=settings['application_materials']
+    config['source_policy']=copy.deepcopy(world['policy'])
+    config['resume']['inputs']['resume_arg']='/career/base/cv/override.pdf'
+    config['portfolio']={'mode':'source-policy','inputs':({'resume':comparison} if comparison else {})}
+    write_json(system.root/'settings.json',settings);system.settings=settings
+    rec=system.record('job-one');rec['materials']={'resume_pdf':'/career/base/cv/file.pdf',
+        'portfolio_pdf':'/career/base/cv/override.pdf'};system.save(rec)
+    before=copy.deepcopy(rec)
+    result=system.dispatch('prepare-materials','job-one',roles=['resume','portfolio'])
+    assert result['state']=='held' and 'portfolio' not in result['files']
+    assert system.record('job-one')==before
+
+
+def test_new_explicit_resume_does_not_open_an_unused_owned_receipt(selected,monkeypatch):
+    system,world,path=selected;old=prepare(system)
+    _,other=world['admit']('base/cv/new.pdf',CHANGED);world['owner']()
+    settings=read_json(system.root/'settings.json')
+    settings['application_materials']['source_policy']=copy.deepcopy(world['policy'])
+    settings['application_materials']['resume']['inputs']['resume_arg']='/career/base/cv/new.pdf'
+    write_json(system.root/'settings.json',settings);system.settings=settings
+    (Path(old['directory'])/'receipt.json').unlink()
+    monkeypatch.setattr(M,'_source_copy_entry',lambda *a:pytest.fail('The source did not demand its old record fallback.'))
+    result=prepare(system)
+    assert result['files']['resume']['source_path']==str(other)
+    assert Path(result['files']['resume']['path']).read_bytes()==CHANGED
+
+
+def test_missing_demanded_receipt_cannot_turn_a_prepared_copy_into_an_original(selected):
+    system,world,path=selected;old=prepare(system)
+    settings=read_json(system.root/'settings.json');settings['application_materials']['resume']['inputs']={}
+    write_json(system.root/'settings.json',settings);system.settings=settings
+    (Path(old['directory'])/'receipt.json').unlink()
+    result=system.dispatch('prepare-materials','job-one',roles=['resume'])
+    assert result['state']=='held' and not result['files']
+    assert result['holds'][0]['code']=='MATERIAL_RECEIPT'
+
+
+def test_other_resume_backend_cannot_silently_omit_the_uploaded_resume_comparison(selected):
+    system,world,path=selected
+    settings=read_json(system.root/'settings.json');config=settings['application_materials']
+    config['resume']={'mode':'ready','source':str(path)};config['portfolio']={'mode':'source-policy'}
+    write_json(system.root/'settings.json',settings);system.settings=settings
+    result=system.dispatch('prepare-materials','job-one',roles=['portfolio'])
+    assert result['state']=='held' and result['holds'][0]['code']=='MATERIAL_SOURCE_REQUIRED'

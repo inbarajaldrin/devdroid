@@ -476,3 +476,29 @@ def test_native_special_file_refuses_without_waiting_for_a_writer(tmp_path,mode)
         'try:_Root(sys.argv[1]).read("fifo")\nexcept Refused:pass\nelse:raise AssertionError("not refused")\n')
     result=subprocess.run([sys.executable,'-I',str(script),str(tmp_path)],text=True,capture_output=True,timeout=5)
     assert result.returncode==0,result.stderr
+
+
+def test_deferred_record_projection_is_requested_only_when_the_source_reads_it(world,monkeypatch):
+    from source_materials import SourceInputRequired
+    world['admit']()
+    owner=world['owner']();value='/career/owned-prepared-fallback.pdf'
+    record={'id':'posting','materials':{'resume_pdf':value}}
+    # A branch which never reads that record path does not request projection.
+    chosen=owner.select(record,'resume',{'resume_arg':'/career/base/cv/file.pdf'},deferred_paths=[value])
+    assert chosen.read_verified()==b'fixture CV' and chosen.evidence['selected']['virtual_path']=='/career/base/cv/file.pdf'
+    monkeypatch.setattr(owner,'_lookup',lambda *a:pytest.fail('Deferred inputs must be resolved before native lookup.'))
+    with pytest.raises(SourceInputRequired) as error:
+        owner.select(record,'resume',{},deferred_paths=[value])
+    assert error.value.path==value and error.value.code=='SOURCE_MATERIAL_RECORD_INPUT'
+
+
+def test_observed_record_projection_omits_only_actual_unused_references(world):
+    world['admit']();owner=world['owner']()
+    record={'id':'posting','company':'Fixture','materials':{'resume_pdf':'unused.pdf'}}
+    selected=owner.select(record,'resume',{'resume_arg':'/career/base/cv/file.pdf'})
+    assert owner.record_input(record,'resume',observed=selected.evidence)=={'id':'posting','company':'Fixture'}
+    record['materials']['resume_pdf']='/career/base/cv/file.pdf'
+    used=owner.select(record,'resume',{})
+    assert owner.record_input(record,'resume',observed=used.evidence)==record
+    with pytest.raises(Refused):owner.record_input(record,'resume',observed=selected.evidence)
+    with pytest.raises(Refused):owner.record_input(record,'portfolio',observed=used.evidence)

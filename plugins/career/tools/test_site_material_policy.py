@@ -402,3 +402,21 @@ def test_v2_same_pinned_public_entrance_returns_demands_then_selected_data(sourc
     result=invoke()
     assert result['status']=='selected' and result['logical_path']=='resume/cv.pdf' and result['read_trace']
     assert 'material-readset.json' in prepared['file_hashes']
+
+
+@pytest.mark.parametrize('kind,materials,arg,expected',[
+    ('resume',{'resume_pdf':'unread.pdf'},'chosen.pdf',[]),
+    ('resume',{'resume_pdf':{'unused':'not a path'}},'chosen.pdf',[]),
+    ('resume',{'resume_pdf':'chosen.pdf'},None,['record.materials','record.materials.resume_pdf']),
+    ('resume',None,None,['record.materials']),
+    ('resume',{},None,['record.materials']),
+    ('portfolio',{'portfolio_pdf':'chosen.pdf'},None,
+        ['record.materials','record.materials.portfolio_pdf','record.materials.resume_pdf','record.materials.resume_source']),
+    ('portfolio',{},None,['record.materials']),
+])
+def test_source_reports_actual_record_accesses_without_changing_its_body(source,tmp_path,kind,materials,arg,expected):
+    record={'company':'Example','materials':materials}
+    rows=[entry('/career/chosen.pdf'),entry(DEFAULT)]
+    status,body=execute_rendered(source,tmp_path,dict(kind=kind,record=record,resume_arg=arg),snapshot(rows))
+    assert status==0,body
+    assert body['data']['record_reads']==expected

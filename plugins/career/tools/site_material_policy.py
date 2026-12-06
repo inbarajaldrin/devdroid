@@ -209,6 +209,20 @@ Path=MemoryPath
 '''
 
 _DISPATCH = r'''
+class _RecordReads(dict):
+    def __init__(self,value,reads,prefix='record'):
+        super().__init__(value);self.reads=reads;self.prefix=prefix
+    def get(self,key,default=None):
+        value=super().get(key,default)
+        if self.prefix=='record' and key=='materials' and 'record.materials' not in self.reads:
+            self.reads.append('record.materials')
+        if self.prefix=='record.materials':
+            ref=self.prefix+'.'+str(key)
+            if ref not in self.reads:self.reads.append(ref)
+        if self.prefix=='record' and key=='materials' and isinstance(value,dict):
+            return _RecordReads(value,self.reads,'record.materials')
+        return value
+
 def run(payload):
     global FS, CAREER, HARNESS, FLAVORS
     if payload.get('helper','select-material')!='select-material':need('Use the declared select-material helper')
@@ -227,6 +241,7 @@ def run(payload):
     if record.get('materials') is not None and not isinstance(record['materials'],dict):need('Legacy materials must be an object when present')
     company=record.get('company')
     if company is not None and not isinstance(company,str):need('Legacy company must be a string or null')
+    record_reads=[];record=_RecordReads(record,record_reads)
     try:
         if kind=='resume':path,how=pick_resume(args.get('resume_arg'),record)
         else:
@@ -238,12 +253,14 @@ def run(payload):
     except ObservationRequired as demand:
         return dict(version=1,status='needs-observation',kind=kind,requests=[demand.request],
             inventory_digest=data_digest(dict(context=context,input=args)),read_trace=list(FS.trace),source=SOURCES[kind],
+            record_reads=list(record_reads),
             pending_effects=['stage-copy','submission-source-refresh'])
     name=submission_name(kind,None if args.get('generic',False) else company) if row else None
     result=dict(version=1,status='selected' if row else 'unavailable',kind=kind,
         logical_path=row['logical_path'] if row else None,how=how,submission_name=name,
         sha256=row['sha256'] if row else None,size=row['size'] if row else None,
         inventory_digest=data_digest(dict(context=context,input=args)),source=SOURCES[kind],
+        record_reads=list(record_reads),
         pending_effects=['stage-copy','submission-source-refresh'])
     if FS.version==2:result['read_trace']=list(FS.trace)
     return result

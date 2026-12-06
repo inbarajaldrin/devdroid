@@ -12,6 +12,15 @@ or unrelated document changes do not masquerade as selector inputs. It does not
 normalize paths, choose a branch or omit declared source references. The material
 consumer still binds the full current application target separately.
 
+`record_input(record, role, observed=chosen.evidence)` narrows that projection to
+the material dictionary reads actually reported by this source execution. The
+observation must match this exact record, operation and current policy identity.
+The generated VM observes dictionary access around the unchanged source bodies;
+the host does not reproduce their branch decisions. The consumer then reselects
+with that projection before comparing prior evidence. A value never read by an
+argument fast path therefore cannot become a dependency just because preparation
+later added its output path to the record.
+
 ```
 owner = SourceMaterials(career_root, reviewed_policy, adapters=adapters)
 chosen = owner.select(record, 'resume', {'resume_arg': explicit_path})
@@ -25,6 +34,16 @@ exactly the captured current selection, including complete queried membership,
 negative observations, byte metadata and policy identity. `unavailable` is a
 verified result, not permission to invoke another selector. Its `read_verified`
 raises `SOURCE_MATERIAL_UNAVAILABLE`.
+
+Selected evidence includes its exact admitted canonical `virtual_path`, so a
+consumer can pass the actual selected resume back to the same portfolio
+selector without reversing a host path. Optional `deferred_paths` only adds a
+hold: when the source actually requests such a record value, `select` raises
+`SourceInputRequired` with that path before host lookup. The material preparer
+then validates the corresponding owned receipt, restores its original input and
+runs the same selector again. Unused fallbacks require no receipt access. This
+data mechanism grants no new path admission and supplies no callback or branch
+policy to the source.
 
 The owner runs the compiled source selector through the actual public detail
 command. It answers one FSv2 demand at a time, intersecting the source readset
