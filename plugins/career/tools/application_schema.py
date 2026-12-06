@@ -31,15 +31,19 @@ def _preparation_data(value, active=None):
     raise Refused('ADAPTER_SCHEMA_PREPARE','Preparation needs finite, losslessly representable JSON data.')
 
 
-def _prepared_context(value, original):
+def _prepared_context(value, original, url):
+    # Only the original input decides whether the source assigns api_fields.
+    assigns_fields=original.get('api_fields') is None and bool(original.get('live'))
+    expected_assignments=['api_fields','api_required'] if assigns_fields else ['api_required']
     packet=value.get('prepare')
     if (not isinstance(packet,dict) or set(packet)!={'version','ctx','assigned_keys','api_required_encoding'} or
             type(packet['version']) is not int or packet['version']!=1 or not isinstance(packet['ctx'],dict) or
             packet['api_required_encoding']!='unordered-set' or
-            packet['assigned_keys'] not in (['api_required'],['api_fields','api_required'])):
+            packet['assigned_keys']!=expected_assignments):
         raise Refused('ADAPTER_SCHEMA_RECEIPT','The preparation receipt needs its exact context and assigned keys.')
-    _preparation_data(packet['ctx'])
-    actual=packet['ctx'];assigned=set(packet['assigned_keys'])
+    try:_preparation_data(packet['ctx'])
+    except Refused:raise Refused('ADAPTER_SCHEMA_RECEIPT','The prepared context is not lossless JSON data.') from None
+    actual=packet['ctx'];assigned=set(expected_assignments)
     def json_numbers(data):
         number=lambda text:float(text) or 0.0
         return json.loads(json.dumps(data,allow_nan=False),parse_int=number,parse_float=number)
@@ -52,6 +56,33 @@ def _prepared_context(value, original):
     if (not isinstance(ids,list) or any(not isinstance(key,str) or not key for key in ids) or
             len(ids)!=len(set(ids)) or origin not in ('caller-supplied','public-fetch','none')):
         raise Refused('ADAPTER_SCHEMA_RECEIPT','Preparation needs explicit required IDs and definition provenance.')
+    attempts=value['evidence'].get('attempts')
+    if (not isinstance(attempts,list) or len(attempts)>1 or any(not isinstance(attempt,dict) or
+            attempt.get('method')!='GET' or not isinstance(attempt.get('url'),str) or not attempt['url'] for attempt in attempts)):
+        raise Refused('ADAPTER_SCHEMA_RECEIPT','Preparation needs zero or one explicit public read.')
+    available=actual.get('api_fields') is not None
+    if assigns_fields:
+        if 'api_fields' not in actual or (not url and attempts) or not attempts and available:
+            raise Refused('ADAPTER_SCHEMA_RECEIPT','A live schema assignment needs its public-read or absent-reference evidence.')
+        expected_origin='public-fetch' if attempts else 'none'
+    else:
+        if attempts:
+            raise Refused('ADAPTER_SCHEMA_RECEIPT','Supplied or non-live schema context must not fetch.')
+        expected_origin='caller-supplied' if original.get('api_fields') is not None else 'none'
+    if origin!=expected_origin or value['status']!=('available' if available else 'unavailable'):
+        raise Refused('ADAPTER_SCHEMA_RECEIPT','Schema availability and provenance differ from preparation context.')
+    rows=actual.get('api_fields') if available else []
+    if (not isinstance(rows,list) or any(not isinstance(row,dict) or not isinstance(row.get('id'),str) or not row['id'] or
+            type(row.get('required')) is not bool or 'label' in row and not isinstance(row['label'],str) or
+            'options' in row and (not isinstance(row['options'],list) or any(not isinstance(option,str) for option in row['options'])) or
+            row.get('type') is not None and not isinstance(row['type'],str) for row in rows)):
+        raise Refused('ADAPTER_SCHEMA_RECEIPT','The prepared context needs normalized API rows.')
+    if len({row['id'] for row in rows})!=len(rows) or set(ids)!={row['id'] for row in rows if row['required']}:
+        raise Refused('ADAPTER_SCHEMA_RECEIPT','Prepared required IDs differ from its API context.')
+    fields=[dict(key=row['id'],label=row.get('label') or row['id'],required=row['required'],options=row.get('options',[]),
+                 **({'ats_type':row['type']} if row.get('type') is not None else {})) for row in rows] if available else None
+    if value.get('fields')!=fields:
+        raise Refused('ADAPTER_SCHEMA_RECEIPT','The normalized definition differs from the prepared API context.')
     result=deepcopy(actual);result['api_required']=set(ids)
     return result
 
@@ -116,7 +147,7 @@ class ApplicationSchema:
                 not isinstance(value.get('source'),dict) or not isinstance(value.get('evidence'),dict)):
             raise Refused('ADAPTER_SCHEMA_RECEIPT','The schema resolver must distinguish a complete definition from an unavailable or unsupported read.')
         if prepare_context is not _NO_PREPARATION:
-            self.prepared_context=_prepared_context(value,prepare_context)
+            self.prepared_context=_prepared_context(value,prepare_context,data['url'])
         if value['status']=='unavailable' and not (self.phase=='prefill' and self.policy['prefill']['unavailable']=='native-only'):
             raise Refused('APPLICATION_SCHEMA_UNAVAILABLE','The enabled application definition could not be read; inspect its adapter or disable that source policy explicitly.')
         fields=value.get('fields')

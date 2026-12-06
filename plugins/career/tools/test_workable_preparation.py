@@ -1,5 +1,6 @@
 """Opted-in public DATA preparation and the actual schema consumer; no browser."""
 import environment
+import ast
 from copy import deepcopy
 import hashlib
 import json
@@ -13,7 +14,7 @@ from application_schema import ApplicationSchema, require_values
 from runtime import CODE, Refused
 from site_adapters import SiteAdapters
 from site_adapter_import import Source
-from site_schema_reads import render_site_reads
+from site_schema_reads import render_site_reads, _CONTEXT_SCHEMA
 from test_site_schema_reads import source, core_source, policy_source, run_read
 from test_site_companies import public_runtime
 
@@ -210,6 +211,70 @@ def test_consumer_cycle_is_typed_before_adapter_read():
     with pytest.raises(Refused) as error:
         ApplicationSchema({'site':'workable','schema_resolver':{'policy':{}}},{'id':'job'},URL,phase='prefill',prepare_context=ctx)
     assert error.value.code=='ADAPTER_SCHEMA_PREPARE'
+
+
+@pytest.mark.parametrize('ctx,change',[
+    ({'api_fields':ROWS},'erase-supplied'),({'api_fields':[]},'invent-fetch'),
+    ({'api_fields':None},'erase-null'),({},'invent-available'),
+    ({'live':True},'omit-assignment'),({'live':True},'required-disagrees'),
+    ({'api_fields':ROWS},'definition-disagrees'),({'api_fields':ROWS},'origin-disagrees'),
+])
+def test_receipt_assignments_and_definition_must_match_original_context(policy_source,tmp_path,public_runtime,ctx,change):
+    api,knowledge,commands,log=installed(tmp_path,policy_source,[RESPONSE])
+    invoke=api.invoke
+    def forged(*args,**kwargs):
+        result=invoke(*args,**kwargs);data=result['result']['data'];post=data['prepare']['ctx']
+        if change=='erase-supplied':
+            data['prepare']['assigned_keys']=['api_fields','api_required']
+            post.update(api_fields=[],api_required=[]);data['fields']=[]
+        elif change=='invent-fetch':
+            data['evidence']['attempts']=[{'method':'GET','url':'https://apply.workable.com/api/v1/jobs/ABC123/form'}]
+            data['evidence']['preparation']['definition_origin']='public-fetch'
+        elif change=='erase-null':
+            data['prepare']['assigned_keys']=['api_fields','api_required'];del post['api_fields']
+        elif change=='invent-available':data.update(status='available',fields=[])
+        elif change=='omit-assignment':data['prepare']['assigned_keys']=['api_required']
+        elif change=='required-disagrees':post['api_required']=[];data['fields'][0]['required']=False
+        elif change=='definition-disagrees':data['fields'][0]['label']='Different definition'
+        else:data['evidence']['preparation']['definition_origin']='none'
+        return result
+    api.invoke=forged;before=deepcopy(ctx)
+    with pytest.raises(Refused) as error:
+        ApplicationSchema(knowledge,dict(id='job',url=URL),URL,adapters=api,phase='prefill',prepare_context=ctx)
+    assert error.value.code=='ADAPTER_SCHEMA_RECEIPT' and ctx==before and len(commands)==1
+    assert len(json.loads(log.read_text()) if log.exists() else [])==(1 if ctx.get('live') else 0)
+
+
+def test_no_shortcode_cannot_report_a_successful_prepared_schema(policy_source,tmp_path,public_runtime):
+    api,knowledge,_,log=installed(tmp_path,policy_source,[]);invoke=api.invoke
+    def forged(*args,**kwargs):
+        result=invoke(*args,**kwargs);data=result['result']['data']
+        data['prepare']['ctx']['api_fields']=[];data.update(status='available',fields=[])
+        return result
+    api.invoke=forged
+    with pytest.raises(Refused) as error:
+        ApplicationSchema(knowledge,dict(id='job',url=''),'',adapters=api,phase='prefill',prepare_context={'live':True})
+    assert error.value.code=='ADAPTER_SCHEMA_RECEIPT' and not log.exists()
+
+
+def test_prepare_metadata_is_closed_workable_only_and_requires_prefill(policy_source):
+    rendered=render_site_reads(policy_source,'workable');schema=rendered['schema_resolver']['context_schema']
+    packet=schema['properties']['prepare']
+    assert schema['additionalProperties'] is False and packet['additionalProperties'] is False
+    assert packet['required']==['version','ctx'] and set(packet['properties'])=={'version','ctx'}
+    assert packet['properties']['version']=={'type':'integer','const':1}
+    assert packet['properties']['ctx']['type']=='object' and packet['properties']['ctx']['additionalProperties'] is True
+    assert schema['allOf']==[{'if':{'required':['prepare']},'then':{'required':['phase'],'properties':{'phase':{'const':'prefill'}}}}]
+    assert 'prepare' not in _CONTEXT_SCHEMA['properties']
+    for site in ['greenhouse','ashby']:
+        assert render_site_reads(policy_source,site)['schema_resolver']['context_schema']==_CONTEXT_SCHEMA
+    path=policy_source.root/'apply_workable.py';tree=ast.parse(path.read_text())
+    node=next(node for node in tree.body if isinstance(node,ast.FunctionDef) and node.name=='prepare')
+    node.body=[ast.Return(value=ast.Constant(value=None))]
+    path.write_text(ast.unparse(tree)+'\n')
+    drifted=render_site_reads(Source(policy_source.root),'workable')
+    assert 'policy' not in drifted['schema_resolver']
+    assert drifted['schema_resolver']['context_schema']==_CONTEXT_SCHEMA
 
 
 @pytest.mark.parametrize('bad',[{'live':float('inf')},{'x':2**60},{'x':{3:'native-key'}},{'x':(1,2)}])

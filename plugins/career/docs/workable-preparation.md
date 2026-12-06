@@ -84,6 +84,13 @@ cannot reuse an older capture. Ordinary calls have no preparation binding and
 keep their existing identity. Preparation cannot be supplied implicitly through
 resolver input defaults.
 
+The consumer derives the expected assignment branch from the original context;
+returned assignment labels cannot exempt supplied fields from comparison. The
+post-context, normalized definition, availability, read count, provenance and
+required ID set must agree. Only the recognized Workable descriptor advertises
+the closed preparation packet, conditional on `phase: "prefill"`; other schema
+descriptors retain their existing input schema.
+
 The existing consumer alone binds definition requirements to actual native
 names, retains native requiredness/locators/options, and checks coverage and
 verified values. Its unavailable and `require_coverage` behavior is unchanged.

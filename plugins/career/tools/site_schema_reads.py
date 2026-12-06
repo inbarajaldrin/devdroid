@@ -360,6 +360,19 @@ def render_site_reads(source, site):
         policy['prefill'] = dict(policy['prefill'], url='current', fallback='record')
     if policy is not None:
         output['schema_resolver']['policy'] = json.loads(json.dumps(policy))
+        if site == 'workable':
+            context_schema=copy.deepcopy(_CONTEXT_SCHEMA)
+            prepared_row={'type':'object','required':['id','required'],'additionalProperties':True,
+                'properties':{'id':{'type':'string','minLength':1},'required':{'type':'boolean'},
+                    'label':{'type':'string'},'options':{'type':'array','items':{'type':'string'}},'type':{'type':['string','null']}}}
+            prepared_ctx={'type':'object','additionalProperties':True,
+                'description':'Preserved finite-JSON context; supplied api_fields require normalized rows with unique string IDs.',
+                'properties':{'live':{},'api_fields':{'oneOf':[{'type':'null'},{'type':'array','items':prepared_row}]}}}
+            context_schema['properties']['prepare']={'type':'object','required':['version','ctx'],'additionalProperties':False,
+                'description':'Explicit DATA preparation only; no native readiness, completeness or authority.',
+                'properties':{'version':{'type':'integer','const':1},'ctx':prepared_ctx}}
+            context_schema['allOf']=[{'if':{'required':['prepare']},'then':{'required':['phase'],'properties':{'phase':{'const':'prefill'}}}}]
+            output['schema_resolver']['context_schema']=context_schema
     board_nodes=_board_closure(source.module('apply')['tree'],root=source.root) if site=='greenhouse' else None
     values = {}
     for (module, name), node in nodes.items():
