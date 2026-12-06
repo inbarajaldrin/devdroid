@@ -11,6 +11,18 @@ DONE = {'filled', 'submitted'}
 RESTORE = {'NO_ACTIVE_FORM', 'TAB_MISSING', 'SESSION_LOST', 'BRIDGE_NOT_RUNNING'}
 
 
+def execute_followup(root, request_id):
+    """Route an already issued Followups request to its closed executor."""
+    from followups import Followups
+    followups = Followups(root)
+    request = followups.status(request_id)
+    plan = followups.plan(request['plan_id'])
+    if plan['action'] in ('fill-assessment','submit-assessment'):
+        from work_request_store import route_native_request
+        return execute(root,route_native_request(root,request_id))
+    return followups.execute(request_id)
+
+
 def _attempted(root, record):
     intent = read_json(application_dir(root, record) / 'submit-intent.json', {})
     return bool((record.get('submission') or {}).get('attempted_at') or intent.get('attempted_at')

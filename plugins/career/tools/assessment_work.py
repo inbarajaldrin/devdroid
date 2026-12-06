@@ -126,14 +126,28 @@ class AssessmentWork:
         handle = 'assessment-' + self.owner.record['binding_digest'][:48]
         path = self.browser._path(handle)
         if path.exists():
-            self.browser.bind_assessment(self.target_id, handle)
+            self.bind_existing()
         else:
             self.browser.open_assessment(self.target_id, handle)
+
+    def bind_existing(self):
+        """Reattach recorded evidence without creating or navigating a browser."""
+        handle = 'assessment-' + self.owner.record['binding_digest'][:48]
+        self.browser.bind_assessment(self.target_id, handle)
 
     def observe(self, pid):
         require(pid == self.target_id, 'ASSESSMENT_ID')
         self.attach()
         return self.browser.observe()
+
+    def task_context(self):
+        """Read the current source-defined answer contract, without readiness authority."""
+        self.owner.check(self.browser)
+        page = self.browser.read()
+        definition, source = self.owner.definition(page)
+        self.owner.check(self.browser)
+        return dict(step_id=page['step']['id'], definition=definition,
+                    reasoning_fields=deepcopy(source.get('reasoning_fields', {}).get(page['step']['id'], [])))
 
     def _question(self, field, step):
         import questions
@@ -175,6 +189,11 @@ class AssessmentWork:
         from work_request_store import _native_id
         selected, raw = _native_id(request_id)
         require(selected == action, 'CURRENT_REQUEST_REQUIRED')
+        if action == 'submit' and self.browser.state is None:
+            # Validate local person/source/snapshot authority before attaching
+            # the recorded tab; a final request cannot create a replacement.
+            NativeAssessments(self.root).pending(raw, self.target_id, action=action)
+            self.bind_existing()
         self.native.pending(raw, self.target_id, action=action)
         self.attach()
         if action == 'submit':

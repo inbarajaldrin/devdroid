@@ -256,7 +256,11 @@ def main(argv=None, *, action_dispatcher=None):
                       'preview-reply': 'preview_reply', 'preview-calendar': 'preview_calendar',
                       'create-calendar': 'create_calendar', 'assessment-request': 'assessment_request',
                       'record-assessment':'record_assessment'}.get(operation, operation)
-            result = getattr(followup, method)(**args)
+            if operation == 'execute':
+                from work_requests import execute_followup
+                result=execute_followup(root,args['request_id'])
+            else:
+                result = getattr(followup, method)(**args)
         except (OSError, ValueError, TypeError) as error:
             raise Refused('FOLLOWUP_INPUT', 'Supply the documented followup arguments and a readable JSON input file.') from error
         print(json.dumps(result, indent=2, ensure_ascii=False))

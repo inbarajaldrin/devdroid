@@ -825,8 +825,11 @@ class Handler(BaseHTTPRequestHandler):
                 if len(parts) == 4 and parts[1] == 'requests' and parts[3] in ('execute', 'cancel'):
                     if body:
                         return self._error(400, 'This action accepts only the named request ID.')
-                    result = (followup.execute(parts[2]) if parts[3] == 'execute' else
-                              followup.cancel(parts[2], by=by))
+                    if parts[3]=='execute':
+                        from work_requests import execute_followup
+                        result=execute_followup(self.files_root,parts[2])
+                    else:
+                        result=followup.cancel(parts[2], by=by)
                 elif len(parts) == 2:
                     method = {'read': 'read_message', 'record': 'record_message', 'draft': 'draft_reply',
                               'preview-reply': 'preview_reply', 'preview-calendar': 'preview_calendar',

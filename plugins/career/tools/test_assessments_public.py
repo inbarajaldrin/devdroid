@@ -57,9 +57,9 @@ def test_authenticated_bind_preview_person_request_stays_in_the_same_followups_j
     assert check(http_api,'GET',mount+'/followups/assessments/'+aid)==assistance
     assert bytes_under(app.root)==before
     assert not (app.root/'data/postings').exists() and not (app.root/'.private/current-requests').exists()
-    # This component entrance cannot fall through to Google's executor.
-    status,error=http_api('POST',mount+'/followups/requests/'+request['id']+'/execute',{})
-    assert status==409 and error['code']=='ASSESSMENT_NATIVE_EXECUTOR_REQUIRED'
+    # The ledger component cannot fall through to Google's executor.
+    with pytest.raises(Refused) as error:app.execute(request['id'])
+    assert error.value.code=='ASSESSMENT_NATIVE_EXECUTOR_REQUIRED'
     assert app.status(request['id'])==request
 
 

@@ -186,6 +186,9 @@ class CompanyWork:
                 or work.get('state') != attempt['state']):
             raise Refused('COMPANY_RESULT_UNVERIFIED', 'The actual engine receipt is incomplete.')
         workflow = workflow if workflow is not None else self.owner(scope)
+        if (work['state'] == 'filled' and self.requests.kind(scope['current_request_id']) == 'assessment'
+                and workflow.browser.state is None):
+            workflow.bind_existing()
         if work['state'] == 'filled' and attempt.get('snapshot') != self.requests.snapshot(workflow, scope['application_id']):
             raise Refused('COMPANY_RESULT_STALE', 'The filled application changed before the agent finished.')
         if work['state'] == 'submitted':
@@ -230,9 +233,20 @@ class CompanyWork:
         with locked(self._attempt(dispatch_id, 'initial').parent, blocking=False):
             scope, workflow = self._tool_scope(dispatch_id)
             page = workflow.observe(scope['application_id'])
+            result = dict(scope=scope, observation=page)
+            if self.requests.kind(scope['current_request_id']) == 'assessment':
+                try:
+                    result['assessment_task'] = workflow.task_context()
+                except Refused as error:
+                    if error.code not in ('ASSESSMENT_COVERAGE_REQUIRED','FORM_UNREADABLE'):
+                        raise
+                    result['assessment_task_error'] = {'code':error.code}
+                # Keep native facts authoritative, including credentials which
+                # appeared while the source-defined task metadata was read.
+                result['observation'] = workflow.observe(scope['application_id'])
             if self._tool_scope(dispatch_id)[0] != scope:
                 raise Refused('COMPANY_SCOPE', 'The company scope changed during observation.')
-            return dict(scope=scope, observation=page)
+            return result
 
     def _learning_meta(self, scope, workflow):
         if self.requests.kind(scope['current_request_id']) != 'application':

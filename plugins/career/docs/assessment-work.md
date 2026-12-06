@@ -67,6 +67,14 @@ the same native writer, sign-in grants, `native_final` capability and
 can register another BrowserOwner. Local observation records are evidence, not
 permission.
 
+The public observation adds a separate `assessment_task` DATA object with the
+source-defined step ID, definition identity and reasoning field names. It keeps
+the native observation unchanged. Use that source step ID in the engine answer
+payload, never the neutral reader's pathname/heading ID. Unsupported coverage
+can return a sanitized task error alongside native facts. Private lease, source,
+current request and credential failures still refuse the whole observation;
+credentials are checked again after the task read.
+
 Fill records actual observed current-page fields and readback through
 `NativeAssessments.record_fill`. Finishing verifies the fresh actual snapshot
 before projecting Followups completion and closing durable admission. A failed
@@ -108,8 +116,10 @@ reader, writer and final guard against a disposable TLS loopback fixture. The
 synthetic task definition is actual DOM metadata; it is not employer source
 capture. The test replaces only external Ask/sign-in/OpenCLI process boundaries,
 uses no accounts/services and authorizes one local fixture Submit only after a
-fresh exact person final request. Public CLI/HTTP assessment entrances are owned
-by their callers and are not implemented in these modules.
+fresh exact person final request. The [public entrances](assessments-public.md)
+route issued requests through that same default broker. Their native journey
+also exercises separate tool invocations: fill verification and final execution
+bind only the saved private assessment lease, with no replacement-tab fallback.
 
 Run the isolated checks from the repository root (use a Python environment outside
 the real Career home):

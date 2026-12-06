@@ -44,9 +44,28 @@ body parsing and owner construction. Preview and GET do not launch a browser,
 model, queue, mail service or native action. Unknown input fields, caller rows and
 `complete` flags are refused.
 
-The Google Followups executor refuses native assessment actions. These binding
-and request protocol tests do not establish the company broker's native browser
-execution. That execution must use the typed assessment request adapter, existing
-company queue and guarded browser. A final request always follows an actual
-captured fill and previews its exact answers; the initial help request does not
-authorize final submission.
+Execute an issued request with `career.py --home WORKSPACE followups execute
+RAW_REQUEST_ID` or authenticated `POST /followups/requests/RAW_REQUEST_ID/execute`
+with `{}`. Both use the same closed router. Native fill/final requests go through
+the company queue, durable admission and persistent company agent. Mail and
+calendar retain their Followups executor. The ledger component alone refuses
+native execution; it cannot fall through to Google.
+
+The agent uses `company-work ... --operation observe` to read native page facts.
+For assessments, the result also supplies `assessment_task` containing the actual
+source-defined `step_id`, definition identity and `reasoning_fields`. The neutral
+page's pathname/heading ID is not an answer step ID. Unsupported coverage returns
+only a typed `assessment_task_error`; ownership, source and credential failures
+refuse the read. Task metadata grants no action or completion authority.
+
+A final request always follows an actual captured fill and previews its exact
+answers; the initial help request does not authorize final submission. Separate
+tool invocations reattach the recorded assessment lease for fill verification
+and final execution. A missing lease never creates a replacement tab.
+
+`test_assessment_public_journey.py` exercises the default broker through these
+CLI/HTTP entrances with a disposable source-declared one-page reasoning fixture.
+Its external Ask and browser process boundaries are fixtures; the queue, owners,
+reader, native writer, person request and final guard are real. This establishes
+the bounded local journey, not general assessment-provider, file or multipage
+support. Run native cases serially with a reserved disposable Chrome slot.
