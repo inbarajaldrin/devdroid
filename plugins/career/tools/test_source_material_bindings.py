@@ -219,10 +219,14 @@ def test_deleted_opaque_backup_entry_never_manufactures_absence(imported,monkeyp
         return inventory(root)
     monkeypatch.setattr(migration,'inventory',with_link)
     f=imported();proposal=B.preview(f['root'],f['plan'],**f['args'])
-    assert proposal['pending']==[dict(code='SOURCE_MATERIAL_NEGATIVE_COVERAGE_HELD',source='opaque-alias.pdf',
-        kind='symlink',reason='The source index cannot represent this opaque original identity; copied-source negative coverage is withheld.')]
+    assert not proposal['pending']
     binding=json.loads(proposal['artifacts'][proposal['proposed_binding']['path']])
-    assert binding['negative_capabilities']==[]
+    index=json.loads(proposal['artifacts'][binding['source_index']['path']])
+    assert set(index)=={'version','root_namespace','files','directories','opaque'} and index['version']==2
+    opaque=next(row for row in f['plan']['files'] if row['path']=='opaque-alias.pdf')
+    assert index['opaque']=={'opaque-alias.pdf':{k:opaque[k] for k in ('kind','target','mode')}}
+    assert binding['negative_capabilities']==[dict(id='copied-source',virtual_prefix=str(f['source']),
+        source_prefix='',logical_prefix=f['backup'])]
     proof=json.loads(next(text for path,text in proposal['artifacts'].items() if path.endswith('material-binding-evidence.json')))
     assert proof['opaque_entries']==[next(row for row in f['plan']['files'] if row['path']=='opaque-alias.pdf')]
     owner=publish(f,proposal);inputs={'resume_arg':str(f['source']/'opaque-alias.pdf')}
@@ -230,9 +234,34 @@ def test_deleted_opaque_backup_entry_never_manufactures_absence(imported,monkeyp
     (f['root']/f['backup']/'opaque-alias.pdf').unlink()
     with pytest.raises(Refused) as error:owner.select({'id':'probe'},'resume',inputs)
     assert error.value.code=='SOURCE_MATERIAL_SCOPE'
+    missing=owner.select({'id':'probe'},'resume',{'resume_arg':str(f['source']/'actually-absent.pdf')})
+    assert missing.evidence['result']['status']=='unavailable'
     assert (f['source']/'opaque-alias.pdf').is_symlink()
     # Known regular mapped origins remain usable; no new identity is invented.
     assert owner.select({'id':'default'},'resume',{}).read_verified()==b'synthetic chosen CV bytes'
+
+
+def test_native_opaque_index_preserves_prefix_and_other_negative_observations(imported,monkeypatch):
+    inventory=migration.inventory;created=[]
+    def with_link(root):
+        root=Path(root)
+        if root.name=='harness' and not created:
+            (root/'opaque-alias.pdf').symlink_to('resume/Aldrin Inbaraj - CV (2-page).pdf')
+            created.append(True)
+        return inventory(root)
+    monkeypatch.setattr(migration,'inventory',with_link)
+    f=imported(layout='career',reference='absolute')
+    proposal=B.preview(f['root'],f['plan'],**f['args'])
+    binding=json.loads(proposal['artifacts'][proposal['proposed_binding']['path']])
+    index=json.loads(proposal['artifacts'][binding['source_index']['path']])
+    assert index['version']==2 and set(index['opaque'])=={'harness/opaque-alias.pdf'}
+    owner=publish(f,proposal)
+    (f['root']/f['backup']/'opaque-alias.pdf').unlink()
+    with pytest.raises(Refused):
+        owner.select({'id':'probe'},'resume',{'resume_arg':str(f['source']/'opaque-alias.pdf')})
+    missing=owner.select({'id':'probe'},'resume',{'resume_arg':str(f['source']/'actually-absent.pdf')})
+    assert missing.evidence['result']['status']=='unavailable'
+    assert owner.select(read_json(f['root']/'data/postings/posting.json'),'resume',{}).read_verified()==f['chosen'].read_bytes()
 
 
 def test_opaque_entry_inside_active_mapping_is_refused_before_mount_admission(imported,monkeypatch):

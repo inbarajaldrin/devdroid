@@ -65,6 +65,8 @@ def _plan(plan):
         _fail('Original inventory paths must be distinct.')
     for row in rows:
         _relative(row['path'])
+        if row['kind'] not in ('file', 'directory', 'symlink'):
+            _fail('The source index cannot represent this original entry kind.')
     for mapping in plan['mappings']:
         _relative(mapping['source']); _relative(mapping['target'])
     # This is the importer's collision rule, including overlapping destinations.
@@ -202,11 +204,12 @@ def preview(home, plan, *, copy_observation, source_module, policy, readset, rec
     roots = _roots(plan, source_module)
     career = roots['career']['namespace']
     prefix = '' if plan['layout'] == 'harness' else PurePosixPath(plan['source']).name+'/'
-    index = dict(version=1, root_namespace=career, files={}, directories=[''])
+    index = dict(version=2, root_namespace=career, files={}, directories=[''], opaque={})
     for path, row in known.items():
         name = prefix+path
         if row['kind'] == 'file':index['files'][name] = {k:row[k] for k in ('sha256', 'size')}
         elif row['kind'] == 'directory':index['directories'].append(name)
+        elif row['kind'] == 'symlink':index['opaque'][name] = {k:row[k] for k in ('kind', 'target', 'mode')}
     if prefix:index['directories'].append(prefix.rstrip('/'))
     index['directories'] = sorted(set(index['directories']))
     mounts = []
@@ -230,10 +233,7 @@ def preview(home, plan, *, copy_observation, source_module, policy, readset, rec
             imported={k:row[k] for k in ('sha256', 'size')}))
     virtuals = {row['virtual_path']:row for row in origins}
     opaque = [copy.deepcopy(row) for row in known.values() if row['kind'] not in ('file', 'directory')]
-    links, evidence = [], []
-    pending = [dict(code='SOURCE_MATERIAL_NEGATIVE_COVERAGE_HELD', source=row['path'], kind=row['kind'],
-        reason='The source index cannot represent this opaque original identity; copied-source negative coverage is withheld.')
-        for row in opaque]
+    links, evidence, pending = [], [], []
     posting_ids, source_records = set(), set()
     for reference in records:
         if not isinstance(reference, dict) or set(reference) != {'source', 'active'}:
@@ -287,7 +287,7 @@ def preview(home, plan, *, copy_observation, source_module, policy, readset, rec
     binding = dict(version=1, id=identity,
         provenance=dict(kind='reviewed-import', plan_digest=plan['digest'], source_index_digest=_sha(index_raw)),
         source_index=dict(path=index_path, sha256=_sha(index_raw)), roots=roots, mounts=mounts,
-        origins=origins, record_links=links, negative_capabilities=[] if opaque else [dict(id='copied-source',
+        origins=origins, record_links=links, negative_capabilities=[dict(id='copied-source',
             virtual_prefix=plan['source'], source_prefix=prefix.rstrip('/'), logical_prefix=backup)])
     binding = validate_binding(binding, index)
     binding_path = '.private/material-source-bindings/'+identity+'.json'

@@ -74,15 +74,19 @@ does not prove anything about siblings outside the copy. Negative lookup
 coverage is limited to the copied source namespace and its private backup.
 Original CWD and HOME remain explicit unbound labels, with no host defaults.
 
-The shared index represents files and directories, not opaque symlink identities.
-If any such original entry exists, the builder withholds the copied-source
-negative capability entirely and reports `SOURCE_MATERIAL_NEGATIVE_COVERAGE_HELD`.
-The private evidence retains every opaque inventory row, including its literal
-link target; it does not traverse that target. Deleting an opaque backup entry
-therefore cannot turn it into verified absence. Regular admitted origins remain
-usable. An opaque entry inside an active mapping is a typed refusal before mount
-admission, consistent with importer preflight, so a positive mount cannot conceal
-the same missing-identity problem.
+The builder emits source index version 2 with exactly `version`, `root_namespace`,
+`files`, `directories` and `opaque`. Each opaque entry retains its original
+relative identity and `{kind: 'symlink', target: RAW_LITERAL, mode: INTEGER}`
+from `plan.files`; native entries include the source-directory prefix. Targets
+are not traversed. The shared host guards these identities before positive or
+negative lookup, even after a backup link is deleted. Raw parent traversals,
+possible case/Unicode aliases and globs overlapping opaque identities hold.
+The copied-source negative capability remains available for unrelated exact
+negative queries; an opaque entry does not disable all negative coverage.
+The private evidence also retains every opaque inventory row. An opaque entry
+inside an active mapping is a typed refusal before mount admission, consistent
+with importer preflight. Unknown original entry kinds are a typed refusal.
+The host continues to accept existing exact version-1 indexes.
 
 The complete raw source inventory supplies initial hashes and directory
 identities. Reviewed mappings supply active destinations forward through the
