@@ -50,7 +50,7 @@ def resolver_descriptor(directory,descriptor,*,kind=None,reader=None):
             any(not isinstance(arg,str) or '\0' in arg for arg in descriptor['arguments'])):
         raise Refused('ADAPTER_RESOLVER_FORMAT','Data resolvers require a supported explicit version and argument list.')
     if descriptor['version']==2 and (kind!='field_resolver' or descriptor['arguments']!=['--helper','resolve-field-policy'] or
-            set(descriptor)-{'version','enabled','arguments','company','files','context_schema','context_defaults','coverage'}):
+            set(descriptor)-{'version','enabled','arguments','company','files','context_schema','context_defaults','coverage','choice_resolver'}):
         raise Refused('ADAPTER_RESOLVER_FORMAT','Version 2 is the closed field-policy DATA resolver opt-in.')
     if not descriptor.get('enabled',True):return None
     defaults=descriptor.get('context_defaults',{})

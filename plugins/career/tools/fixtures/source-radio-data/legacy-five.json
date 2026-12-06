@@ -1,0 +1,308 @@
+{
+  "bamboohr": {
+    "rendered_sha256": "4b85e1dd6d45c35304dcf689e17531ffe9e28d4cc0c3160d710e1e1b562b5cfb",
+    "files": {
+      "bound-answers.py": "d6c42fce62113202ac29f1fbb4b45187fbd9783f7a794f4bcef519085b6b09e8",
+      "bound-answers.js": "01b3fce42e5b0538628dd1420484869cbcb5907d6b2ec1f61ed02793014fa5f2"
+    },
+    "field_resolver": {
+      "version": 1,
+      "enabled": true,
+      "company": "answer-bindings",
+      "arguments": [
+        "--helper",
+        "resolve-field"
+      ],
+      "context_schema": {
+        "version": 1,
+        "authority": "data-only; never browser identity, grants or submission authority",
+        "required": [
+          "profile"
+        ],
+        "properties": {
+          "profile": "object",
+          "answers": "object",
+          "reuse_answers": "array",
+          "fields": "array",
+          "state": "object",
+          "rules": "array",
+          "company": "string or null",
+          "posting_text": "string",
+          "found_on": "string or null",
+          "material": "object",
+          "step_fields": "array of actual observed source fields retaining fid, label, value, widget, required, pos and refs",
+          "step_labels": "array of actual current step label strings",
+          "channel": "explicit observed UI channel string or null"
+        },
+        "branch_required": "Missing inputs are refused when their original resolver branch needs them; pass explicit empty objects/lists for known absence."
+      },
+      "coverage": {
+        "version": 1,
+        "arguments": [
+          "--helper",
+          "claims-field"
+        ],
+        "context_schema": {
+          "version": 1,
+          "required": [
+            "fields",
+            "step_fields"
+          ],
+          "authority": "Current observation data only; no answer computation, browser or submission authority.",
+          "properties": {
+            "fields": "complete current native field inventory with exact selectors and observed IDs",
+            "step_fields": "present current source observation array; [] means observed no source fields",
+            "state": "optional observed state"
+          }
+        }
+      }
+    }
+  },
+  "smartrecruiters": {
+    "rendered_sha256": "1a8d1ce56eac9060acc8dbeb38e27ee637159e57a36f1b018bf593a876f968ac",
+    "files": {
+      "bound-answers.py": "d7e8bd1ba8bf2bb4db5d48d072aaa7ad6e68696ff946f35c3e76c561594b14a7",
+      "bound-answers.js": "15802bee06ed336b61fb1ae4f967051b758febb6134a4584a3a3c05bb77dc0a4"
+    },
+    "field_resolver": {
+      "version": 1,
+      "enabled": true,
+      "company": "answer-bindings",
+      "arguments": [
+        "--helper",
+        "resolve-field"
+      ],
+      "context_schema": {
+        "version": 1,
+        "authority": "data-only; never browser identity, grants or submission authority",
+        "required": [
+          "profile"
+        ],
+        "properties": {
+          "profile": "object",
+          "answers": "object",
+          "reuse_answers": "array",
+          "fields": "array",
+          "state": "object",
+          "rules": "array",
+          "company": "string or null",
+          "posting_text": "string",
+          "found_on": "string or null",
+          "material": "object",
+          "step_fields": "array of actual observed source fields retaining fid, label, value, widget, required, pos and refs",
+          "step_labels": "array of actual current step label strings",
+          "channel": "explicit observed UI channel string or null"
+        },
+        "branch_required": "Missing inputs are refused when their original resolver branch needs them; pass explicit empty objects/lists for known absence."
+      },
+      "coverage": {
+        "version": 1,
+        "arguments": [
+          "--helper",
+          "claims-field"
+        ],
+        "context_schema": {
+          "version": 1,
+          "required": [
+            "fields",
+            "step_fields"
+          ],
+          "authority": "Current observation data only; no answer computation, browser or submission authority.",
+          "properties": {
+            "fields": "complete current native field inventory with exact selectors and observed IDs",
+            "step_fields": "present current source observation array; [] means observed no source fields",
+            "state": "optional observed state"
+          }
+        }
+      }
+    }
+  },
+  "workday": {
+    "rendered_sha256": "daeb4367ea0160cf86f0e74eb0be1a5f669444058fb55cc7ebe16408a6c2f2c3",
+    "files": {
+      "bound-answers.py": "33aead6313fbd557177f6413dc05d032087595091022160852b3d0c7db9ce657",
+      "bound-answers.js": "bedb08fc89038fa4500c7a28e3d76810da0eb4f1b45a1eb668b457c0df0c377c"
+    },
+    "field_resolver": {
+      "version": 1,
+      "enabled": true,
+      "company": "answer-bindings",
+      "arguments": [
+        "--helper",
+        "resolve-field"
+      ],
+      "context_schema": {
+        "version": 1,
+        "authority": "data-only; never browser identity, grants or submission authority",
+        "required": [
+          "profile"
+        ],
+        "properties": {
+          "profile": "object",
+          "answers": "object",
+          "reuse_answers": "array",
+          "fields": "array",
+          "state": "object",
+          "rules": "array",
+          "company": "string or null",
+          "posting_text": "string",
+          "found_on": "string or null",
+          "material": "object",
+          "step_fields": "array of actual observed source fields retaining fid, label, value, widget, required, pos and refs",
+          "step_labels": "array of actual current step label strings",
+          "channel": "explicit observed UI channel string or null"
+        },
+        "branch_required": "Missing inputs are refused when their original resolver branch needs them; pass explicit empty objects/lists for known absence."
+      },
+      "coverage": {
+        "version": 1,
+        "arguments": [
+          "--helper",
+          "claims-field"
+        ],
+        "context_schema": {
+          "version": 1,
+          "required": [
+            "fields",
+            "step_fields"
+          ],
+          "authority": "Current observation data only; no answer computation, browser or submission authority.",
+          "properties": {
+            "fields": "complete current native field inventory with exact selectors and observed IDs",
+            "step_fields": "present current source observation array; [] means observed no source fields",
+            "state": "optional observed state"
+          }
+        }
+      }
+    }
+  },
+  "linkedin": {
+    "rendered_sha256": "d0cc595ff3d4f9d5844269cdce0bb8be5d13156d67694c37ea5007cd3ead01d4",
+    "files": {
+      "bound-answers.py": "9731be792eea96dc874c62b22d853bac39b733ada3df550fbd17f3e2211a2309",
+      "bound-answers.js": "a55c8f7c2fd7af4725bd434ffd0b044921b140dc91076291bed57bd253fcc4c1",
+      "BOUND_ANSWERS.md": "4cfa4feeb3a8ec48d022105fa2d1f9253e5b10229f23e2f92c6b6d2ca78d60b6"
+    },
+    "field_resolver": {
+      "version": 1,
+      "enabled": true,
+      "company": "answer-bindings",
+      "arguments": [
+        "--helper",
+        "resolve-field"
+      ],
+      "context_schema": {
+        "version": 1,
+        "authority": "data-only; never browser identity, grants or submission authority",
+        "required": [
+          "profile"
+        ],
+        "properties": {
+          "profile": "object",
+          "answers": "object",
+          "reuse_answers": "array",
+          "fields": "array",
+          "state": "object",
+          "rules": "array",
+          "company": "string or null",
+          "posting_text": "string",
+          "found_on": "string or null",
+          "material": "object",
+          "step_fields": "array of actual observed source fields retaining fid, label, value, widget, required, pos and refs",
+          "step_labels": "array of actual current step label strings",
+          "channel": "explicit observed UI channel string or null"
+        },
+        "branch_required": "Missing inputs are refused when their original resolver branch needs them; pass explicit empty objects/lists for known absence."
+      },
+      "coverage": {
+        "version": 1,
+        "arguments": [
+          "--helper",
+          "claims-field"
+        ],
+        "context_schema": {
+          "version": 1,
+          "required": [
+            "fields",
+            "step_fields"
+          ],
+          "authority": "Current observation data only; no answer computation, browser or submission authority.",
+          "properties": {
+            "fields": "complete current native field inventory with exact selectors and observed IDs",
+            "step_fields": "present current source observation array; [] means observed no source fields",
+            "state": "optional observed state"
+          }
+        }
+      },
+      "context_defaults": {
+        "channel": "linkedin"
+      },
+      "context_defaults_evidence": {
+        "source": "apply_linkedin.py",
+        "symbol": "run",
+        "subset": "UI channel literal only",
+        "source_sha256": "afa96ec4fb424e6aeaf0f4529f665be891a9c9e23173e6d1cefd212b6ce3a88a"
+      }
+    }
+  },
+  "workday-policy": {
+    "rendered_sha256": "b190e31e4113c719c0c51677b1edb8cd3347c6024ee334d6e6776e1754744006",
+    "files": {
+      "bound-answers.py": "03b7ad69191dc7250fa560e5a02811f8f2ae58f412710ecf52b3b1b624b3c528",
+      "bound-answers.js": "bedb08fc89038fa4500c7a28e3d76810da0eb4f1b45a1eb668b457c0df0c377c",
+      "WRITE_POLICY.md": "e750a8738c23d7887781495da571aacafd7bf537aaa35056f60e06e1cfd41ca6"
+    },
+    "field_resolver": {
+      "version": 1,
+      "enabled": true,
+      "company": "answer-bindings",
+      "arguments": [
+        "--helper",
+        "resolve-field"
+      ],
+      "context_schema": {
+        "version": 1,
+        "authority": "data-only; never browser identity, grants or submission authority",
+        "required": [
+          "profile"
+        ],
+        "properties": {
+          "profile": "object",
+          "answers": "object",
+          "reuse_answers": "array",
+          "fields": "array",
+          "state": "object",
+          "rules": "array",
+          "company": "string or null",
+          "posting_text": "string",
+          "found_on": "string or null",
+          "material": "object",
+          "step_fields": "array of actual observed source fields retaining fid, label, value, widget, required, pos and refs",
+          "step_labels": "array of actual current step label strings",
+          "channel": "explicit observed UI channel string or null"
+        },
+        "branch_required": "Missing inputs are refused when their original resolver branch needs them; pass explicit empty objects/lists for known absence."
+      },
+      "coverage": {
+        "version": 1,
+        "arguments": [
+          "--helper",
+          "claims-field"
+        ],
+        "context_schema": {
+          "version": 1,
+          "required": [
+            "fields",
+            "step_fields"
+          ],
+          "authority": "Current observation data only; no answer computation, browser or submission authority.",
+          "properties": {
+            "fields": "complete current native field inventory with exact selectors and observed IDs",
+            "step_fields": "present current source observation array; [] means observed no source fields",
+            "state": "optional observed state"
+          }
+        }
+      }
+    }
+  }
+}

@@ -92,6 +92,17 @@ def _write_policy_binding(source):
         return None
     return evidence
 
+
+def _radio_binding(source, modules):
+    admitted = modules | {'apply_workday', 'workday_page', 'apply'}
+    if not admitted <= _INFORMATION_POLICY_MODULES.keys():
+        return None
+    evidence = _module_binding(source, {name:_INFORMATION_POLICY_MODULES[name] for name in sorted(admitted)})
+    if evidence and any(item['source_module_sha256'] != hashlib.sha256(
+            source.module(item['source'].removesuffix('.py'))['text'].encode()).hexdigest() for item in evidence):
+        return None
+    return evidence
+
 CONTEXT_SOURCE = '''
 SNAPSHOT = {}
 def required(name, kind):
@@ -176,6 +187,116 @@ def resolve_write_policy(snapshot, arguments):
         raise ContextError('Source write-policy prediction must be finite JSON data')
     return result
 '''
+
+
+RADIO_RUNNER = '''
+def _radio_anchors(field):
+    options, mapping = field.get('options'), field.get('option_selectors')
+    if (field.get('write') != {'command':'check','option':True} or
+            type(field.get('write',{}).get('option')) is not bool or field.get('compare') != {'mode':'exact'} or
+            type(field.get('required')) is not bool or not isinstance(field.get('value'),str) or
+            not isinstance(field.get('native_name'),str) or not field['native_name'].strip() or
+            not _locator(field.get('form')) or not isinstance(options,list) or not options or
+            any(not isinstance(text,str) or not text.strip() for text in options) or len(set(options)) != len(options) or
+            not isinstance(mapping,dict) or list(mapping) != options):
+        raise ContextError('Radio observations need their complete ordered native options and exact check contract')
+    locators = list(mapping.values())
+    if (any(not _locator(locator) for locator in locators) or
+            any(_same_locator(locator,other) for index,locator in enumerate(locators) for other in locators[:index]) or
+            sum(_same_locator(field.get('selector'),locator) for locator in locators) != 1 or
+            field['value'] not in ['',*options]):
+        raise ContextError('Radio options need distinct exact native locators and the observed group value')
+    return locators
+
+def _radio_contract(field,row):
+    allowed = {'key','aid','aidNth','visible','widget','value','options','refs','required','label'}
+    if (set(row) != allowed or type(row['key']) is not int or row['key'] < 0 or
+            not isinstance(row['aid'],str) or not row['aid'].strip() or type(row['aidNth']) is not int or row['aidNth'] != 0 or
+            row['visible'] is not True or row['widget'] != 'radio' or type(row['required']) is not bool or
+            not isinstance(row['label'],str) or not row['label'].strip() or row['refs'] != {} or
+            not isinstance(row['value'],str) or row['value'] != field['value'] or
+            not isinstance(row['options'],list) or len(row['options']) != len(field['options'])):
+        raise ContextError('The owned source row must retain its complete current radio observation')
+    checked = []
+    facts_keys = {'tag','type','role','in_form','aria','placeholder','text','value','title','alt','aid'}
+    for index,option in enumerate(row['options']):
+        if (not isinstance(option,dict) or set(option) != {'text','ref','checked'} or type(option['checked']) is not bool or
+                option['text'] != field['options'][index] or not isinstance(option['ref'],dict)):
+            raise ContextError('Source radio options must retain ordered labels, references and boolean checked facts')
+        ref = option['ref']
+        if set(ref)-{'sel','nth','facts','roots'} or not {'sel','nth','facts'} <= set(ref) or ref['nth'] is not None:
+            raise ContextError('Radio references need exact observed locators, never nth or identity hints')
+        facts = ref['facts']
+        if (not isinstance(facts,dict) or set(facts) != facts_keys or facts['tag'] != 'input' or facts['type'] != 'radio' or
+                facts['in_form'] is not True or not isinstance(facts['text'],str) or facts['value'] is not None or
+                any(facts[key] is not None and not isinstance(facts[key],str) for key in facts_keys-{'in_form','value'})):
+            raise ContextError('Radio source references must retain the complete native input facts')
+        if not _same_locator(_exact_ref(ref),field['option_selectors'][option['text']]):
+            raise ContextError('Each source option must own its same ordered native option locator')
+        if option['checked']:checked.append(option['text'])
+    if len(checked) > 1 or (checked[0] if checked else '') != field['value']:
+        raise ContextError('Source checked facts must match the single current native radio value')
+
+def _radio_result(field,source_field,spec,choose):
+    result = dict(version=1 if choose else 2,matched=True,
+                  write_policy=dict(version=1,spec=spec))
+    if choose:result['source_decision'] = spec
+    else:
+        result.update(meaning=spec.get('profile_key') or spec['key'],source=spec.get('source') or 'original site answer binding')
+        if field['type'] == 'radio' and source_field.get('widget') == 'radio':
+            result['choice'] = choice_data(dict(widget='radio'),spec)
+    if field['type'] != 'radio' or source_field.get('widget') != 'radio':
+        result['missing'] = 'Only the recognized radio choice DATA route is supported; no native operation is authorized'
+    elif spec.get('confirm') or spec.get('value') in (None,''):
+        result['missing'] = 'The source radio needs a confirmed nonempty fact'
+    else:
+        texts = field['options']
+        normalized = [BINDINGS['radio_norm'](text) for text in texts]
+        if len(set(normalized)) != len(normalized):
+            result['missing'] = 'Ambiguous normalized source labels remain outside this radio DATA subset'
+        else:
+            value,alternatives = BINDINGS['radio_candidates'](spec['value'],spec['alternatives'])
+            index = BINDINGS['radio_choose'](texts,value,alternatives)
+            if index is None:result['missing'] = 'No observed native radio option matches the preserved source candidates'
+            else:result['value'] = texts[index]
+    return result
+'''
+
+
+def _radio_runner(runner):
+    """Add only the opted-in radio contracts to the existing helper entrance."""
+    changes = [
+        ('def _native_anchors(field):','def _native_anchors(field, radio=False):'),
+        ('    anchors=[_native_anchors(item) for item in native]',
+         "    anchors=[_native_anchors(item, radio=SITE == 'workday' and BINDINGS.get('radio_choice_enabled') and field.get('type') == 'radio') for item in native]"),
+        ("    anchors.extend(option['selector'] for option in options if isinstance(option,dict) and 'selector' in option)",
+         "    anchors.extend(option['selector'] for option in options if isinstance(option,dict) and 'selector' in option)\n    if radio and field.get('type') == 'radio':\n        anchors.extend(_radio_anchors(field))"),
+        ('            candidates.append(row)',
+         "            if SITE == 'workday' and BINDINGS.get('radio_choice_enabled') and native[target_index].get('type') == 'radio':\n                _radio_contract(native[target_index],row)\n            candidates.append(row)"),
+        ('    source_field = _native_fid(snapshot,field)\n    if policy:',
+         "    source_field = _native_fid(snapshot,field)\n    radio = SITE == 'workday' and BINDINGS.get('radio_choice_enabled') and (choose or policy and field.get('type') == 'radio')\n    if policy or radio:"),
+        ("    if choose:\n        current = next(item for item in required('fields',list)",
+         "    if choose and not radio:\n        current = next(item for item in required('fields',list)"),
+        ("    if policy:\n        aid = source_field.get('aid')", "    if policy or radio:\n        aid = source_field.get('aid')"),
+        ('        if spec:\n            if policy:',
+         "        if radio and spec is None:\n            raise ContextError('No recognized information spec owns this source container AID')\n        if spec:\n            if policy or radio:"),
+        ('    if choose:\n        return resolve_choice(field, f, res, texts)',
+         '    if radio:\n        return _radio_result(field,source_field,policy_spec,choose)\n    if choose:\n        return resolve_choice(field, f, res, texts)'),
+        ("        if SITE != 'linkedin' or not BINDINGS['choice_enabled'] or set(arguments) != {'field'}:",
+         "        if not (SITE == 'linkedin' and BINDINGS['choice_enabled'] or SITE == 'workday' and BINDINGS.get('radio_choice_enabled')) or set(arguments) != {'field'}:"),
+    ]
+    for before,after in changes:
+        if runner.count(before) != 1:
+            raise Refused('ADAPTER_ANSWER_BINDING','The radio DATA hook needs its exact existing helper entrance.')
+        runner = runner.replace(before,after)
+    # Validate the whole JSON field, including option-map order, without changing v1 comparisons.
+    marker = "    if policy or radio:\n        if set(arguments) != {'field'}:"
+    runner = runner.replace(marker,
+        "    if radio:\n        try:json.dumps(snapshot,allow_nan=False)\n        except (TypeError,ValueError):raise ContextError('Radio context must be finite JSON data')\n        if not isinstance(field.get('type'),str) or type(field.get('required')) is not bool:\n            raise ContextError('Radio choice needs typed current native field facts')\n" + marker)
+    marker = "        if not equal or source_field is None:"
+    runner = runner.replace(marker,
+        "        if radio and field.get('type') == 'radio':\n            _radio_anchors(field)\n            equal = equal and list(field['option_selectors']) == list(current['option_selectors'])\n" + marker)
+    return RADIO_RUNNER + '\n' + runner
 
 
 class _Reads(ast.NodeTransformer):
@@ -722,7 +843,7 @@ if __name__ == '__main__':
 '''
 
 
-def _command(site, operations, *, write_policy=False):
+def _command(site, operations, *, write_policy=False, radio_choice=False):
     config = dict(site=site, name='bound-answers', browser=False, access='read',
         description='Resolve site answers using an explicit career data snapshot; grants no browser or submit authority.',
         args=[dict(name='operation', type='string', default=operations[0]), dict(name='helper', type='string'),
@@ -740,11 +861,17 @@ def _command(site, operations, *, write_policy=False):
         marker = 'if(input&&input.context&&input.arguments)'
         code = code.replace(marker,
             "if((args.helper||args.operation)==='resolve-write-policy'&&(!input||Array.isArray(input)||typeof input!=='object'||Object.keys(input).length!==1||!Object.hasOwn(input,'field')))throw Object.assign(Error('Write-policy input is exactly the current native field'),{code:'ADAPTER_CONTEXT_REQUIRED'});\n" + marker)
+    if radio_choice:
+        marker = 'if(input&&input.context&&input.arguments)'
+        code = code.replace(marker,
+            "if(['resolve-field-policy','resolve-choice'].includes(args.helper||args.operation)&&(!input||Array.isArray(input)||typeof input!=='object'||Object.keys(input).length!==1||!Object.hasOwn(input,'field')))throw Object.assign(Error('Radio policy input is exactly the current native field'),{code:'ADAPTER_CONTEXT_REQUIRED'});\n" + marker)
     return code
 
 
-def render_answer_bindings(source, site):
+def render_answer_bindings(source, site, *, radio_choice=False):
     """Render a full answer closure without importing or executing any source module."""
+    if type(radio_choice) is not bool or radio_choice and site != 'workday':
+        raise Refused('ADAPTER_ANSWER_BINDING','Radio DATA is an explicit Workday-only renderer opt-in.')
     if site not in ROOTS:
         return dict(files={}, command=None, source_modules=[], proof=[], replacements={}, pending=[], context_schema=CONTEXT_SCHEMA)
     if not hasattr(source, 'module'):
@@ -763,8 +890,22 @@ def render_answer_bindings(source, site):
     expansion = _Answers(bound, root)
     for operation in operations:
         expansion.reference(root, operation)
+    radio_evidence = (_radio_binding(source,{name for name,_ in (*expansion.functions,*expansion.constants)
+                        if name != CONTEXT_MODULE}) if radio_choice else None)
     bindings = {'choose': ast.unparse(expansion.reference('apply', 'choose_option')),
                 'choice_enabled': repr(bool(choice_evidence))}
+    radio_values = None
+    if radio_evidence:
+        function = next(node for node in source.module(root)['tree'].body if isinstance(node,ast.FunctionDef) and node.name=='fill_field')
+        # Only these two recognized DATA assignments are detached; no source
+        # browser function or widget branch is emitted.
+        radio_values = ast.FunctionDef(name='_radio_values', args=ast.arguments(posonlyargs=[],
+            args=[ast.arg(arg='value'),ast.arg(arg='alternatives')],kwonlyargs=[],kw_defaults=[],defaults=[]),
+            body=[*deepcopy(function.body[1:3]),ast.Return(value=ast.Tuple(elts=[ast.Name(id='value',ctx=ast.Load()),
+                ast.Name(id='alts',ctx=ast.Load())],ctx=ast.Load()))],decorator_list=[])
+        bindings.update(radio_choice_enabled='True',radio_candidates='_radio_values',
+            radio_choose=ast.unparse(expansion.reference('workday_page','choose')),
+            radio_norm=ast.unparse(expansion.reference('apply','norm_option')))
     if choice_evidence:
         bindings.update(choice_exact=ast.unparse(expansion.reference('form_page','exact_index')),
                         choice_norm=ast.unparse(expansion.reference('apply','norm')),
@@ -806,7 +947,8 @@ def render_answer_bindings(source, site):
         field_rules = [dict(pattern=rx,flags='i',**({'computed_key':key} if key.startswith('@') else {'profile_key':key}))
                        for rx,key in source.value(root,source.module(root)['values']['SPECS'])]
     tree = ast.fix_missing_locations(ast.Module(body=[*expansion.imports.values(), *expansion.constants.values(),
-        *[node for node in expansion.functions.values() if node is not None]], type_ignores=[]))
+        *[node for node in expansion.functions.values() if node is not None],
+        *([radio_values] if radio_values is not None else [])], type_ignores=[]))
     _verify(tree, expansion)
     emitted_modules = {name for name, _ in (*expansion.functions, *expansion.constants) if name != CONTEXT_MODULE}
     policy_evidence = None
@@ -829,6 +971,8 @@ def render_answer_bindings(source, site):
     code += 'OPERATIONS = {' + ', '.join(repr(op) + ': ' + op for op in operations) + '}\n'
     code += 'BINDINGS = {' + ', '.join(repr(key) + ': ' + value for key,value in bindings.items()) + '}\nSITE = ' + repr(site) + '\n'
     runner = RUNNER
+    if radio_evidence:
+        runner = _radio_runner(runner)
     if write_evidence:
         code += WRITE_POLICY_RUNNER
         runner = runner.replace("    if operation == 'resolve-choice':", "    if operation == 'resolve-write-policy':\n        return resolve_write_policy(snapshot,arguments)\n    if operation == 'resolve-choice':")
@@ -879,7 +1023,8 @@ def render_answer_bindings(source, site):
                 status='verified', subset='write-policy-metadata', scope='write-policy-metadata',
                 proof=['test_source_information_policy.py::test_policy_through_public_opencli',
                        'test_source_information_policy.py::test_cached_source_policy_through_public_opencli']))
-    result = dict(files={'bound-answers.py': code, 'bound-answers.js': _command(site, operations,write_policy=bool(write_evidence))},
+    result = dict(files={'bound-answers.py': code, 'bound-answers.js': _command(site, operations,
+        write_policy=bool(write_evidence),radio_choice=bool(radio_evidence))},
         command=dict(name='bound-answers', site=site, browser=False, transport='public',
             help='Resolve answers from an explicit career data snapshot: ' + ', '.join(operations)),
         source_modules=modules, proof=proof, replacements={root + '.py': list(operations)}, pending=[],
@@ -1004,4 +1149,21 @@ fallback, polling, close or group effects are provided. Complete source module
 and FP BASE/MAXLEN/FIELDS provenance is gated without executing that JavaScript.
 Only decide remains in replacements; this subset retires no additional helper.
 '''
+    if radio_evidence:
+        from site_schema_reads import _fingerprint
+        result['field_resolver'].update(version=2,arguments=['--helper','resolve-field-policy'],
+            choice_resolver=dict(version=1,arguments=['--helper','resolve-choice']))
+        result['radio_choice_provenance'] = radio_evidence
+        result['source_modules'] = sorted(set(result['source_modules']) | {item['source'] for item in radio_evidence})
+        for module,symbol in [('apply_workday','fill_field'),('apply_workday','my_information_specs'),
+                              ('workday_page','pick_radio'),('workday_page','choose'),('apply','choose_option')]:
+            node=next(node for node in source.module(module)['tree'].body if isinstance(node,ast.FunctionDef) and node.name==symbol)
+            result['proof'].append(dict(source=module+'.py',symbol=symbol,status='verified',subset='radio-choice-data',
+                scope='DATA only; no browser writer emitted, native authority or whole-symbol retirement',
+                syntax_sha256=_fingerprint(node),source_sha256=hashlib.sha256(ast.unparse(node).encode()).hexdigest(),
+                source_module_sha256=next(item['source_module_sha256'] for item in radio_evidence if item['source']==module+'.py'),
+                proof=['test_source_radio_data.py']))
+    elif radio_choice:
+        result['pending'].append(dict(source='workday_page.py',symbol='pick_radio',subset='radio-choice-data',
+            reason='The explicit radio DATA opt-in requires the unchanged complete source module and chooser route environment.'))
     return result

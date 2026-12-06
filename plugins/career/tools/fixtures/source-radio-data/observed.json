@@ -1,0 +1,36 @@
+{
+  "field": {
+    "name": "Previously worked here?", "visible_name": "Previously worked here?",
+    "id": "native-yes", "aid": "native-yes-aid", "selector": "#native-yes",
+    "native_name": "previous-worker", "form": "#application", "type": "radio",
+    "required": true, "human_only": false, "value": "",
+    "options": ["Yes, previously", "No, never"],
+    "option_selectors": {"Yes, previously": "#native-yes", "No, never": "#native-no"},
+    "write": {"command": "check", "option": true}, "compare": {"mode": "exact"}
+  },
+  "source": {
+    "key": 0, "aid": "formField-candidateIsPreviousWorker", "aidNth": 0,
+    "visible": true, "widget": "radio", "value": "", "required": true,
+    "label": "Previously worked here?", "refs": {},
+    "options": [
+      {"text": "Yes, previously", "checked": false, "ref": {
+        "sel": "#native-yes", "nth": null,
+        "facts": {"tag": "input", "type": "radio", "role": null, "in_form": true,
+          "aria": null, "placeholder": null, "text": "", "value": null,
+          "title": null, "alt": null, "aid": "native-yes-aid"}
+      }},
+      {"text": "No, never", "checked": false, "ref": {
+        "sel": "#native-no", "nth": null,
+        "facts": {"tag": "input", "type": "radio", "role": null, "in_form": true,
+          "aria": null, "placeholder": null, "text": "", "value": null,
+          "title": null, "alt": null, "aid": "native-no-aid"}
+      }}
+    ]
+  },
+  "context": {
+    "profile": {"contact": {}, "name": {}, "location": {}, "answers": {}},
+    "rules": [{"match": ["previously worked"], "answer": "No", "confirm": false, "note": "Explicit fixture rule"}],
+    "company": "Fixture Company", "answers": {}, "reuse_answers": [], "state": {},
+    "posting_text": "", "found_on": null
+  }
+}
