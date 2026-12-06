@@ -158,6 +158,10 @@ class NativeAssessments:
                 evidence.get('binding_digest') == record['binding_digest'] and
                 evidence.get('context_digest') == record['binding']['context_digest'], 'ASSESSMENT_EVIDENCE')
         require(self._owner(record) == lease, 'ASSESSMENT_BROWSER_CHANGED')
+        require(isinstance(evidence.get('current_page'), dict) and isinstance(evidence.get('steps'), list)
+                and all(isinstance(step, dict) for step in evidence['steps']), 'ASSESSMENT_EVIDENCE')
+        for page in [evidence['current_page'], *evidence['steps']]:
+            self._page_errors(page)
         return deepcopy(evidence), lease
 
     def _files(self, files):
@@ -169,12 +173,17 @@ class NativeAssessments:
             require(path.is_relative_to(self.root) and path.is_file() and path.name == value['name']
                     and hashlib.sha256(path.read_bytes()).hexdigest() == value['sha256'], 'ASSESSMENT_FILES_CHANGED')
 
+    @staticmethod
+    def _page_errors(page):
+        require(not page.get('errors'), 'FORM_ERRORS', 'Resolve the observed assessment provider errors before continuing.')
+
     def _page(self, page, record):
         require(isinstance(page, dict) and isinstance(page.get('fields'), list) and
                 all(isinstance(field, dict) for field in page['fields']) and
                 isinstance(page.get('safety_fields', []), list) and
                 all(isinstance(field, dict) for field in page.get('safety_fields', [])), 'ASSESSMENT_EVIDENCE')
         self.browser._safe(page)
+        self._page_errors(page)
         company_url(page.get('url', ''))
         require(urlsplit(page['url']).netloc == urlsplit(record['binding']['url']).netloc,
                 'ASSESSMENT_BROWSER_CHANGED')
@@ -261,6 +270,12 @@ class NativeAssessments:
         binding, fill = self.read(assessment_id), self.fill(assessment_id)
         require(fill['binding_digest'] == binding['binding_digest'] and fill['facts_digest'] == digest(self._facts()),
                 'ASSESSMENT_SNAPSHOT_CHANGED')
+        require(isinstance(fill.get('steps'), list) and all(isinstance(s, dict) for s in fill['steps']),
+                'ASSESSMENT_EVIDENCE')
+        for step in fill['steps']:
+            self._page_errors(step)
+        if self.browser is not None:
+            self._evidence(binding)
         self._files(fill['files'])
         return fill
 
@@ -287,7 +302,7 @@ class NativeAssessments:
                 and record.get('target') == plan['target'] and plan['action'] == action + '-assessment'
                 and plan['target'].get('assessment_id') == assessment_id, 'CURRENT_REQUEST_REQUIRED')
         latest = read_json(self.followups._path('latest.json'), {})
-        require(latest.get(digest(plan['target'])) == request_id, 'CURRENT_REQUEST_REQUIRED')
+        require(latest.get(self.followups._request_slot(plan)) == request_id, 'CURRENT_REQUEST_REQUIRED')
         self.validate_plan(plan)
         if action == 'submit' and state != 'pending':
             require(record.get('execution') == self.snapshot(assessment_id) and

@@ -427,9 +427,18 @@ class Followups:
             return self._issue(plan, by=by, authority={'kind': 'current-user-request'},
                                request_id=request_id, nonce_digest=nonce_digest)
 
+    @staticmethod
+    def _request_slot(plan):
+        target = plan['target']
+        if plan['action'] in ('fill-assessment', 'submit-assessment'):
+            keys = ('company_key', 'account', 'adapter_site', 'proof_site', 'url')
+            _require(isinstance(target, dict) and all(_text(target.get(k)) for k in keys), 'ASSESSMENT_BINDING')
+            return digest({'kind': 'native-assessment-resource', 'resource': {k: target[k] for k in keys}})
+        return digest(target)
+
     def _issue(self, plan, *, by, authority, request_id=None, nonce_digest=None):
         latest = read_json(self._path('latest.json'), {})
-        slot = digest(plan['target'])
+        slot = self._request_slot(plan)
         if latest.get(slot):
             prior = self.status(latest[slot])
             _require(prior['state'] in ('pending', 'cancelled') or
@@ -494,7 +503,7 @@ class Followups:
             plan = self.plan(record['plan_id'])
             latest = read_json(self._path('latest.json'), {})
             _require(record.get('by') in PERSON_BY and record['state'] == 'pending'
-                     and latest.get(digest(plan['target'])) == request_id
+                     and latest.get(self._request_slot(plan)) == request_id
                      and record.get('target') == plan['target'] and record.get('plan_digest') == plan['digest'],
                      'CURRENT_REQUEST_REQUIRED')
             authority = record.get('authority', {})

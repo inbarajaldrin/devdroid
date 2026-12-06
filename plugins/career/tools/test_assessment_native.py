@@ -19,7 +19,7 @@ class EngineEvidence(OpenCLIBrowser):
         super().__init__({}, root=root)
         binding = record['binding']
         self.state = {'purpose': 'assessment', 'assessment_id': record['id'],
-            'binding_digest': record['binding_digest'], 'handle': 'assessment-owned', 'tab': 'tab-one',
+            'binding_digest': record['binding_digest'], 'handle': 'assessment-' + record['id'], 'tab': 'tab-one',
             'account': binding['account'], 'site': binding['proof_site'], 'context': 'fixture-context', 'origin': binding['url']}
         self.persist()
         self.page = {'url': binding['url'], 'identity_verified': True, 'step': {'id': 'question-one'}, 'heading': 'Assessment',
@@ -121,6 +121,44 @@ def test_malformed_or_unverified_native_page_refuses_with_typed_error(native, ch
     with pytest.raises(Refused):
         owner.record_fill(record['id'], request['id'])
     assert not owner._path(record['id'], 'fill').exists()
+
+
+def test_observed_provider_errors_cannot_be_certified_complete(native):
+    _, owner, browser, record, request = native
+    errors = ['Answer was not accepted by the provider']
+    browser.page['errors'] = errors
+    with pytest.raises(Refused) as error:
+        owner.record_fill(record['id'], request['id'])
+    assert error.value.code == 'FORM_ERRORS' and browser.page['errors'] == errors
+    assert not owner._path(record['id'], 'fill').exists()
+
+
+def test_older_saved_evidence_with_provider_errors_cannot_be_previewed(native):
+    _, owner, _, record, _ = native
+    value = filled(native)
+    value['steps'][0]['errors'] = ['An unresolved observed provider error']
+    value['digest'] = digest({k: v for k, v in value.items() if k != 'digest'})
+    write_json(owner._path(record['id'], 'fill'), value)
+    for operation in (owner.snapshot, owner.preview_submit):
+        with pytest.raises(Refused) as error:
+            operation(record['id'])
+        assert error.value.code == 'FORM_ERRORS'
+
+
+@pytest.mark.parametrize('observed', ['current', 'earlier-step'])
+def test_current_owner_errors_hold_an_older_valid_snapshot_and_preview(native, observed):
+    _, owner, browser, record, _ = native
+    filled(native)
+    if observed == 'current':
+        browser.page['errors'] = ['Current provider validation failed']
+    else:
+        step = deepcopy(browser.page)
+        step['errors'] = ['A previously observed step failed provider validation']
+        browser.steps = [step]
+    for operation in (owner.snapshot, owner.preview_submit):
+        with pytest.raises(Refused) as error:
+            operation(record['id'])
+        assert error.value.code == 'FORM_ERRORS'
 
 
 def test_legacy_offline_record_keeps_its_facts_check_but_native_source_is_separate(app, source):
@@ -333,6 +371,68 @@ def test_completed_fill_precedes_fresh_final_request_in_the_same_journal(native)
     plan = owner.preview_submit(record['id'])
     final = app.request(plan['id'], by='phone', displayed_digest=plan['digest'], request_nonce='after-completed-fill')
     assert owner.pending(final['id'], record['id'], action='submit')['state'] == 'pending'
+
+
+def second_native(native):
+    app, owner, _, first, _ = native
+    source = app.read_assessment_source(first['id'])['source']
+    assistance = app.record_assessment(source, request='Continue this assessment', by='web',
+        context={'version': 'new-observed-context', 'question': 'A revised question'})
+    binding = {**first['binding'], 'company_revision': 'revised-identity', 'context_digest': digest(assistance['assessment'])}
+    record = owner.bind(assistance['id'], binding, by='web')
+    browser = EngineEvidence(app.root, record)
+    second = NativeAssessments(app.root, browser=browser)
+    return second, record
+
+
+@pytest.mark.parametrize('state', ['dispatching', 'uncertain'])
+@pytest.mark.parametrize('next_action', ['fill', 'submit'])
+def test_native_resource_attempt_blocks_other_ids_actions_and_context_versions(native, state, next_action):
+    app, owner, _, record, _ = native
+    filled(native)
+    second, second_record = second_native(native)
+    plan = second.preview_fill(second_record['id'])
+    request = app.request(plan['id'], by='web', displayed_digest=plan['digest'], request_nonce='second-fill')
+    second.record_fill(second_record['id'], request['id'])
+    # Both IDs now have real captured evidence; a pending next action may supersede a pending fill.
+    plan = owner.preview_submit(record['id'])
+    request = app.request(plan['id'], by='phone', displayed_digest=plan['digest'], request_nonce='first-final')
+    lease = owner.snapshot(record['id'])['browser']
+    owner.claim(request['id'], record['id'], browser_lease=lease)
+    owner.begin_action(request['id'], record['id'], browser_lease=lease)
+    if state == 'uncertain':
+        owner.finalize(request['id'], record['id'], state='uncertain', receipt={'code': 'LOST_REPLY'})
+    next_plan = (second.preview_fill if next_action == 'fill' else second.preview_submit)(second_record['id'])
+    assert next_plan['target'] != plan['target']
+    assert app._request_slot(next_plan) == app._request_slot(plan)
+    with pytest.raises(Refused) as error:
+        app.request(next_plan['id'], by='web', displayed_digest=next_plan['digest'], request_nonce='new-aid-' + next_action)
+    assert error.value.code == 'FOLLOWUP_ALREADY_ATTEMPTED'
+    assert app.status(request['id'])['state'] == state
+
+
+def test_native_resource_pending_selection_and_cancelled_next_action_are_exact(native):
+    app, owner, _, record, first = native
+    second, second_record = second_native(native)
+    plan = second.preview_fill(second_record['id'])
+    selected = app.request(plan['id'], by='web', displayed_digest=plan['digest'], request_nonce='selected-second')
+    assert selected['target']['assessment_id'] != first['target']['assessment_id']
+    with pytest.raises(Refused):owner.pending(first['id'], record['id'], action='fill')
+    app.cancel(selected['id'], by='web')
+    original = app.plan(first['plan_id'])
+    fresh = app.request(original['id'], by='phone', displayed_digest=original['digest'], request_nonce='new-original')
+    assert owner.pending(fresh['id'], record['id'], action='fill') == fresh
+
+
+def test_non_native_followup_slots_retain_their_existing_exact_targets(app, source):
+    from test_followups import preview, calendar
+    reply, event = preview(app, source), calendar(app, source)
+    requests = [app.request(p['id'], by='phone', displayed_digest=p['digest'], request_nonce='slot-' + p['action'])
+                for p in (reply, event)]
+    latest = read_json(app._path('latest.json'))
+    for plan, request in zip((reply, event), requests):
+        assert app._request_slot(plan) == digest(plan['target'])
+        assert latest[digest(plan['target'])] == request['id']
 
 
 def test_multi_page_capture_requires_actual_owned_nonfinal_navigation(native):

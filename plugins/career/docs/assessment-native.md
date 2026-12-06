@@ -105,6 +105,10 @@ controls. `record_fill` compares a fresh browser read, derives rows/options/cont
 and requires exact coverage. Unknowns, credentials/challenges, missing required
 answers and unverified files hold. Native file bytes are captured and rechecked;
 stored-file proxies require a further supported owned contract and currently hold.
+Observed provider errors on any step or current page refuse with `FORM_ERRORS`;
+they are never cleared to certify completion. Saved snapshots are also checked,
+and a browser-bound snapshot/preview checks the owner's current evidence for
+errors even when the earlier saved fill was valid.
 
 For a completed fill, the receipt is exactly
 `{assessment_id, snapshot_digest, browser}`. For a completed final, the evidence
@@ -113,6 +117,16 @@ shared guard. The receipt must match this consumed request and owned lease;
 fresh native confirmation on the bound origin is required. Model completion
 prose or a caller `done` flag is insufficient. Lost/uncertain outcomes retain the
 consumed record and cannot be retried with a new nonce.
+
+Both native actions share one request slot for the exact explicit resource
+`{company_key, account, adapter_site, proof_site, url}`. The literal URL is not
+normalized or treated as an alias of another URL. A new assistance ID, company
+revision, context version, answer set or action cannot release a dispatching or
+uncertain resource. Each request still names its full immutable assessment ID,
+binding and action. A pending selection can be superseded; cancelled requests and
+confirmed completion permit a fresh personal action, including final submission
+after a completed fill. Cross-URL aliases require provider-owned identity and
+are outside this slot contract. Mail and calendar request slots are unchanged.
 
 ## One final guard
 
