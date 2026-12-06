@@ -140,7 +140,7 @@ class CurrentRequests:
             write_json(self._path(request_id),record)
             return record
 
-    def finish(self, request_id, pid, *, state, reason=None):
+    def finish(self, request_id, pid, *, state, reason=None, only_pending=False):
         if state not in ('completed','held','cancelled','uncertain'):
             raise Refused('REQUEST_STATE', 'Use an observed final request state.')
         with locked(self.directory):
@@ -148,6 +148,8 @@ class CurrentRequests:
             entry = record.get('applications', {}).get(pid)
             if not entry:
                 raise Refused('REQUEST_SELECTION', 'This request did not name that application.')
+            if only_pending and (entry.get('state')!='pending' or entry.get('claimed_at')):
+                return record
             entry.update(state=state, finished_at=now())
             if reason:
                 entry['reason'] = str(reason)

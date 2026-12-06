@@ -743,6 +743,10 @@ class Handler(BaseHTTPRequestHandler):
                     result=admin.transition_preview(body['company_key'],choice=body['choice'])
                 elif parts[1]=='transition' and set(body)=={'plan'}:
                     result=admin.transition_apply(body['plan'],by=by)
+                elif parts[1]=='recovery-preview' and set(body)=={'dispatch_id'}:
+                    result=admin.recovery_preview(body['dispatch_id'])
+                elif parts[1]=='recover' and set(body)=={'plan'}:
+                    result=admin.recovery_apply(body['plan'],by=by)
                 else:return self._error(400,'Supply exactly company_key/choice for preview or plan for transition.')
                 return self._json(200,result)
             except Refused as error:return self._json(409,dict(code=error.code,error=str(error)))

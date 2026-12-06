@@ -27,6 +27,10 @@ def main(argv=None, *, action_dispatcher=None):
     selected.add_argument('--choice',choices=('reuse','replace'),required=True)
     selected=actors.add_parser('transition')
     selected.add_argument('--plan-file',type=Path,required=True)
+    selected=actors.add_parser('recovery-preview')
+    selected.add_argument('dispatch_id')
+    selected=actors.add_parser('recover')
+    selected.add_argument('--plan-file',type=Path,required=True)
     command = commands.add_parser('cv-setup', help='Extract the chosen CV and confirm source-backed profile or strategy proposals')
     cv_commands = command.add_subparsers(dest='operation',required=True)
     for operation in ('tools','extract','suggest','guidance','select'):
@@ -208,14 +212,17 @@ def main(argv=None, *, action_dispatcher=None):
         admin=CompanyAdmin(root)
         if args['operation']=='transition-preview':
             result=admin.transition_preview(args['company_key'],choice=args['choice'])
+        elif args['operation']=='recovery-preview':
+            result=admin.recovery_preview(args['dispatch_id'])
         else:
             try:plan=json.loads(args['plan_file'].read_text())
             except (OSError,ValueError) as error:raise Refused('COMPANY_TRANSITION_PLAN','Use the exact displayed JSON plan.') from error
             print(json.dumps(plan,indent=2,ensure_ascii=False),file=sys.stderr)
-            print('Type yes to personally confirm this exact company transition: ',end='',file=sys.stderr)
+            print('Type yes to personally confirm this exact company choice: ',end='',file=sys.stderr)
             if not sys.stdin.isatty() or input()!='yes':
                 raise Refused('PERSON_APPROVAL','Personally confirm this transition in the app or terminal.')
-            result=admin.transition_apply(plan,by='terminal-person')
+            method=admin.transition_apply if args['operation']=='transition' else admin.recovery_apply
+            result=method(plan,by='terminal-person')
         print(json.dumps(result,indent=2,ensure_ascii=False))
         return 0
     if action == 'followups':

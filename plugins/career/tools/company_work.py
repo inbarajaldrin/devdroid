@@ -146,10 +146,16 @@ class CompanyWork:
                 'message':'Inspect or learn before finishing. A new intentional engine attempt needs a new nonce.'}
             if receipt['state'] == 'filled':
                 result['snapshot'] = self.requests.snapshot(workflow, scope['application_id'])
+            if receipt['state'] == 'submitted':
+                result['submission_snapshot'] = self.submission_snapshot(workflow,scope)
             write_json(path, result)
             return result
 
-    def verify_result(self, scope, result):
+    def submission_snapshot(self,workflow,scope):
+        return dict(submission=deepcopy(workflow.record(scope['application_id']).get('submission')),
+            request_entry=deepcopy(self.requests.read(scope['current_request_id'])['applications'][scope['application_id']]))
+
+    def verify_result(self, scope, result, *, workflow=None):
         self.reservation(scope)
         if (not isinstance(result, dict) or not set(result).issubset({'attempt_nonce','notes','opencli_commands'})
                 or not isinstance(result.get('attempt_nonce'), str)):
@@ -165,7 +171,7 @@ class CompanyWork:
         if (not isinstance(work, dict) or work.get('id') != scope['application_id']
                 or work.get('state') != attempt['state']):
             raise Refused('COMPANY_RESULT_UNVERIFIED', 'The actual engine receipt is incomplete.')
-        workflow = self.workflow(scope['application_id'])
+        workflow = workflow if workflow is not None else self.workflow(scope['application_id'])
         if work['state'] == 'filled' and attempt.get('snapshot') != self.requests.snapshot(workflow, scope['application_id']):
             raise Refused('COMPANY_RESULT_STALE', 'The filled application changed before the agent finished.')
         if work['state'] == 'submitted':

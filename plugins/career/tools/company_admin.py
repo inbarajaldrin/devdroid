@@ -4,9 +4,9 @@ from pathlib import Path
 
 from company_work import CompanyWork
 from current_requests import fingerprint
-from runtime import PERSON_BY, Refused, read_json, write_json
+from runtime import PERSON_BY, Refused, locked, read_json, write_json
 from workspace import company_gate
-from worker_queue import company_reservations
+from worker_queue import company_reservations, close_company
 
 
 class CompanyAdmin:
@@ -60,3 +60,95 @@ class CompanyAdmin:
                 return dict(version=1,kind='person-confirmed',plan_digest=shown['digest'],
                     company_key=shown['company_key'],choice=shown['choice'],authorization_id=identifier)
             return self.broker.workers.transition_apply(plan,authorize_transition=authorize)
+
+    def _recovery_actual(self,scope,nonce):
+        from workflow import Workflow
+        broker=self.broker
+        broker.reservation(scope)
+        request=broker.requests.read(scope['current_request_id'])
+        entry=request['applications'][scope['application_id']]
+        latest=read_json(broker._path(scope['dispatch_id'],'latest.json'))
+        if latest!={'nonce':nonce}:
+            raise Refused('COMPANY_RESULT_STALE','The latest actual attempt changed after inspection.')
+        attempt=read_json(broker._attempt(scope['dispatch_id'],nonce))
+        if not isinstance(attempt,dict) or attempt.get('state') not in ('filled','submitted','held','cancelled'):
+            raise Refused('COMPANY_RESULT_UNVERIFIED','Recovery requires an existing nonuncertain terminal engine receipt.')
+        workflow=Workflow(self.root,posting_id=scope['application_id'])
+        if attempt['state']=='filled':workflow.verified_materials(workflow.record(scope['application_id']))
+        result={'attempt_nonce':nonce}
+        verified=broker.verify_result(scope,result,workflow=workflow)
+        if attempt['state']=='submitted':
+            submitted=broker.submission_snapshot(workflow,scope)
+            if (not entry.get('execution_started_at') or not entry.get('execution')
+                    or (submitted['submission'] or {}).get('current_request_id')!=scope['current_request_id']
+                    or attempt.get('submission_snapshot')!=submitted):
+                raise Refused('COMPANY_RESULT_UNVERIFIED','No exact consumed final-action and confirmation proof matches the terminal receipt.')
+        if read_json(self.root/'settings.json',{})!=workflow.settings:
+            raise Refused('COMPANY_RESULT_STALE','Settings changed while verifying the historical result.')
+        evidence=dict(attempt=fingerprint(attempt),request=fingerprint(request),settings=fingerprint(workflow.settings),
+            latest_request=read_json(broker.requests.directory/'latest.json',{}).get(scope['application_id']),
+            verified=fingerprint(verified))
+        return evidence,result,verified,entry
+
+    def _recovery_capture(self,dispatch_id):
+        record=self.broker.workers.receipt(dispatch_id)
+        if record.get('verified'):
+            if record.get('error',{}).get('code')=='COMPANY_JOURNAL_CALLBACK':
+                raise Refused('COMPANY_JOURNAL_CALLBACK','Inspect the recorded projection failure without replaying its callback.')
+            raise Refused('COMPANY_RESULT_RECORDED','Inspect the actual result projection; do not replay its publication.')
+        scope=record['scope']
+        latest=read_json(self.broker._path(dispatch_id,'latest.json'))
+        if not isinstance(latest,dict) or set(latest)!={'nonce'}:
+            raise Refused('COMPANY_RESULT_UNVERIFIED','No latest actual engine attempt is available.')
+        owned=self.broker.owned(scope['current_request_id'],scope['application_id'],scope['action'])
+        if any(owned[key]!=scope[key] for key in ('company_key','company_revision','site')):
+            raise Refused('COMPANY_SCOPE_STALE','The current record no longer belongs to this historical scope.')
+        evidence,result,verified,entry=self._recovery_actual(scope,latest['nonce'])
+        plan=dict(version=1,kind='company-recovery',root=str(self.root),dispatch_id=dispatch_id,
+            company_key=scope['company_key'],nonce=latest['nonce'],state=verified['state'],
+            scope_digest=fingerprint(scope),dispatch_digest=fingerprint(record),evidence_digest=fingerprint(evidence),
+            request_state=entry['state'],current_request=evidence['latest_request']==scope['current_request_id'])
+        plan['digest']=fingerprint(plan)
+        return plan,scope,result,evidence
+
+    def recovery_preview(self,dispatch_id):
+        with locked(self.broker._attempt(dispatch_id,'initial').parent,blocking=False):
+            return self._recovery_capture(dispatch_id)[0]
+
+    def recovery_apply(self,plan,*,by):
+        if by not in PERSON_BY or not isinstance(plan,dict) or plan.get('root')!=str(self.root):
+            raise Refused('PERSON_APPROVAL','Personally confirm this exact historical result recovery.')
+        if (type(plan.get('version')) is not int or plan['version']!=1 or plan.get('kind')!='company-recovery'
+                or fingerprint({key:value for key,value in plan.items() if key!='digest'})!=plan.get('digest')):
+            raise Refused('COMPANY_RESULT_STALE','Use the exact displayed historical recovery plan.')
+        plan=deepcopy(plan);dispatch_id=plan.get('dispatch_id')
+        with locked(self.broker._attempt(dispatch_id,'initial').parent,blocking=False):
+            outcome_path=self.broker._path(dispatch_id,'recovery.json')
+            outcome=read_json(outcome_path)
+            if outcome is not None:
+                if (not isinstance(outcome,dict) or set(outcome)!={'version','plan','receipt'} or outcome.get('version')!=1
+                        or not isinstance(outcome.get('receipt'),dict) or outcome.get('plan')!=plan):
+                    raise Refused('COMPANY_RESULT_STALE','A different recovery is already recorded; inspect it.')
+                actual=self.broker.workers.receipt(dispatch_id)
+                saved=outcome['receipt']
+                if (not actual.get('verified') or actual.get('state') not in ('completed','held','cancelled')
+                        or actual.get('error',{}).get('code')=='COMPANY_JOURNAL_CALLBACK'
+                        or any(actual.get(key)!=saved.get(key) for key in ('scope','result','work_receipt'))):
+                    raise Refused('COMPANY_RESULT_UNVERIFIED','The recorded recovery no longer matches actual result evidence.')
+                close_company(self.root,actual['scope'])
+                return deepcopy(saved)
+            current,scope,result,evidence=self._recovery_capture(dispatch_id)
+            if current!=plan:
+                raise Refused('COMPANY_RESULT_STALE','The actual result, request or settings changed after preview.')
+            self._confirmation(plan,by,'company-recovery')
+            def verify(owned,submitted):
+                if owned!=scope or submitted!=result:
+                    raise Refused('COMPANY_RESULT_UNVERIFIED','Recovery must use its exact existing attempt and scope.')
+                fresh,_,verified,_=self._recovery_actual(owned,plan['nonce'])
+                if fresh!=evidence:
+                    raise Refused('COMPANY_RESULT_STALE','The historical result evidence changed before publication.')
+                return verified
+            receipt=self.broker.workers.recover_result(scope,result,verify_recovery=verify)
+            write_json(outcome_path,dict(version=1,plan=plan,receipt=receipt))
+            close_company(self.root,scope)
+            return receipt

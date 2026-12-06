@@ -21,9 +21,7 @@ def _error(code):
 
 
 def _finish_pending(requests, request_id, pid, state):
-    entry = requests.read(request_id)['applications'][pid]
-    if entry.get('state') == 'pending' and not entry.get('claimed_at'):
-        requests.finish(request_id, pid, state=state)
+    requests.finish(request_id,pid,state=state,only_pending=True)
 
 
 def _fill(workflow, pid, receipt):

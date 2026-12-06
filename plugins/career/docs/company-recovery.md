@@ -4,8 +4,49 @@
 reconcile an existing actual terminal outcome after execution preferences became
 stale. It does not grant new scope, admission, observation, learning, provider
 operation, engine attempt or submission. It is not an agent company-work
-operation. Parent public person routes and the actual broker verifier remain
-separate integrations.
+operation. The personal entrances use the parent verifier described below.
+
+## Personal inspection and confirmation
+
+```sh
+python career.py --home WORKSPACE company-agent recovery-preview DISPATCH_ID
+python career.py --home WORKSPACE company-agent recover --plan-file plan.json
+```
+
+Save the complete preview as `plan.json`. Apply displays it and requires the
+person's terminal `yes`. Authenticated clients POST
+`/company-agents/recovery-preview` with exactly `{dispatch_id}`, then
+`/company-agents/recover` with exactly `{plan}` under `/web/api` or `/api`.
+The original mount supplies `web` or `phone`; contradictory `by` data refuses.
+These endpoints share the same UI bearer trust as other personal choices.
+Neither GET nor the company-work agent tool offers a recovery action.
+
+`CompanyAdmin` holds the existing attempts gate across inspection, exact-plan
+confirmation, fresh verification, result publication and reservation closure.
+The plan exposes digests, the actual attempt nonce/state, and whether its request
+is still current. It carries no new browser permission. The verifier constructs
+a fresh settings-loaded Workflow, verifies stored material receipts/current
+bytes for filled work and compares the full saved fill/review/material snapshot.
+It never prepares a file, reuses cached workflow settings, observes a browser or
+dispatches an agent. An actual changed source holds a filled result.
+
+Confirmed submission recovery checks the engine's saved submission snapshot,
+the exact owned request/application, its consumed final-action proof and its
+unchanged owned record confirmation. It does not revalidate a historical send
+against a later CV choice. Older receipts lacking this proof require inspection;
+an applied status, ACK or ready filename cannot supply it.
+
+Recovery records a historical result without making a superseded request current
+or replacing a cancellation. Pending-result projection checks the pending state
+under the CurrentRequests lock, so a cancellation that wins before projection
+remains cancelled. Old tools stay closed after result reconciliation; adopting
+changed actor preferences is a separate explicit transition.
+
+The actual sidecar result/projection is durable before reservation closure. A
+saved parent recovery outcome permits the exact same plan to reconcile a lost
+close reply without replaying the journal or engine. A result already recorded
+without that outcome, or a failed projection, stays visible for inspection; the
+entrance does not guess that an interrupted publication succeeded.
 
 ```python
 # Parent holds its existing engine-attempt gate and has verified the person's
@@ -102,6 +143,8 @@ doubles: changed preferences can reconcile a proven filled receipt; changed
 actual source bytes hold it without extra engine calls, writes or submission.
 The external stock-shaped CLI fixture also delays old metadata until after
 historical recovery, explicit transition and newer role admission. These prove
-the sidecar seam, not parent public person routing or the complete production
-recovery verifier. No Chrome, provider agent, account, network or original source
-Career execution is used.
+the sidecar seam. `test_company_admin.py` additionally exercises the actual parent
+verifier and both authenticated listeners, stale current sources/settings,
+cancelled and superseded requests, the attempts gate and confirmed submission
+proof. No Chrome, provider agent, account, network or original source Career
+execution is used.
