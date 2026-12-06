@@ -53,8 +53,9 @@ node --check plugins/career/tools/fixtures/source-information-native/behavior.js
   plugins/career/tools/test_source_information_native.py
 ```
 
-Only after an explicit slot, use a new private output directory and these six
-exact node IDs; do not select other native suites:
+The original full-packet command below requires an allocation for all six
+cases. The next correction retry is restricted to the Questions node, using
+the separate targeted command below. Always use a new private output directory.
 
 ```sh
 CAREER_TEST_OPENCLI=/tmp/career-adapter-opencli/node_modules/@jackwener/opencli \
@@ -102,6 +103,33 @@ still reproduces `FileNotFoundError`. Six cases collect with fixture setup,
 process creation and socket binding forbidden. Native execution still requires
 a new explicit allocation after static review; these offline checks do not
 prove the consumer.
+
+The allocated `f8645407` run passed five cases and failed the Questions case
+before its expected missing-fact hold: six of seven planned fill attempts ran.
+The pre-call DOM had the retained email, but the actual Workflow open reloaded
+the empty initial HTML. Both the first native read and the actual helper input
+then contained an empty string; the Root action correctly used
+`expected_value: ""`. No Question, answer or second fill was reached. Its
+immutable artifact manifest SHA-256 is
+`b0f181b4b58d2081e527baef8c5f574b10b66f421f16142b16402f9347c9f7d0`.
+
+The Questions fixture now supplies the retained email as an initial input
+`value` attribute in that case's served HTML, before the first browser read.
+The same HTML survives the real Workflow open. It uses no delayed helper hook
+or setter stimulus; the other five cases retain the unchanged empty template.
+Assertions require a typed nonblank actual helper target, zero first-attempt
+email writes, an actual Question, no DOM change from answering, and a separate
+explicit resume with person precedence and no email policy query. Offline HTML
+parsing and collection do not prove this native retry. After static review and
+an explicit slot, run only:
+
+```sh
+CAREER_TEST_OPENCLI=/tmp/career-adapter-opencli/node_modules/@jackwener/opencli \
+CAREER_INFORMATION_CACHE_ROOT=/var/folders/4m/48csv7m92998kk4bs8x9r3p00000gn/T/career-current-code-proof-1yebu1zg \
+CAREER_INFORMATION_NATIVE_PROOF=/absolute/fresh/private/questions-proof \
+/tmp/career-day-test-venv/bin/python -m pytest -q --tb=short \
+  plugins/career/tools/test_source_information_native.py::test_retained_email_questions_then_explicit_person_resume
+```
 
 Even a later passing allocated run would prove only these two visible
 plaintext fields on synthetic DOM. It

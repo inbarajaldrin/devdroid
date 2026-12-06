@@ -85,7 +85,11 @@ def native(tmp_path,monkeypatch,reader,public_runtime,request):
     provenance=install_catalog(Path(selected),adapter)
     write_json(proof/'source-provenance.json',provenance)
     write_json(proof/'manifest.json',read_json(adapter/'career.json'))
-    html=(FIXTURE/'application.html').read_text()+'<script>'+(FIXTURE/'behavior.js').read_text()+'</script>'
+    html=(FIXTURE/'application.html').read_text()
+    if request.node.name=='test_retained_email_questions_then_explicit_person_resume':
+        assert html.count('<input id="native-email"')==1
+        html=html.replace('<input id="native-email"','<input id="native-email" value="retained@example.invalid"',1)
+    html+='<script>'+(FIXTURE/'behavior.js').read_text()+'</script>'
     (proof/'application.html').write_text(html)
     initial=reader(html)
     assert not initial.get('unreadable') and len(initial['fields'])==2
@@ -248,12 +252,20 @@ def test_blank_source_fields_reach_pending_person_dry_preflight(native):
 
 
 def test_retained_email_questions_then_explicit_person_resume(native):
-    owner=native['owner'];native['stimulus']('prefill-email','retained@example.invalid')
+    owner=native['owner']
+    assert native['snapshot']()['fields'][0]['value']=='retained@example.invalid'
+    assert not native['snapshot']()['stimuli']  # Initial HTML value, not a timed setter stimulus.
     with pytest.raises(Refused) as error:native['fill']()
     assert error.value.code=='MISSING_FACT'
     row=next(row for row in owner.fill('job-one')['rows'] if row['name']==EMAIL)
     assert row['value']=='retained@example.invalid' and row['wanted']==WANTED and row['missing'] and not row['verified']
     assert row['profile_key'] is None and not native['actions'] and not native['snapshot']()['effects']['email']['setters']
+    assert native['snapshot']()['fields'][0]['value']=='retained@example.invalid'
+    assert not any(call['name']==EMAIL for call in native['fills'])
+    email_policy=next(item for item in native['policies']()
+        if json.loads(item['argv'][item['argv'].index('--input')+1])['field']['name']==EMAIL)
+    target=json.loads(email_policy['argv'][email_policy['argv'].index('--input')+1])['field']
+    assert type(target['value']) is str and target['value']=='retained@example.invalid'
     question=next(q for q in questions.list_q(owner.question_paths(),'open') if q['applies_to'].get('form_question')==EMAIL)
     before=native['snapshot']()
     answer=questions.answer(owner.question_paths(),question['id'],'person@example.invalid',by='phone')
