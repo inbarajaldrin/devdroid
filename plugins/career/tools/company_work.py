@@ -11,17 +11,17 @@ from threading import Event, Lock
 import uuid
 
 from company_workers import CompanyWorkers
-from current_requests import CurrentRequests, fingerprint
+from current_requests import fingerprint
 from integrations import Agents
-from runtime import PERSON_BY, Refused, locked, now, read_json, slug, write_json
-from workspace import Workspace
+from runtime import Refused, locked, now, read_json, write_json
 from worker_queue import reserve_company, close_company, company_reservations
+from work_request_store import WorkRequestStore
 
 
 class CompanyWork:
     def __init__(self, root, *, agents=None, workflow_factory=None, journal=None):
         self.root = Path(root).expanduser().resolve()
-        self.requests = CurrentRequests(self.root)
+        self.requests = WorkRequestStore(self.root)
         self.workflow_factory = workflow_factory
         self.contexts, self.context_lock = {}, Lock()
         self.publisher = journal
@@ -39,35 +39,30 @@ class CompanyWork:
                                       Workflow(self.root, posting_id=pid))
             return self.contexts[pid]
 
-    def bind(self, workflow, pid):
+    def owner(self, scope):
+        if self.requests.kind(scope['current_request_id']) == 'application':
+            return self.workflow(scope['application_id'])
+        from assessment_work import AssessmentWork
+        pid = scope['application_id']
+        key = ('assessment', pid)
         with self.context_lock:
-            if pid in self.contexts and self.contexts[pid] is not workflow:
+            if key not in self.contexts:
+                owner = (self.workflow_factory({'id': pid, 'kind': 'assessment'}) if self.workflow_factory
+                         else AssessmentWork(self.root, pid))
+                if not isinstance(owner, AssessmentWork) or owner.target_id != pid or owner.root != self.root:
+                    raise Refused('ASSESSMENT_BROWSER_OWNER_REQUIRED', 'Use this target’s engine-owned assessment context.')
+                self.contexts[key] = owner
+            return self.contexts[key]
+
+    def bind(self, workflow, pid, *, kind='application'):
+        key = ('assessment', pid) if kind == 'assessment' else pid
+        with self.context_lock:
+            if key in self.contexts and self.contexts[key] is not workflow:
                 raise Refused('APPLICATION_CONTEXT', 'This company tool already owns a different application context.')
-            self.contexts[pid] = workflow
+            self.contexts[key] = workflow
 
     def owned(self, request_id, application_id, action):
-        request = self.requests.read(request_id)
-        if (request.get('by') not in PERSON_BY or request.get('intent') != action
-                or application_id not in request.get('applications', {})):
-            raise Refused('CURRENT_REQUEST_REQUIRED', 'This user request does not name this company action.')
-        pid = slug(application_id)
-        root = Workspace(self.root)
-        path = root.data/'postings'/(pid+'.json')
-        if not path.resolve().is_relative_to(self.root):
-            raise Refused('WORKSPACE_PATH', 'The company record must remain in this workspace.')
-        rec = read_json(path)
-        if not isinstance(rec, dict) or rec.get('id') != pid:
-            raise Refused('NOT_FOUND', 'No owned application record.')
-        from workspace import company as company_for, company_identity
-        company = company_for(self.root, rec)
-        identity = company_identity(rec,company)
-        site = company.get('adapter') or rec.get('adapter') or rec.get('site')
-        if not all(isinstance(v, str) and v.strip() for v in (identity, site)):
-            raise Refused('COMPANY_SCOPE', 'The application needs an explicit company and adapter site.')
-        # Adapter code may change as the company agent learns; identity does not.
-        revision = fingerprint({'company':identity, 'name':rec.get('company'),
-            'identity_revision':company.get('identity_revision')})
-        return dict(id=pid, company_key=identity, company_revision=revision, site=site)
+        return self.requests.owned(request_id, application_id, action)
 
     def dispatch(self, application, *, current_request_id, action):
         from workspace import company_gate
@@ -92,7 +87,7 @@ class CompanyWork:
         scope = event['scope']
         if event['event'] == 'dispatch':
             reserve_company(self.root, scope)
-            target = self.root/'.private/work-requests'/scope['current_request_id']/'applications'/(scope['application_id']+'.json')
+            target = self.requests.execution_directory(scope['current_request_id'])/'applications'/(scope['application_id']+'.json')
             write_json(target,dict(id=scope['application_id'],state='queued',company_scope=deepcopy(scope)))
         directory = self._path(scope['dispatch_id'])
         with locked(directory):
@@ -102,21 +97,35 @@ class CompanyWork:
             write_json(path, events)
         if event['event'] == 'result':
             work = deepcopy(event['work_receipt'])
-            directory = self.root/'.private/work-requests'/scope['current_request_id']
+            directory = self.requests.execution_directory(scope['current_request_id'])
             write_json(directory/'applications'/(scope['application_id']+'.json'), work)
-            from work_requests import _finish_pending
-            _finish_pending(self.requests, scope['current_request_id'], scope['application_id'],
-                'completed' if work['state'] in ('filled','submitted','completed') else work['state'])
+            if self.requests.kind(scope['current_request_id']) == 'assessment':
+                self.requests.project(scope['current_request_id'], scope['application_id'], work,
+                                      browser=self.owner(scope).browser)
+            else:
+                from work_requests import _finish_pending
+                _finish_pending(self.requests, scope['current_request_id'], scope['application_id'],
+                    'completed' if work['state'] in ('filled','submitted','completed') else work['state'])
         if self.publisher:
             self.publisher(deepcopy(event))
 
-    def engine(self, dispatch_id, *, attempt_nonce='initial', cancel_event=None):
+    def engine(self, dispatch_id, *, attempt_nonce='initial', cancel_event=None, assessment_answers=None):
+        answers_digest = None
+        if assessment_answers is not None:
+            scope = self.workers.receipt(dispatch_id)['scope']
+            if self.requests.kind(scope['current_request_id']) != 'assessment' or scope['action'] != 'fill':
+                raise Refused('COMPANY_TOOL', 'Answer data is accepted only for assessment-fill engine work.')
+            from assessment_work import validate_answers
+            assessment_answers = validate_answers(assessment_answers)
+            answers_digest = fingerprint(assessment_answers)
         path = self._attempt(dispatch_id, attempt_nonce)
         with locked(path.parent, blocking=False):
             saved = read_json(path)
             if saved is not None:
                 if not isinstance(saved, dict) or saved.get('nonce') != attempt_nonce or saved.get('dispatch_id') != dispatch_id:
                     raise Refused('COMPANY_ATTEMPT', 'Inspect the invalid tool receipt without repeating it.')
+                if saved.get('assessment_answers_digest') != answers_digest:
+                    raise Refused('COMPANY_ATTEMPT_CONFLICT', 'This nonce already binds different answer data; inspect its original receipt.')
                 if saved.get('state') == 'running':
                     saved.update(state='uncertain', work_receipt=dict(id=saved['scope']['application_id'],
                         state='uncertain', error={'code':'COMPANY_TOOL_INTERRUPTED'}))
@@ -130,16 +139,19 @@ class CompanyWork:
                     raise Refused('COMPANY_TOOL_UNCERTAIN', 'Resolve the existing uncertain tool attempt; do not repeat it.')
                 if prior.get('state') == 'submitted':
                     raise Refused('COMPANY_TOOL_COMPLETED', 'Finish the confirmed submission; do not start another engine attempt.')
-            workflow = self.workflow(scope['application_id'])
-            directory = self.root/'.private/work-requests'/scope['current_request_id']
+            workflow = self.owner(scope)
+            directory = self.requests.execution_directory(scope['current_request_id'])
             intent = dict(version=1, dispatch_id=dispatch_id, nonce=attempt_nonce,
                 scope=scope, state='running', started_at=now())
+            if self.requests.kind(scope['current_request_id']) == 'assessment':
+                intent['assessment_answers_digest'] = answers_digest
             write_json(path, intent)
             write_json(self._path(dispatch_id, 'latest.json'), {'nonce':attempt_nonce})
             from work_requests import _perform
             receipt = _perform(workflow, {'id':scope['application_id']}, action=scope['action'],
                 current_request_id=scope['current_request_id'], cancel_event=cancel_event or Event(),
-                directory=directory, receipt_path=self._path(dispatch_id,'attempts',path.stem+'.engine'), finish_pending=False)
+                directory=directory, receipt_path=self._path(dispatch_id,'attempts',path.stem+'.engine'), finish_pending=False,
+                assessment_answers=assessment_answers)
             result = dict(intent, state=receipt['state'], work_receipt=receipt, finished_at=now())
             result['continuation'] = {'operation':'finish', 'result':{'attempt_nonce':attempt_nonce,
                 'notes':[], 'opencli_commands':[]},
@@ -147,7 +159,9 @@ class CompanyWork:
             if receipt['state'] == 'filled':
                 result['snapshot'] = self.requests.snapshot(workflow, scope['application_id'])
             if receipt['state'] == 'submitted':
-                result['submission_snapshot'] = self.submission_snapshot(workflow,scope)
+                result['submission_snapshot'] = (deepcopy(receipt['native_receipt'])
+                    if self.requests.kind(scope['current_request_id']) == 'assessment'
+                    else self.submission_snapshot(workflow,scope))
             write_json(path, result)
             return result
 
@@ -171,10 +185,14 @@ class CompanyWork:
         if (not isinstance(work, dict) or work.get('id') != scope['application_id']
                 or work.get('state') != attempt['state']):
             raise Refused('COMPANY_RESULT_UNVERIFIED', 'The actual engine receipt is incomplete.')
-        workflow = workflow if workflow is not None else self.workflow(scope['application_id'])
+        workflow = workflow if workflow is not None else self.owner(scope)
         if work['state'] == 'filled' and attempt.get('snapshot') != self.requests.snapshot(workflow, scope['application_id']):
             raise Refused('COMPANY_RESULT_STALE', 'The filled application changed before the agent finished.')
         if work['state'] == 'submitted':
+            if self.requests.kind(scope['current_request_id']) == 'assessment':
+                self.requests.verify_submission(scope['current_request_id'], scope['application_id'], work)
+                return dict(deepcopy(work), company_scope=deepcopy(scope),
+                    agent_notes=deepcopy(result.get('notes', [])), opencli_commands=deepcopy(result.get('opencli_commands', [])))
             rec = workflow.record(scope['application_id'])
             entry = self.requests.read(scope['current_request_id'])['applications'][scope['application_id']]
             if entry.get('state') != 'completed' or rec.get('status') != 'applied' or not rec.get('submission',{}).get('confirmed_at'):
@@ -201,8 +219,9 @@ class CompanyWork:
         scope = self.workers.scope(dispatch_id)
         self.reservation(scope)
         self.requests.selection(scope['current_request_id'], scope['application_id'], intent=scope['action'])
-        workflow = self.workflow(scope['application_id'])
-        if Path(workflow.root).resolve() != self.root or workflow.posting_id != scope['application_id']:
+        workflow = self.owner(scope)
+        target = (workflow.target_id if self.requests.kind(scope['current_request_id']) == 'assessment' else workflow.posting_id)
+        if Path(workflow.root).resolve() != self.root or target != scope['application_id']:
             raise Refused('APPLICATION_CONTEXT', 'This tool owns one workspace and application.')
         return scope, workflow
 
@@ -216,6 +235,8 @@ class CompanyWork:
             return dict(scope=scope, observation=page)
 
     def _learning_meta(self, scope, workflow):
+        if self.requests.kind(scope['current_request_id']) != 'application':
+            raise Refused('COMPANY_LEARNING_SCOPE', 'Assessment source learning needs a separate owned target contract.')
         from site_adapters import SiteAdapters, identifier
         rec = workflow.record(scope['application_id'])
         company = workflow.company(rec)
@@ -344,16 +365,22 @@ class CompanyWork:
 
 
 def run(root, dispatch_id, *, operation='engine', attempt_nonce='initial', result=None, payload=None, **dependencies):
+    if operation == 'engine' and payload is not None:
+        from assessment_work import validate_answers
+        try:
+            validate_answers(payload)
+        except Refused as error:
+            raise Refused('COMPANY_TOOL', 'Supply exact assessment answer data for the engine operation.') from error
     if operation.startswith('learning-'):
         if not isinstance(payload, dict) or result is not None:
             raise Refused('COMPANY_TOOL', 'Supply the exact learning JSON input without a completion result.')
         if operation == 'learning-preview' and set(payload) != {'layer','edit','expected_revision'}:
             raise Refused('COMPANY_TOOL', 'Preview needs exactly layer, edit and expected_revision.')
-    elif payload is not None:
-        raise Refused('COMPANY_TOOL', 'Only learning operations accept a JSON input.')
+    elif payload is not None and operation != 'engine':
+        raise Refused('COMPANY_TOOL', 'JSON input belongs to learning or assessment-fill engine work.')
     broker = CompanyWork(root, **dependencies)
     if operation == 'engine':
-        return broker.engine(dispatch_id, attempt_nonce=attempt_nonce)
+        return broker.engine(dispatch_id, attempt_nonce=attempt_nonce, assessment_answers=payload)
     if operation == 'finish':
         return broker.finish(dispatch_id, result)
     if operation == 'receipt':

@@ -421,8 +421,44 @@ class OpenCLIBrowser:
             raise Refused("BROWSER_WRITES_DISABLED", "Browser assistance is disabled in your settings. Change that choice before requesting a form fill.")
         if current.get('live_browser_writes') not in (None, 'Enabled'):
             raise Refused('BROWSER_PREFERENCE', 'Choose Enabled, Disabled or an unset browser-assistance preference.')
-        if self.state and current.get("account") != self.state["account"]:
+        if self.state and self.state.get('purpose') == 'assessment':
+            self._assessment_owner().check(self)
+        elif self.state and current.get("account") != self.state["account"]:
             raise Refused("IDENTITY_OR_PAGE", "The chosen account changed; release the old form before using another account.")
+
+    def _assessment_owner(self):
+        if (self.state or {}).get('purpose') == 'assessment':
+            from assessment_work import AssessmentBrowserOwner
+            return AssessmentBrowserOwner(self.root, self.state.get('assessment_id'))
+        return None
+
+    def open_assessment(self, assessment_id, handle):
+        from assessment_work import AssessmentBrowserOwner
+        owner = AssessmentBrowserOwner(self.root, assessment_id)
+        Agents._private_path(self.root, '.private/browser/' + handle + '.json')
+        if self._path(handle).exists():
+            raise Refused('ASSESSMENT_BROWSER_CHANGED', 'Bind the existing assessment lease; never open it again.')
+        binding = owner.binding
+        self._open_owned(binding['url'], binding['account'], binding['proof_site'], handle,
+            purpose='assessment', lease_metadata=dict(assessment_id=assessment_id,
+                binding_digest=owner.record['binding_digest'], choice_url=binding['url'], choice_catalog={}))
+        self.state.pop('posting_id', None)
+        write_json(self._path(handle), self.state)
+        return deepcopy(self.state)
+
+    def bind_assessment(self, assessment_id, handle):
+        Agents._private_path(self.root, '.private/browser/' + handle + '.json')
+        state = read_json(self._path(handle), {})
+        if state.get('purpose') != 'assessment' or state.get('assessment_id') != assessment_id:
+            raise Refused('ASSESSMENT_BROWSER_CHANGED', 'This lease belongs to a different target kind or assessment.')
+        self._bind_identity(handle)
+        return deepcopy(self.state)
+
+    def assessment_evidence(self):
+        owner = self._assessment_owner()
+        if owner is None:
+            raise Refused('ASSESSMENT_BROWSER_OWNER_REQUIRED', 'Use an engine-owned assessment browser.')
+        return owner.evidence(self)
 
     def _path(self, handle):
         if not isinstance(handle, str) or not re.fullmatch(r"[a-z0-9-]{1,240}", handle):
@@ -694,7 +730,7 @@ class OpenCLIBrowser:
         if not isinstance(parent,dict) or any(not isinstance(parent.get(key),str) or not parent[key] for key in ('handle','tab','context')):
             raise Refused('NO_ACTIVE_FORM','Use an exact owned browser lease.')
         lease={key:parent.get(key) for key in keys}
-        captured={key:parent.get(key) for key in (*keys,'origin','purpose','phase')}
+        captured={key:parent.get(key) for key in (*keys,'origin','purpose','phase','assessment_id','binding_digest')}
         view=copy(self)
         view.state=deepcopy(parent)
         runner=self.runner
@@ -855,8 +891,11 @@ class OpenCLIBrowser:
             raise Refused("TAB_MISSING", "The saved browser session is unavailable; resume the job.")
         if state.get('guest_probe'):
             raise Refused('PROBE_ONLY', 'A guest probe cannot attach as a signed-in application.')
-        if state.get('purpose','application')!='application':
+        if state.get('purpose','application') not in ('application', 'assessment'):
             raise Refused('SURFACE_READER_REQUIRED','Use the account-asset facade for its recorded surface lease.')
+        if state.get('purpose') == 'assessment':
+            from assessment_work import AssessmentBrowserOwner
+            AssessmentBrowserOwner(self.root, state.get('assessment_id')).check(self, state=state)
         previous = deepcopy(self.state)
         context = self._proof(state["account"], state["site"], state["origin"])
         if context != state["context"] or read_json(self._path(handle)) != state or self.state != previous:
@@ -916,17 +955,22 @@ class OpenCLIBrowser:
         """Workspace readers return data; native safety observations remain authoritative."""
         from reader_source import native_reader_source
         base = native_reader_source(CODE / 'tools/form-page.js')
-        current = read_json(self.root / 'data/active.json', {})
-        posting_id = (self.state or {}).get('posting_id') or getattr(self,'posting_id',None) or current.get('posting_id','')
-        rec = read_json(self.root / 'data/postings' / (posting_id + '.json'), {})
         from workflow import Workflow
-        owner = Workflow(self.root, browser=self, posting_id=posting_id or None)
-        knowledge = owner.adapter_knowledge(rec)
+        assessment = self._assessment_owner()
+        if assessment is not None:
+            owner = Workflow(self.root, browser=self)
+            knowledge = assessment.knowledge()
+        else:
+            current = read_json(self.root / 'data/active.json', {})
+            posting_id = (self.state or {}).get('posting_id') or getattr(self,'posting_id',None) or current.get('posting_id','')
+            rec = read_json(self.root / 'data/postings' / (posting_id + '.json'), {})
+            owner = Workflow(self.root, browser=self, posting_id=posting_id or None)
+            knowledge = owner.adapter_knowledge(rec)
         script = knowledge['reader']['source'].strip().removesuffix(';') if knowledge and knowledge.get('reader') else None
         saved_binding = (knowledge or {}).get('stored_file_binding')
         saved_descriptor = (knowledge or {}).get('observer_descriptor') if saved_binding and saved_binding.get('enabled') else None
         from saved_file_fields import attestations
-        saved_attestations = attestations(owner,rec,self)
+        saved_attestations = [] if assessment is not None else attestations(owner,rec,self)
         rules = json.dumps(read_json(owner.answer_path('labels.json'), {}))
         prompt_reader = Path(__file__).with_name('prompt-page.js').read_text().strip()
         from field_policy import HUMAN_SCOPE_FIELDS
@@ -1052,6 +1096,11 @@ class OpenCLIBrowser:
             if stops != previous:write_json(self.root / '.private/auth-stops.json',stops)
 
     def _adapter(self, operation, execute, *, context=None):
+        assessment = self._assessment_owner()
+        if assessment is not None:
+            from site_adapters import SiteAdapters
+            return SiteAdapters().invoke(assessment.binding['adapter_site'], operation,
+                execute=execute, context=context)['result']
         from workflow import Workflow
         pid = (self.state or {}).get('posting_id') or getattr(self,'posting_id',None)
         if not pid: return execute(None, context=context)

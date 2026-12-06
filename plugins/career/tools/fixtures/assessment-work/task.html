@@ -1,0 +1,19 @@
+<h1>Reasoning assessment</h1>
+<meta name="assessment-context" content="__CONTEXT_DIGEST__">
+<script id="task-definition" type="application/json">__TASK_JSON__</script>
+<form data-assessment-step="reasoning">
+  <label for="answer">Explain binary search</label>
+  <textarea id="answer" name="answer" required></textarea>
+  <p>Submit this exact reasoning answer.</p>
+  <button id="finish" type="submit">Finish assessment</button>
+</form>
+<script>
+window.assessmentInputs = 0; window.assessmentSubmits = 0;
+document.querySelector('#answer').addEventListener('input', () => window.assessmentInputs++);
+document.querySelector('form').addEventListener('submit', event => {
+  event.preventDefault(); window.assessmentSubmits++;
+  event.target.remove();
+  document.querySelector('h1').textContent = 'Assessment received';
+  document.body.insertAdjacentHTML('beforeend', '<p data-assessment-confirmation>Assessment received</p>');
+});
+</script>

@@ -5,6 +5,7 @@ from current_requests import CurrentRequests, fingerprint
 from runtime import PERSON_BY, Refused, assert_writable, locked, now, read_json, slug, write_json
 from worker_queue import WorkerQueue
 from workspace import Workspace, application_dir
+from work_request_store import WorkRequestStore
 
 DONE = {'filled', 'submitted'}
 RESTORE = {'NO_ACTIVE_FORM', 'TAB_MISSING', 'SESSION_LOST', 'BRIDGE_NOT_RUNNING'}
@@ -60,24 +61,33 @@ def _fill(workflow, pid, receipt):
 
 
 def _perform(workflow, application, *, action, current_request_id, cancel_event, directory,
-             receipt_path=None, finish_pending=True):
+             receipt_path=None, finish_pending=True, assessment_answers=None):
     pid = application['id']
     path = receipt_path or directory / 'applications' / (pid + '.json')
-    requests = CurrentRequests(directory.parents[2])
+    requests = WorkRequestStore(directory.parents[2])
+    native = requests.kind(current_request_id) == 'assessment'
     receipt = dict(id=pid, state='running', started_at=now(), phase='selection')
     write_json(path, receipt)
     context_valid = False
     try:
-        if getattr(workflow, 'posting_id', None) != pid or Path(workflow.root).resolve() != directory.parents[2]:
+        from assessment_work import AssessmentWork
+        owned_id = workflow.target_id if isinstance(workflow, AssessmentWork) else getattr(workflow, 'posting_id', None)
+        if (owned_id != pid or Path(workflow.root).resolve() != directory.parents[2]
+                or native != isinstance(workflow, AssessmentWork)):
             raise Refused('APPLICATION_CONTEXT', 'Each worker must own this workspace and application.')
         context_valid = True
         request = requests.selection(current_request_id, pid, intent=action)
         entry = request['applications'][pid]
-        if _attempted(workflow.root, workflow.record(pid)) or entry.get('claimed_at'):
+        if (not native and _attempted(workflow.root, workflow.record(pid))) or entry.get('claimed_at'):
             raise Refused('ALREADY_ATTEMPTED', 'Inspect the existing application attempt.')
         if cancel_event.is_set():
             receipt.update(state='cancelled')
             if finish_pending: _finish_pending(requests, current_request_id, pid, 'cancelled')
+        elif native:
+            receipt['phase'] = action; write_json(path, receipt)
+            receipt.update(workflow.perform(action, current_request_id, answers=assessment_answers, cancel_event=cancel_event))
+            if finish_pending:
+                requests.project(current_request_id, pid, receipt, browser=workflow.browser)
         elif action == 'fill':
             receipt['phase'] = 'fill'; write_json(path, receipt)
             _fill(workflow, pid, receipt)
@@ -133,14 +143,16 @@ def _perform(workflow, application, *, action, current_request_id, cancel_event,
                 raise Refused('WORK_REQUEST_OUTCOME', 'Submission has no confirmed completed outcome.')
             receipt.update(state='submitted', status=outcome['status'])
     except Exception as error:
-        entry = requests.read(current_request_id)['applications'][pid]
-        uncertain = entry.get('state') in ('claimed', 'uncertain') or bool(entry.get('claimed_at'))
+        entry = requests.execution_entry(current_request_id, pid)
+        uncertain = entry.get('state') in ('claimed', 'dispatching', 'uncertain') or bool(entry.get('claimed_at'))
         try:
-            uncertain = uncertain or (context_valid and _attempted(workflow.root, workflow.record(pid)))
+            uncertain = uncertain or (context_valid and (workflow.uncertain if native else _attempted(workflow.root, workflow.record(pid))))
         except Exception:
             uncertain = uncertain or receipt['phase'] == 'submit'
         receipt.update(state='uncertain' if uncertain else 'held', error=_error(
             error.code if isinstance(error, Refused) else 'WORKER_FAILED'))
+        if native and uncertain:
+            requests.freeze_uncertain(current_request_id, pid, receipt)
         if finish_pending: _finish_pending(requests, current_request_id, pid, 'uncertain' if uncertain else 'held')
     receipt['finished_at'] = now()
     write_json(path, receipt)
@@ -149,7 +161,7 @@ def _perform(workflow, application, *, action, current_request_id, cancel_event,
 
 def _complete(root, request, directory, receipt):
     previous_state, previous_applications = receipt.get('state'), receipt.get('applications')
-    requests = CurrentRequests(root)
+    requests = WorkRequestStore(root)
     from worker_queue import company_reservations
     reservations = {row['scope']['application_id']:row for row in company_reservations(root)
                     if row['scope']['current_request_id'] == request['id']}
@@ -198,13 +210,13 @@ def execute(root, request_id, *, workflow_factory=None, queue=None, agent_runner
     """
     root = Path(root).expanduser().resolve()
     assert_writable(root)
-    requests = CurrentRequests(root)
+    requests = WorkRequestStore(root)
     request = requests.read(request_id)
     if request.get('by') not in PERSON_BY or request.get('intent') not in ('fill', 'submit', 'apply') or not request.get('applications'):
         raise Refused('CURRENT_REQUEST_REQUIRED', 'Execute a current named user request.')
     for pid in request['applications']:
         slug(pid)
-    directory = root / '.private/work-requests' / request_id
+    directory = requests.execution_directory(request_id)
     with locked(directory, blocking=False):
         try:
             saved = read_json(directory / 'receipt.json')
@@ -232,28 +244,36 @@ def execute(root, request_id, *, workflow_factory=None, queue=None, agent_runner
             attempted = False
             try:
                 requests.selection(request_id, pid, intent=request['intent'])
-                source = workspace.data / 'postings' / (pid + '.json')
-                if not source.resolve().is_relative_to(workspace.root):
-                    raise Refused('WORKSPACE_PATH', 'The posting must stay in this workspace.')
-                rec = read_json(source)
-                if not isinstance(rec, dict) or rec.get('id') != pid:
-                    raise Refused('NOT_FOUND', 'No such posting.')
-                attempted = _attempted(root, rec)
+                if requests.kind(request_id) == 'application':
+                    source = workspace.data / 'postings' / (pid + '.json')
+                    if not source.resolve().is_relative_to(workspace.root):
+                        raise Refused('WORKSPACE_PATH', 'The posting must stay in this workspace.')
+                    rec = read_json(source)
+                    if not isinstance(rec, dict) or rec.get('id') != pid:
+                        raise Refused('NOT_FOUND', 'No such posting.')
+                    attempted = _attempted(root, rec)
+                    if not isinstance(rec.get('site'), str) or not rec['site'].strip():
+                        raise Refused('WORKER_APPLICATION', 'This application needs an explicit adapter site.')
+                else:
+                    attempted = bool(entry.get('execution_started_at'))
                 if entry.get('claimed_at') or attempted:
                     raise Refused('ALREADY_ATTEMPTED', 'Inspect the existing attempt.')
-                if not isinstance(rec.get('site'), str) or not rec['site'].strip():
-                    raise Refused('WORKER_APPLICATION', 'This application needs an explicit adapter site.')
                 applications.append(broker.owned(request_id,pid,request['intent']))
             except (Refused, OSError, ValueError) as error:
                 uncertain = entry.get('state') in ('claimed', 'uncertain') or bool(entry.get('claimed_at')) or attempted
                 write_json(path, dict(id=pid, state='uncertain' if uncertain else 'held',
                     finished_at=now(), error=_error(error.code if isinstance(error, Refused) else 'WORKSPACE_RECORD')))
                 _finish_pending(requests, request_id, pid, 'uncertain' if uncertain else 'held')
-        if workflow_factory is None:
+        if requests.kind(request_id) == 'assessment':
+            from assessment_work import AssessmentWork
+            original_factory = workflow_factory
+            workflow_factory = ((lambda application: original_factory(dict(application, kind='assessment')))
+                                if original_factory else (lambda application: AssessmentWork(root, application['id'])))
+        elif workflow_factory is None:
             from workflow import Workflow
             workflow_factory = lambda application: Workflow(root, posting_id=application['id'])
         def callback(workflow, application, **kwargs):
-            broker.bind(workflow, application['id'])
+            broker.bind(workflow, application['id'], kind=requests.kind(request_id))
             company = broker.dispatch(application,current_request_id=request_id,
                                               action=kwargs['action'])
             while True:
