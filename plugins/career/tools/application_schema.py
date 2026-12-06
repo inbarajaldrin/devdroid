@@ -7,9 +7,53 @@ from collections import Counter
 from copy import deepcopy
 import hashlib
 import json
+import math
 import re
 
 from runtime import Refused
+
+_NO_PREPARATION = object()
+
+
+def _preparation_data(value, active=None):
+    """Reject values the public JSON transport cannot preserve before any read."""
+    if value is None or type(value) in (str, bool):return
+    if type(value) is int and abs(value)<=9007199254740991:return
+    if type(value) is float and math.isfinite(value) and (not value.is_integer() or abs(value)<=9007199254740991):return
+    if type(value) is list or type(value) is dict and all(type(key) is str for key in value):
+        active=set() if active is None else active
+        if id(value) not in active:
+            active.add(id(value))
+            try:
+                for item in value if type(value) is list else value.values():_preparation_data(item,active)
+                return
+            finally:active.remove(id(value))
+    raise Refused('ADAPTER_SCHEMA_PREPARE','Preparation needs finite, losslessly representable JSON data.')
+
+
+def _prepared_context(value, original):
+    packet=value.get('prepare')
+    if (not isinstance(packet,dict) or set(packet)!={'version','ctx','assigned_keys','api_required_encoding'} or
+            type(packet['version']) is not int or packet['version']!=1 or not isinstance(packet['ctx'],dict) or
+            packet['api_required_encoding']!='unordered-set' or
+            packet['assigned_keys'] not in (['api_required'],['api_fields','api_required'])):
+        raise Refused('ADAPTER_SCHEMA_RECEIPT','The preparation receipt needs its exact context and assigned keys.')
+    _preparation_data(packet['ctx'])
+    actual=packet['ctx'];assigned=set(packet['assigned_keys'])
+    def json_numbers(data):
+        number=lambda text:float(text) or 0.0
+        return json.loads(json.dumps(data,allow_nan=False),parse_int=number,parse_float=number)
+    if (fingerprint(json_numbers({key:item for key,item in actual.items() if key not in assigned}))!=
+            fingerprint(json_numbers({key:item for key,item in original.items() if key not in assigned}))):
+        raise Refused('ADAPTER_SCHEMA_RECEIPT','Preparation changed unrelated context data.')
+    ids=actual.get('api_required')
+    provenance=value['evidence'].get('preparation')
+    origin=provenance.get('definition_origin') if isinstance(provenance,dict) else None
+    if (not isinstance(ids,list) or any(not isinstance(key,str) or not key for key in ids) or
+            len(ids)!=len(set(ids)) or origin not in ('caller-supplied','public-fetch','none')):
+        raise Refused('ADAPTER_SCHEMA_RECEIPT','Preparation needs explicit required IDs and definition provenance.')
+    result=deepcopy(actual);result['api_required']=set(ids)
+    return result
 
 
 def fingerprint(value):
@@ -21,11 +65,16 @@ def label(value):
 
 
 class ApplicationSchema:
-    def __init__(self,knowledge,rec,url,*,adapters=None,phase='definition'):
+    def __init__(self,knowledge,rec,url,*,adapters=None,phase='definition',prepare_context=_NO_PREPARATION):
         from site_adapters import SiteAdapters
         self.resolver=deepcopy(knowledge['schema_resolver'])
         self.policy=self.resolver.get('policy')
         self.phase=phase if self.policy is not None else None
+        self.prepared_context=None
+        if prepare_context is not _NO_PREPARATION:
+            if knowledge.get('site')!='workable' or phase!='prefill' or self.policy is None or type(prepare_context) is not dict:
+                raise Refused('ADAPTER_SCHEMA_PREPARE','Explicit preparation is supported only by Workable prefill context.')
+            _preparation_data(prepare_context)
         if self.policy is not None:
             if not isinstance(self.policy,dict):
                 raise Refused('ADAPTER_SCHEMA_POLICY','The schema policy must be a data object.')
@@ -45,6 +94,8 @@ class ApplicationSchema:
         self.coverage={}
         self.approved_coverage=None
         data={key:value for key,value in self.resolver.get('input_defaults',{}).items() if value is not None}
+        if 'prepare' in data and prepare_context is _NO_PREPARATION:
+            raise Refused('ADAPTER_SCHEMA_PREPARE','Pass preparation context explicitly to bind its complete receipt.')
         data['url']=url
         application_url=(rec.get('posting') or {}).get('apply_url') or rec.get('url')
         record_url=rec.get('url') if self.policy is not None else application_url
@@ -55,6 +106,8 @@ class ApplicationSchema:
                 data['url']=rec.get('url') or url
             if phase=='definition' and self.policy['definition_fallback']=='resolved-application' and application_url:
                 data['application_url']=application_url
+        if prepare_context is not _NO_PREPARATION:
+            data['prepare']=dict(version=1,ctx=deepcopy(prepare_context))
         receipt=(adapters or SiteAdapters()).invoke(knowledge['site'],'detail',
             [*self.resolver['arguments'],'--input',json.dumps(data)],company=self.resolver['company'])
         value=receipt.get('result')
@@ -62,6 +115,8 @@ class ApplicationSchema:
         if (not isinstance(value,dict) or value.get('status') not in ('available','unavailable','unsupported') or
                 not isinstance(value.get('source'),dict) or not isinstance(value.get('evidence'),dict)):
             raise Refused('ADAPTER_SCHEMA_RECEIPT','The schema resolver must distinguish a complete definition from an unavailable or unsupported read.')
+        if prepare_context is not _NO_PREPARATION:
+            self.prepared_context=_prepared_context(value,prepare_context)
         if value['status']=='unavailable' and not (self.phase=='prefill' and self.policy['prefill']['unavailable']=='native-only'):
             raise Refused('APPLICATION_SCHEMA_UNAVAILABLE','The enabled application definition could not be read; inspect its adapter or disable that source policy explicitly.')
         fields=value.get('fields')
@@ -77,10 +132,14 @@ class ApplicationSchema:
                 'ats_type' in field and not isinstance(field['ats_type'],str) for field in fields) or
                 len({field['key'] for field in fields})!=len(fields)):
             raise Refused('ADAPTER_SCHEMA_RECEIPT','Definition fields need unique keys, labels, required booleans and exact string options.')
+        if prepare_context is not _NO_PREPARATION and self.prepared_context['api_required']!={field['key'] for field in fields or [] if field['required']}:
+            raise Refused('ADAPTER_SCHEMA_RECEIPT','Prepared required IDs differ from the supplied definition.')
         self.definition=deepcopy(value)
         self.binding=dict(posting_id=rec['id'],record_url=record_url,application_url=application_url,
                           adapter=knowledge['site'],resolver=self.resolver) if self.policy else dict(
                           posting_id=rec['id'],record_url=record_url,adapter=knowledge['site'],resolver=self.resolver)
+        if prepare_context is not _NO_PREPARATION:
+            self.binding['preparation']=fingerprint(dict(url=data['url'],input=data['prepare'],post=value['prepare']))
         self.signature=fingerprint(dict(binding=self.binding,status=value['status'],source=value['source'],fields=fields))
 
     def _key(self,value):

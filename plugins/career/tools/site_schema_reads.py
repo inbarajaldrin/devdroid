@@ -444,6 +444,22 @@ def render_site_reads(source, site):
         'Board alias lookup, native option probing/replanning, Workable supplied-context/live-fetch '
         'scheduling and group/data-ui association, and Ashby Date writers are not ported by this policy. '
         'Metadata proof carries both scope and subset; no high wrapper is retired.\n')
+    if site == 'workable' and policy is not None:
+        notes += ('\nWorkable prefill accepts opt-in `prepare:{version:1,ctx:{...}}` on core-schema. '
+            'This returns the supplied context after the source assignments, with assigned_keys (assignments even '
+            'when equal), deterministic api_required IDs encoded as an unordered-set, and supplied/public-fetch/none '
+            'definition provenance. Missing/null schema fetches only with Python-truthy live; supplied [] never fetches. '
+            'No-live missing/null remains unavailable with fields:null. Context must be losslessly representable '
+            'finite JSON; normalized supplied rows require unique string IDs and boolean required flags. '
+            'Unsupported shapes hold before fetch. Caller data is not browser readiness or completion. '
+            'This opt-in does not change ordinary core-schema calls or retire whole prepare.\n')
+        original=policy_nodes['apply_workable','prepare']
+        output['proof'].append(dict(source='apply_workable.py',symbol='prepare',status='verified',
+            source_sha256=hashlib.sha256(ast.unparse(original).encode()).hexdigest(),
+            scope='workable-preparation-context',subset='normalized finite-JSON DATA context assignments and public-fetch scheduling only',
+            proof=['test_workable_preparation.py::test_public_context_presence_supplied_empty_and_nonempty',
+                   'test_workable_preparation.py::test_original_python_live_truthiness_and_exact_fetch',
+                   'test_workable_preparation.py::test_actual_public_adapter_to_schema_consumer_requiredness']))
     output['files'] = {'source-schema.js': script, 'source-schema-notes.md': notes}
     if site == 'lever':
         parser = 'import json\nimport re\nimport sys\nfrom html.parser import HTMLParser\n\n'
@@ -601,6 +617,57 @@ async function run(helper,input,fetch){
   if(helper==='shortcode'&&CORE_READY)return detached({url:string(input.url,'url')});
   if(!['schema','api_fields'].includes(helper))return fail('Unknown schema helper');return api_fields(input,fetch);
 }
+function preparationJSON(value){
+  if(value===null||typeof value==='string'||typeof value==='boolean')return;
+  if(typeof value==='number'&&Number.isFinite(value)&&(!Number.isInteger(value)||Number.isSafeInteger(value)))return;
+  if(Array.isArray(value)){value.forEach(preparationJSON);return;}
+  if(object(value)){Object.values(value).forEach(preparationJSON);return;}
+  throw Object.assign(Error('Preparation needs finite, losslessly representable JSON data'),{code:'ADAPTER_SCHEMA_PREPARE'});
+}
+function preparationFields(value){
+  const ids=new Set();
+  if(!Array.isArray(value))throw Object.assign(Error('Supply a normalized API field array'),{code:'ADAPTER_SCHEMA_PREPARE'});
+  for(const field of value){
+    if(!object(field)||typeof field.id!=='string'||!field.id||typeof field.required!=='boolean'||ids.has(field.id)||
+      field.label!==undefined&&typeof field.label!=='string'||
+      field.options!==undefined&&(!Array.isArray(field.options)||field.options.some(option=>typeof option!=='string'))||
+      field.type!==undefined&&field.type!==null&&typeof field.type!=='string')
+      throw Object.assign(Error('Supply normalized API rows with unique string IDs and boolean required flags'),{code:'ADAPTER_SCHEMA_PREPARE'});
+    ids.add(field.id);
+  }
+}
+async function prepareWorkable(input,fetch){
+  const packet=input.prepare;
+  if(!CORE_READY||!SCHEMA_POLICY||input.phase!=='prefill'||!object(packet)||
+      Object.keys(packet).sort().join(',')!=='ctx,version'||packet.version!==1||!object(packet.ctx))
+    throw Object.assign(Error('Workable preparation requires recognized prefill source and version-one context'),{code:'ADAPTER_SCHEMA_PREPARE'});
+  preparationJSON(packet.ctx);
+  const ctx=structuredClone(packet.ctx),assigned=['api_required'],attempts=[];
+  if(Object.hasOwn(ctx,'api_fields')&&ctx.api_fields!==null)preparationFields(ctx.api_fields);
+  let origin=ctx.api_fields!==undefined&&ctx.api_fields!==null?'caller-supplied':'none';
+  if((ctx.api_fields===undefined||ctx.api_fields===null)&&truth(ctx.live)){
+    assigned.unshift('api_fields');
+    const sc=detached({url:input.url});
+    ctx.api_fields=null;
+    if(sc){
+      origin='public-fetch';
+      const readFetch=async(url,init={})=>{
+        const row={url:String(url),method:init.method||'GET'};attempts.push(row);
+        try{const response=await fetch(url,init);row.status=response.status;return response;}
+        catch(error){row.error='transport';throw error;}
+      };
+      ctx.api_fields=await api_fields({sc},readFetch,true);
+    }
+  }
+  if(ctx.api_fields!==undefined&&ctx.api_fields!==null)preparationFields(ctx.api_fields);
+  ctx.api_required=[...new Set((ctx.api_fields||[]).filter(field=>field.required).map(field=>field.id))].sort();
+  const available=ctx.api_fields!==undefined&&ctx.api_fields!==null;
+  const fields=available?ctx.api_fields.map(field=>definitionField(field,field.id,field.label||field.id,field.options||[],field.type)):null;
+  return {status:available?'available':'unavailable',fields,
+    source:{site:'workable',helper:'core-schema',definition:'api_fields',preparation:'apply_workable.prepare'},
+    evidence:{definition_only:true,phase:'prefill',attempts,preparation:{definition_origin:origin}},
+    prepare:{version:1,ctx,assigned_keys:assigned,api_required_encoding:'unordered-set'}};
+}
 '''
 
 _SMARTRECRUITERS = r'''
@@ -698,13 +765,14 @@ function mergeAshby(page,defined){
   return {api_only_keys:missing};
 }
 async function coreSchema(input,fetch){
-  const allowed=['url','record_url','board','page_fields','phase','application_url'];
+  const allowed=['url','record_url','board','page_fields','phase','application_url',...(CORE_SITE==='workable'?['prepare']:[])];
   if(Object.keys(input).some(key=>!allowed.includes(key)))return fail('Unknown core-schema input');
   const url=string(input.url,'url');
   for(const key of ['record_url','board','application_url'])if(Object.hasOwn(input,key))string(input[key],key);
   const phase=Object.hasOwn(input,'phase')?input.phase:null;
   if(Object.hasOwn(input,'phase')&&!['prefill','definition'].includes(phase))return fail('Choose prefill or definition as the explicit phase');
   if(!phase&&Object.hasOwn(input,'application_url'))return fail('application_url requires an explicit phase');
+  if(CORE_SITE==='workable'&&Object.hasOwn(input,'prepare'))return prepareWorkable(input,fetch);
   const hasPage=Object.hasOwn(input,'page_fields');
   if(hasPage&&(!Array.isArray(input.page_fields)||input.page_fields.some(field=>!object(field))))return fail('Supply page_fields as an array of objects');
   const source={site:CORE_SITE,helper:'core-schema'},evidence={definition_only:true,attempts:[],...(phase?{phase}:{})};

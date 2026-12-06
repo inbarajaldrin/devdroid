@@ -512,7 +512,10 @@ def test_source_policy_is_gated_nonretiring_data(policy_source,site):
     assert rendered['schema_resolver']['policy']==POLICIES[site]
     assert rendered['schema_resolver']['policy']['definition_key_transform']==dict(op='strip-suffix',suffix='[]')
     assert 'key_transform' not in rendered['schema_resolver']['policy']['prefill']
-    metadata=[row for row in rendered['proof'] if row.get('subset')]
+    preparation=[row for row in rendered['proof'] if row.get('scope')=='workable-preparation-context']
+    assert len(preparation)==(1 if site=='workable' else 0)
+    assert all(row['symbol']=='prepare' and row['source']=='apply_workable.py' and row['subset'] for row in preparation)
+    metadata=[row for row in rendered['proof'] if row.get('subset') and row not in preparation]
     assert metadata and all(row['scope']==row['subset']=='schema-policy-metadata' for row in metadata)
     high={'greenhouse_prefill','ashby_prefill','form_definition','definition_blockers','greenhouse_board_for','required_gaps','prepare'}
     assert not high.intersection(name for names in rendered['replacements'].values() for name in names)
