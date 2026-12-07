@@ -211,6 +211,10 @@ test("an agent's JSON send carries its own name; a job with no agent stays plain
   const invoke=(payload,env)=>{const p=promisify(execFile)(process.execPath,[path.resolve(__dirname,'../scripts/text.cjs'),'request'],{env});p.child.stdin.end(JSON.stringify(payload));return p;};
   await invoke({cmd:'send',chat:'group@g.us',message:'hi'},{...base,CLAUDE_CODE_SESSION_ID:'11111111-1111-4111-8111-111111111111'});
   assert.equal(actual.target.id,'11111111-1111-4111-8111-111111111111');assert.equal(actual.target.agent,'claude');
+  // Known only by its id, the session sends no placeholder name, so the engine uses its current one (it once showed as "Claude · claude").
+  assert.equal(actual.name,undefined);
+  await invoke({cmd:'send',chat:'group@g.us',message:'hi'},{...base,TEXT_TARGET:JSON.stringify({kind:'live',agent:'claude',host:'box',id:'11111111-1111-4111-8111-111111111111',name:'reviewer'})});
+  assert.equal(actual.name,'reviewer');
   await invoke({cmd:'send',chat:'group@g.us',message:'reminder'},base);
   assert.equal(actual.target,undefined);
 });
