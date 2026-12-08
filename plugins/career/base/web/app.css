@@ -792,8 +792,12 @@ input:not([type=checkbox]):not([type=radio]), textarea, select { border: 1px sol
 textarea { resize: vertical; width: 100%; }
 .topbar { position: absolute; top: max(10px, env(safe-area-inset-top)); right: 12px; height: 38px; padding: 0; border: 0; background: none; pointer-events: none; }
 .topbar .brand, .topbar > .grow, #btn-pair { display: none; }
-.topbar { position: sticky; top: 0; left: auto; right: auto; height: 0; padding: 0 16px; background: var(--bg); }
-.topbar:has(.toast) { height: 42px; border-bottom: 1px solid var(--sep); }
+.topbar { position: sticky; top: 0; left: auto; right: auto; height: 0; padding: 0; background: none; border: 0; }
+/* One notice at a time in a band at the top edge. It overlays only the page's top margin, so content never
+   jumps, and it leaves the floating bar, the chat bubble and action bars clear. */
+#toasts { position: fixed; top: 0; left: 0; right: 0; z-index: 58; pointer-events: none; }
+#toasts:has(.toast) { display: flex; align-items: center; height: calc(42px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 20px 0; background: var(--bg); border-bottom: 1px solid var(--sep); }
+#toasts .toast { background: none; padding: 0; }
 /* Refresh scrolls away with the page instead of floating over content. */
 body > #btn-refresh { position: absolute; right: 12px; top: max(12px, env(safe-area-inset-top)); z-index: 5; }
 .ff-value { line-height: 1.55; padding: 3px 0; }
