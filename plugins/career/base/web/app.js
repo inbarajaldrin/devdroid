@@ -3091,6 +3091,7 @@
     if (!rows.length) return h('section', {class: 'company-card'}, h('header', {class: 'hstack'}, h('h3', {class: 'grow'}, company)), body);
     return h('section', {class: 'company-card'}, h('header', {class: 'hstack'}, h('h3', {class: 'grow'}, company), count), body, status, send);
   }
+  const waitingHeading = n => h('h2', {class: 'section-heading'}, n ? `Waiting on you · ${n} ${n === 1 ? 'company' : 'companies'}` : 'Waiting on you');
   function renderCompanyQuestions(pane, onlyCompany = null) {
     const state = loadState('questions', 'questions') || loadState('postings', 'your applications');
     if (state) return pane.replaceChildren(pageTitle('Questions'), state);
@@ -3102,7 +3103,7 @@
       if (!groups.has(company)) groups.set(company, []);
       groups.get(company).push(q);
     }
-    const readySection = h('section', {class: 'ready-section'}, h('h2', null, 'Ready to send'));
+    const readySection = h('section', {class: 'ready-section'}, h('h2', null, ready.length ? `Ready to send · ${ready.length}` : 'Ready to send'));
     if (ready.length) {
       const selected = new Set(ready.map(p => p.id));
       const button = h('button', {type: 'button', class: 'btn primary'}, `Send ${selected.size}`);
@@ -3129,7 +3130,7 @@
     if (!onlyCompany && WIDE.matches && pane.classList.contains('pane-list')) {
       const chosen = groups.has(S.questionCompany) ? S.questionCompany : [...groups.keys()][0];
       S.questionCompany = chosen;
-      return pane.replaceChildren(pageTitle('Questions'), readySection, h('h2', {class: 'section-heading'}, 'Waiting on you'),
+      return pane.replaceChildren(pageTitle('Questions'), readySection, waitingHeading(groups.size),
         groups.size ? h('nav', {class: 'company-index', 'aria-label': 'Companies'}, [...groups].map(([company, rows]) =>
           h('a', {href: '#/questions', 'aria-current': String(company === chosen), onclick: event => {
             event.preventDefault(); S.questionCompany = company; render({data: true, detail: true});
@@ -3137,7 +3138,7 @@
           h('p', {class: 'empty'}, 'Nothing is waiting on you.'));
     }
     pane.replaceChildren(...(onlyCompany && pane.classList.contains('pane-detail') ? [] : [pageTitle('Questions')]),
-      ...(!onlyCompany ? [readySection, h('h2', {class: 'section-heading'}, 'Waiting on you')] : []),
+      ...(!onlyCompany ? [readySection, waitingHeading(groups.size)] : []),
       ...[...groups].map(([company, rows]) => companyQuestionCard(company, rows, waiting.get(company))),
       ...(!groups.size ? [h('p', {class: 'empty'}, 'Nothing is waiting on you.')] : []));
   }

@@ -120,7 +120,7 @@ def test_live_client_preview_edit_comment_and_applied_use_the_real_server(reader
         click('Pair');wait("localStorage.getItem('careerapp.token')==='synthetic-api-token'")
         evaluate("location.hash='#/questions';true")
         wait("!!document.querySelector('a[href=\"#/preview/job-one\"]')")
-        assert evaluate("document.querySelector('.pane-list').innerText.includes('Ready to send')")
+        assert evaluate("document.querySelector('.pane-list').textContent.includes('Ready to send')")
         evaluate("document.querySelector('a[href=\"#/preview/job-one\"]').click();true")
         wait("!!document.querySelector('.preview-page .ff')")
         assert evaluate("document.querySelectorAll('.ff button[aria-label^=\"Comment on\"]').length")==len(system.fill('job-one')['rows'])
