@@ -1895,7 +1895,8 @@
     const a = p.application;
     const sub = dayOf(a.submitted_at);
     const days = a.days_since_submitted;
-    const last = a.last_event && str(a.last_event.text);
+    // Only what the company did shows here; the importer's and agents' own log lines stay in the timeline.
+    const last = a.last_event?.kind === 'email' && str(a.last_event.text);
     return h('a', { class: 'row applied-row', href: appliedHash(p.id), 'data-id': p.id },
       logoView(logoOf(p), p.company, 28, 6),
       h('span', { class: 'body' },
