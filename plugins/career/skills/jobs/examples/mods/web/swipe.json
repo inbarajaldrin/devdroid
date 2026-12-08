@@ -1,0 +1,6 @@
+{
+  "api_version": 3,
+  "id": "swipe",
+  "label": "Swipe mode",
+  "module": "swipe.js"
+}
