@@ -22,6 +22,14 @@ from answer_fields import profile_node, profile_value, draft_supported, motivati
 from runtime import company_url, HOME, CODE, PERSON_BY, Refused, locked, now, read_json, slug, write_json, write_text
 
 
+def _origin(url):
+    try:
+        parsed = urlsplit(url) if isinstance(url, str) else None
+    except ValueError:
+        return None
+    return parsed.scheme + '://' + parsed.netloc if parsed and parsed.scheme == 'https' and parsed.netloc else None
+
+
 def confirmed_material(value):
     if isinstance(value, dict):
         if value.get("confirm"):
@@ -697,7 +705,7 @@ class Workflow:
             # Only the scoped dismissal primitive may act on the blocked page.
         page = self.browser._raw_read()
         url = (rec.get('posting') or {}).get('apply_url') or rec['url']
-        if not self.posting_destination(url, page.get('url')):
+        if not self.application_destination(rec, url, page.get('url')):
             raise Refused('WRONG_APPLICATION', 'The dismiss surface is outside the selected posting.')
         actions = page.get('dismiss_controls', [])
         if not isinstance(actions, list):
@@ -1025,9 +1033,44 @@ class Workflow:
         from workspace import company
         return company(self.root, rec)
 
-    def proof_site(self, rec):
+    def login_site(self, rec):
+        """The company's jobs-login site (companies.yml login, else the record's)."""
         company = self.company(rec)
         return company.get('login') if company else rec.get('login') or rec.get('site')
+
+    def apply_origins(self, rec):
+        """{origin: {site, path}}: other origins the adapter says this site's applications continue on."""
+        if not (self.company(rec).get('adapter') or rec.get('adapter')):
+            return {}
+        return copy.deepcopy((self.adapter_knowledge(rec) or {}).get('apply_origins') or {})
+
+    def proof_site(self, rec):
+        """The jobs-login site proven for the application address.
+
+        It is the company's login, unless the application address is on an origin the adapter registered as another
+        jobs-login site (Indeed's form on smartapply.indeed.com): then that site. Sign-in still refuses a page outside
+        the site's registered origin, and a write still needs that site's grant."""
+        login = self.login_site(rec)
+        url = (rec.get('posting') or {}).get('apply_url') or rec.get('url')
+        spec = self.apply_origins(rec).get(_origin(url)) if login else None
+        return spec['site'] if spec else login
+
+    def origin_sites(self, rec, url):
+        """The owned browser lease's sites for the other origins this application may continue on."""
+        sites = {origin: spec['site'] for origin, spec in self.apply_origins(rec).items() if origin != _origin(url)}
+        return {'origin_sites': sites} if sites else {}
+
+    def application_destination(self, rec, url, target):
+        """A step stays under this posting, or under the declared path of an origin its applications continue on."""
+        if self.posting_destination(url, target):
+            return True
+        spec = self.apply_origins(rec).get(_origin(target))
+        try:
+            parsed = urlsplit(target)
+        except (TypeError, ValueError):
+            return False
+        return bool(spec and parsed.scheme == 'https' and not parsed.username and not parsed.password and
+                    parsed.path.startswith(spec['path']))
 
     def site_question(self, rec):
         import questions
@@ -1204,8 +1247,9 @@ class Workflow:
         if not isinstance(self.settings.get('resume_mode'),str) or not self.settings['resume_mode'].strip():
             raise Refused('SETUP_CHOICE_REQUIRED', 'Choose your CV strategy during setup.')
         proof_site = self.proof_site(rec)
-        if proof_site and approved is None:
-            rec['login'] = rec['site'] = proof_site
+        login_site = self.login_site(rec)
+        if login_site and approved is None:
+            rec['login'] = rec['site'] = login_site
             self.save(rec)
         if not isinstance(account, str) or not account.strip() or not rec.get("site") or not proof_site:
             self.site_question(rec)
@@ -1241,7 +1285,7 @@ class Workflow:
                     raise
                 else:
                     self.restoring = True
-                    page = self.browser.open(url, account, proof_site, handle)
+                    page = self.browser.open(url, account, proof_site, handle, **self.origin_sites(rec, url))
         else:
             try:
                 if approved is None and saved and saved[0]['material_role'] in self.material_roles(rec):
@@ -1249,7 +1293,7 @@ class Workflow:
                     prepare_account(self,rec)
                     page=self.browser.load_application()
                 else:
-                    page = self.browser.open(url, account, proof_site, handle)
+                    page = self.browser.open(url, account, proof_site, handle, **self.origin_sites(rec, url))
             except Refused as error:
                 if error.code == "BROWSER_WRITES_DISABLED":
                     write_json(self.active_path, {})
@@ -1265,7 +1309,7 @@ class Workflow:
         if journal.get("moving"):
             raise Refused("NAVIGATION_UNCERTAIN", "The previous navigation outcome is unknown. The person must inspect the tab before continuing.")
         known = [url] + [step["url"] for step in journal.get("steps", [])]
-        if not self.posting_destination(url, page.get("url", "")):
+        if not self.application_destination(rec, url, page.get("url", "")):
             raise Refused("WRONG_APPLICATION", "The saved tab left the application and its observed steps.")
         try:
             observe_display = getattr(self.browser, 'display_diagnostic', None)
@@ -1830,12 +1874,12 @@ class Workflow:
     def navigation_outcome(self, rec, page):
         path = self.adir(rec["id"]) / "steps.json"
         journal = read_json(path, {})
-        outside = not self.posting_destination((rec.get("posting") or {}).get("apply_url") or rec.get("url"), page.get("url", ""))
+        outside = not self.application_destination(rec, (rec.get("posting") or {}).get("apply_url") or rec.get("url"), page.get("url", ""))
         if outside and not journal.get("moving"):
             journal["moving"] = {"name":"Unresolved navigation", "url":page.get("url")}
         if journal.get("moving") or page.get("confirmation"):
             journal.setdefault("outcomes", []).append({"at":now(),"url":page.get("url"),"heading":page.get("heading"),"confirmation":page.get("confirmation")})
-            if journal.get("moving") and not page.get("confirmation") and self.posting_destination((rec.get("posting") or {}).get("apply_url") or rec.get("url"), page.get("url", "")):
+            if journal.get("moving") and not page.get("confirmation") and self.application_destination(rec, (rec.get("posting") or {}).get("apply_url") or rec.get("url"), page.get("url", "")):
                 journal.update(moving=None, observed_destination=self.step(page))
             write_json(path, journal)
         if page.get("confirmation"):
@@ -2057,7 +2101,7 @@ class Workflow:
         for _ in range(int(self.timing('max_steps'))):
             page = self._dismiss_requested_surface(rec, page)
             self.navigation_outcome(rec, page)
-            if not self.posting_destination(url, page.get("url", "")):
+            if not self.application_destination(rec, url, page.get("url", "")):
                 raise Refused("WRONG_APPLICATION", "The form left the selected posting. Its transition outcome is recorded; the person must inspect it.")
             descriptor = self.step(page)
             if page.get("apply_control") and not page.get("fields"):
@@ -2067,7 +2111,7 @@ class Workflow:
                           control.get('non_submitting') is True and bool(str(control.get('evidence') or '').strip()))
                 if not (link or button):
                     raise Refused("STEP_CONTROL", "Opening the form requires an observed link or a proven non-final native button.")
-                if control.get('href') and not self.posting_destination(url, control["href"]):
+                if control.get('href') and not self.application_destination(rec, url, control["href"]):
                     raise Refused("WRONG_APPLICATION", "Apply points to another posting; no navigation or fill was performed.")
                 write_json(journal_path, {"steps":steps, "current":descriptor["id"], "moving":control})
                 page = self.browser.advance("apply_control", control["name"])
@@ -2587,7 +2631,7 @@ class Workflow:
                 write_json(self.adir(fill["posting_id"]) / "steps.json", {"steps":entries, "current":entry["id"], "moving":control})
                 page = self.browser.advance("next_control", control["name"])
                 self.navigation_outcome(self.record(fill["posting_id"]), page)
-                if not self.posting_destination(fill["url"], page.get("url", "")):
+                if not self.application_destination(self.record(fill["posting_id"]), fill["url"], page.get("url", "")):
                     raise Refused("WRONG_APPLICATION", "The reviewed transition left the posting; its outcome is recorded.")
         write_json(self.adir(fill["posting_id"]) / "steps.json", {"steps":entries, "current":entries[-1]["id"], "moving":None})
         if schema:

@@ -277,7 +277,7 @@ def propose(workflow, pid, *, template_id=None):
                              reason=row.get('draft_note') or 'No current fact or saved answer covers this field.') for row in missing])
                 else:
                     material = workflow.material_digest(rec)
-                    fill = dict(url=_url(rec), account=workflow.settings['account'], site=workflow.proof_site(rec),
+                    fill = dict(url=_url(rec), account=workflow.settings['account'], site=workflow.login_site(rec),
                         proof_site=workflow.proof_site(rec), country=workflow.country(rec), material_digest=material,
                         review_min_words=workflow.threshold(), complete=True, rows=rows, steps=steps,
                         submit_control=steps[-1]['submit_control'], submission_terms=steps[-1]['submission_terms'])

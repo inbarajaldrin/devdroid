@@ -579,6 +579,52 @@ class OpenCLIBrowser:
             raise Refused("BROWSER_CONTEXT", "/sign-in must prove this owned browser, exact origin and requested site action.")
         return proof["contextId"]
 
+    @staticmethod
+    def _origin_of(url):
+        try:
+            parsed = urlsplit(url) if isinstance(url, str) else None
+        except ValueError:
+            return None
+        return parsed.scheme + '://' + parsed.netloc if parsed and parsed.scheme == 'https' and parsed.netloc else None
+
+    def _lease_origins(self, url, site, origin_sites):
+        """Validate the workflow's other application origins for one lease: {https origin: jobs-login site}."""
+        if not origin_sites:
+            return None
+        own = self._origin_of(url)
+        if (not isinstance(origin_sites, dict) or any(
+                not isinstance(origin, str) or self._origin_of(origin) != origin or origin == own or
+                not isinstance(other, str) or not re.fullmatch(r'[a-z][a-z0-9-]{0,62}', other) or other == site
+                for origin, other in origin_sites.items()) or len(set(origin_sites.values())) != len(origin_sites)):
+            raise Refused('BROWSER_CONTEXT', 'Each other application origin needs its own registered jobs-login site.')
+        return {'origin_sites': dict(origin_sites)}
+
+    def _declared_origin(self, url, state=None):
+        state = self.state if state is None else state
+        return self._origin_of(url) in ((state or {}).get('origin_sites') or {})
+
+    def _known_origin(self, url, state=None):
+        """The lease's own origin, or another origin its application continues on."""
+        state = self.state if state is None else state
+        try:
+            parsed = urlsplit(url) if isinstance(url, str) else None
+        except ValueError:
+            return False
+        return bool(parsed and parsed.scheme == 'https' and (
+            parsed.netloc == urlsplit(state['origin']).netloc or self._declared_origin(url, state)))
+
+    def _site_at(self, url, state=None):
+        """The jobs-login site for a page of this lease: the lease's site on its own origin, or the registered site
+        the adapter names for another origin the application continues on. Anything else is outside the lease."""
+        state = self.state if state is None else state
+        parsed = urlsplit(url) if isinstance(url, str) else None
+        if parsed and parsed.scheme == 'https' and parsed.netloc == urlsplit(state['origin']).netloc:
+            return state['site']
+        site = (state.get('origin_sites') or {}).get(self._origin_of(url))
+        if not site:
+            raise Refused('IDENTITY_OR_PAGE', 'The application left its verified employer origin.')
+        return site
+
     def _display_status(self, account, site=None, *, context=None):
         from browser_display import diagnostic, notice
         state = deepcopy(self.state)
@@ -620,8 +666,8 @@ class OpenCLIBrowser:
                 raise Refused('PROBE_PROFILE', 'The disposable probe context changed.')
             return
         state = deepcopy(self.state)
-        current = self._proof(state['account'], state['site'],
-                              state.get('choice_url') or state['origin'],
+        page = state.get('choice_url') or state['origin']
+        current = self._proof(state['account'], self._site_at(page, state), page,
                               action='upload' if upload else 'fill')
         if self.state != state:
             raise Refused('IDENTITY_OR_PAGE', 'The owned browser changed during its site grant proof.')
@@ -672,11 +718,13 @@ class OpenCLIBrowser:
         self.state["tab"] = result["page"]
         write_json(self._path(handle), self.state)
 
-    def open(self, url, account, site, handle):
+    def open(self, url, account, site, handle, *, origin_sites=None):
+        """Own the application tab. ``origin_sites`` names the registered site for each other origin the
+        application continues on (Indeed's form on smartapply.indeed.com); writes there prove that site's grant."""
         if (self.state and self.state.get('purpose')=='application-pending' or
                 read_json(self._path(handle),{}).get('purpose')=='application-pending'):
             raise Refused('APPLICATION_LEASE_EXISTS','The reserved application must retain its explicit loader and no-replay journal.')
-        self._open_owned(url,account,site,handle)
+        self._open_owned(url,account,site,handle,lease_metadata=self._lease_origins(url,site,origin_sites))
         return self.wait_settled()
 
     @staticmethod
@@ -999,7 +1047,8 @@ class OpenCLIBrowser:
         def location():
             value = view._command('eval', 'location.href')
             actual = urlsplit(value) if isinstance(value, str) else None
-            if not actual or actual.scheme != 'https' or (actual.scheme, actual.netloc) != (origin.scheme, origin.netloc):
+            if not actual or actual.scheme != 'https' or ((actual.scheme, actual.netloc) != (origin.scheme, origin.netloc)
+                                                         and not self._declared_origin(value, captured)):
                 raise Refused('IDENTITY_OR_PAGE', 'Observation left the owned application origin.')
             return value
         def credentials():
@@ -1022,7 +1071,7 @@ class OpenCLIBrowser:
         if any(not isinstance(field, dict) or credential_control(field)
                for field in [*page['fields'], *page.get('safety_fields', [])]):
             raise Refused('SENSITIVE_FIELD', 'Authentication evidence prevents exposing the native observation.')
-        if view._proof(captured['account'], captured['site'], after) != captured['context']:
+        if view._proof(captured['account'], self._site_at(after, captured), after) != captured['context']:
             raise Refused('IDENTITY_OR_PAGE', 'The owned context changed during observation.')
         check()
         return page
@@ -1574,7 +1623,7 @@ class OpenCLIBrowser:
             raise Refused('SURFACE_READER_REQUIRED','Use the value-free account-asset facade for this surface.')
         from runtime import company_url
         page = self._raw_read()
-        same_origin = isinstance(page,dict) and urlsplit(page.get('url','')).scheme=='https' and urlsplit(page.get('url','')).netloc==urlsplit(self.state['origin']).netloc
+        same_origin = isinstance(page,dict) and self._known_origin(page.get('url',''))
         if same_origin:
             if self.state.get('choice_url') != page['url']:
                 self.state.update(choice_url=page['url'],choice_catalog={})
@@ -1587,9 +1636,10 @@ class OpenCLIBrowser:
         if transition:
             if not isinstance(page, dict):
                 raise Refused("BROWSER_PROTOCOL", "The navigation returned no readable outcome.")
-            page["identity_verified"] = not self.state.get('guest_probe') and urlsplit(page.get("url", "")).scheme == "https" and urlsplit(page.get("url", "")).netloc == urlsplit(self.state["origin"]).netloc
+            page["identity_verified"] = not self.state.get('guest_probe') and self._known_origin(page.get("url", ""))
             return page
-        if not isinstance(page, dict) or company_url(page.get("url", "")) != company_url(self.state["origin"]):
+        if not isinstance(page, dict) or (company_url(page.get("url", "")) != company_url(self.state["origin"])
+                                          and not self._declared_origin(page.get("url"))):
             raise Refused("IDENTITY_OR_PAGE", "The application left its verified employer origin.")
         page["identity_verified"] = not self.state.get('guest_probe')
         from workflow import personal_control
@@ -1857,7 +1907,8 @@ class OpenCLIBrowser:
 
     def prepare_submit(self):
         state = deepcopy(self.state)
-        context = self._proof(state["account"], state["site"], state.get("choice_url") or state["origin"])
+        page = state.get("choice_url") or state["origin"]
+        context = self._proof(state["account"], self._site_at(page, state), page)
         if self.state != state or context != state["context"]:
             raise Refused("IDENTITY_OR_PAGE", "The verified context changed before submission.")
         if not self.state.get('guest_probe'):
