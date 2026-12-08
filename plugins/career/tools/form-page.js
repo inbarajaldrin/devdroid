@@ -204,6 +204,8 @@
       if(searches.length && !search)problem ||= 'Unread popup search: ';
       [el,popup,list].filter(Boolean).forEach(node=>{popupOwned.add(node);ownedMenus.add(node);});
       if(list)dom.all('[role=listbox]',list).forEach(node=>{popupOwned.add(node);ownedMenus.add(node);});
+      // Option clicks are stock OpenCLI clicks, which take document selectors only.
+      if(!problem && dom.root(el)!==document)problem='Popup select inside a shadow root: ';
       if(problem){unreadable.push(problem+(name || text(el)));unknown.push({selector:selector(el),reason:problem+(name || text(el))});continue;}
       const live=open?dom.all('[role=option]',list).filter(option=>visible(option) && option.getAttribute('aria-disabled')!=='true').map(option=>({label:text(option),selector:selector(option),key:''})):[];
       if(live.some(option=>!option.label) || new Set(live.map(option=>option.label)).size!==live.length){unread(el,'Ambiguous dropdown options: '+name);continue;}
