@@ -62,7 +62,7 @@ def test_actual_today_tap_queue_workflow_and_ledger_consume_production_proposal(
     if wizard:
         system.browser = Steps()
     observed(system)
-    options(system, review_mode='one_tap')
+    options(system, review_mode='one_tap', one_tap_drafts='reviewer')
     proposal = propose(system, 'fresh')
     assert proposal['state'] == 'proposed', proposal
     shown = tap_actions.preview(system, ['fresh'])
@@ -87,7 +87,7 @@ def test_actual_today_tap_queue_workflow_and_ledger_consume_production_proposal(
 
 @pytest.mark.parametrize('change', ['field', 'terms', 'material'])
 def test_new_question_terms_or_material_after_tap_hold_without_a_click(system, change, monkeypatch):
-    observed(system); options(system, review_mode='one_tap')
+    observed(system); options(system, review_mode='one_tap', one_tap_drafts='reviewer')
     proposal = propose(system, 'fresh'); assert proposal['state'] == 'proposed', proposal
     shown = tap_actions.preview(system, ['fresh'])
     action = tap_actions.today(system, ['fresh'], seen=shown['seen'], dispatcher=lambda *a, **k: {'ok': True, 'state': 'queued'})
@@ -111,7 +111,7 @@ def test_new_question_terms_or_material_after_tap_hold_without_a_click(system, c
 
 
 def test_missing_template_is_explicit_needs_preview_and_today_falls_back(system):
-    options(system, review_mode='one_tap')
+    options(system, review_mode='one_tap', one_tap_drafts='reviewer')
     result = propose(system, 'job-one')
     assert result['state'] == 'needs_preview' and result['code'] == 'PROPOSAL_TEMPLATE'
     assert result['approved_content'] is None and not system.browser.opened
@@ -290,7 +290,7 @@ def test_new_known_question_answered_from_the_profile_is_sent_on_one_tap(system,
     (system.root / 'profile.yml').write_text(yaml.safe_dump(profile))
     field = field_contract({'name': 'New known question', 'type': 'text', 'required': True, 'value': ''})
     system.classify(field, system.material(system.record('fresh')))
-    options(system, review_mode='one_tap')
+    options(system, review_mode='one_tap', one_tap_drafts='reviewer')
     proposal = propose(system, 'fresh'); assert proposal['state'] == 'proposed', proposal
     shown = tap_actions.preview(system, ['fresh'])
     action = tap_actions.today(system, ['fresh'], seen=shown['seen'], dispatcher=lambda *a, **k: {'ok': True, 'state': 'queued'})

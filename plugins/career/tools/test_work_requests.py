@@ -59,7 +59,7 @@ def issue(workflow, intent, pids=('job-one',)):
     else: entries = [requests.snapshot(workflow, pid) for pid in pids]
     if intent == 'apply':
         # Only the one-tap screen issues apply requests, in one-tap mode.
-        write_json(workflow.root / 'settings.json', {**read_json(workflow.root / 'settings.json'), 'review_mode': 'one_tap'})
+        write_json(workflow.root / 'settings.json', {**read_json(workflow.root / 'settings.json'), 'review_mode': 'one_tap', 'one_tap_drafts': 'reviewer'})
     return requests.issue(workflow, entries, intent=intent, by='phone')['id']
 
 

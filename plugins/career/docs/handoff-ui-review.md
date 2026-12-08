@@ -133,7 +133,7 @@ The lead review instance (`~/.local/share/career-review/`, port 7495) now serves
 | 2e9809f (merge curate) | Moved harness users keep one tap; `tools/curation.py` is the code part of curation (candidates, his rules, closed and duplicates, rank, size), called by the daily run's filter and curate stages; New for you shows only the batch; Home's "Apply to these N" |
 | 5021a7e (merge qclean) | Old harness questions retire to private history; answers, approved wording and label rules move; `tools/question_recheck.py` re-checks each live application from its stored form and asks only what is still needed |
 | 43af925 | Screens draw before the day's previews (/today) load |
-| 47788ea (merge onetap) | One tap fills and submits: the tap's current request is bound to the filled and reviewed form, and anything open, flagged or personal holds; the 25-word draft hold is two-tap only; Meta's dial-code "Code" list is not a code prompt |
+| 47788ea (merge onetap) | One tap fills and submits: the tap's current request is bound to the filled and reviewed form, and anything open, flagged or personal holds; the 25-word draft hold stays in one tap unless `one_tap_drafts` is set to `reviewer` (held pending Aldrin); Meta's dial-code "Code" list is not a code prompt |
 | 76c81e4 | A two-tap approval covers the run agent's posting notes it showed; reviewer posting warnings always hold |
 | 17e7de1 | Held one-tap applications show in Ready to send with the hold's reason, never as "Submitting" |
 

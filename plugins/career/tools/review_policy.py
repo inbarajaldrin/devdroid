@@ -28,12 +28,14 @@ def selection(root):
 def drafted_text_hold(settings, reviewer_enabled):
     """Whether a long drafted answer waits for the person's own approval of that draft.
 
-    Two taps: yes, at review_min_words words or more (25 by default). One tap: the
-    person trusts the agent's drafting, so drafted text goes through the reviewer
-    role instead; a reviewer flag on it still holds. Without an enabled reviewer
-    nothing would read the draft, so the hold stays in one-tap mode too.
+    Yes, at review_min_words words or more (25 by default). In one-tap mode the person can instead
+    let the reviewer role cover drafted text (settings `one_tap_drafts: "reviewer"`); a reviewer flag
+    on a draft still holds, and without an enabled reviewer the hold stays. The default is "person"
+    (held for him) until Aldrin decides (2026-12-08).
     """
-    return (settings or {}).get('review_mode', 'two_tap') != 'one_tap' or not reviewer_enabled
+    settings = settings or {}
+    return not (settings.get('review_mode') == 'one_tap' and settings.get('one_tap_drafts') == 'reviewer'
+                and reviewer_enabled)
 
 
 def needs_approval(box, policy, reviewer_enabled, threshold, *, drafts=True):
