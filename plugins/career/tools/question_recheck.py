@@ -50,6 +50,8 @@ ESSAY = re.compile(r'\b(?:why|tell us|describe|description|examples?|explain|int
 # A check that a person, not a tool, is applying (the harness's own "@never" label rule, Reliable Robotics 2026-11-17).
 # Q6: the agent never answers a bot check; the engine stops there and he completes it on the site.
 BOT_CHECK = re.compile(r'application verification|submitted directly by the applicant|please select .option [a-z]\b', re.I)
+# A question about one posting's own requirements has an answer per application, never per company.
+POSITION = re.compile(r'(?=.*\b(?:required|requirements?|listed|qualifications?)\b)(?=.*\b(?:this|the) (?:position|role|job|posting)\b)', re.I)
 YES_NO = re.compile(r'^\s*(?:do|does|did|are|is|was|were|will|would|have|has|can|could|should)\b', re.I)
 US_STATES = set('AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH '
                 'OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC'.split())
@@ -476,7 +478,8 @@ def ask_rules(root, recs, threshold):
             essay = is_essay(b, label, '', flags, threshold)
             if (_upload(b) or not b.get('required') or not _empty(b) or b.get('profile_key') or essay or label in labels):
                 continue
-            labels[label] = added[label] = dict(disposition='ask', scope='employer', meaning=label, origin='classifier',
+            labels[label] = added[label] = dict(disposition='ask', scope='application' if POSITION.match(label) else 'employer',
+                                                meaning=label, origin='classifier',
                                                 **({'human_only': True} if BOT_CHECK.search(label) else {}),
                                                 imported_from='harness review box: required, ' + flat(b.get('fill_status'))[:80])
     write_json(path, labels)
@@ -549,6 +552,8 @@ def recheck(root):
         fresh = []
         for row in asks:
             group = (rec.get('company'), normalize(notes.get(row['name'], {}).get('label') or row['name']))
+            if row.get('scope') == 'application':
+                group += (rec['id'],)
             if group in asked:
                 asked[group]['applications'].append(rec['id'])
                 outcome['asked'].append(dict(label=row['name'], reason='asked once for ' + str(rec.get('company')), question=asked[group]['id']))
@@ -575,7 +580,8 @@ def recheck(root):
             q['context'] = '\n'.join(line for line in str(q.get('context') or '').split('\n')
                                      if line.strip() != f"{rec['company']} · {rec['title']}").strip() or None
             questions.write_q(workflow.question_paths(), q)
-            asked[(rec.get('company'), normalize(note.get('label') or row['name']))] = dict(id=q['id'], applications=[rec['id']])
+            group = (rec.get('company'), normalize(note.get('label') or row['name'])) + ((rec['id'],) if row.get('scope') == 'application' else ())
+            asked[group] = dict(id=q['id'], applications=[rec['id']])
             outcome['asked'].append(dict(label=row['name'], reason=reason, question=q['id']))
         for row in outcome.pop('approve'):
             q = questions.add(workflow.question_paths(), topic='application', title=row['name'][:questions.MAX_TITLE],
