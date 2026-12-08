@@ -34,6 +34,19 @@ def reference(rec):
     return f"job: {rec['id']} · {rec.get('company', '')} · {rec.get('title', '')}"
 
 
+def _held_request(root, pid):
+    """The reason the newest current request naming this application was held, or None."""
+    from runtime import read_json
+    newest = None
+    for path in (root / '.private/current-requests').glob('*.json'):
+        entry = (read_json(path, {}).get('applications') or {}).get(pid)
+        if isinstance(entry, dict) and (newest is None or path.stat().st_mtime > newest[0]):
+            newest = (path.stat().st_mtime, entry)
+    if newest and newest[1].get('state') == 'held':
+        return str(newest[1].get('reason') or 'it needs your decision')
+    return None
+
+
 def action(workflow, rec):
     pid = rec['id']
     doc = workflow.review(pid)
@@ -54,6 +67,9 @@ def action(workflow, rec):
         state, why = 'answer', f"{len(waiting)} question{'s' if len(waiting) != 1 else ''}: {names}"
     elif gate:
         state, why = 'hold', gate[0]
+    elif _held_request(workflow.root, pid):
+        # An approved submit whose current request was held is not on its way; say why it waits.
+        state, why = 'hold', 'Waiting for you: ' + _held_request(workflow.root, pid)
     elif (rec.get('ruling') or {}).get('submit_digest') == doc.get('fill_digest') and (rec.get('ruling') or {}).get('submit_approved_at'):
         state, why = 'submitting', 'Your agent is submitting it'
     else:
@@ -73,7 +89,13 @@ def action(workflow, rec):
                       any(flag.get('severity') != 'info' for flag in box.get('flags', []))]
     return dict(review(workflow, pid)['summary'], action=state, why=why, gate=gate, questions=questions,
                 flagged_fields=flagged_fields,
-                daily_ready=bool(workflow.fill(pid)) and not holds(workflow, pid)), comments
+                # Posting notes are shown with the daily preview and covered by approving it.
+                daily_ready=bool(workflow.fill(pid)) and not (set(holds(workflow, pid)) - set(_posting_notes(rec)))), comments
+
+
+def _posting_notes(rec):
+    from tap_actions import posting_notes
+    return posting_notes(rec)
 
 
 def posting(workflow, rec):

@@ -1275,7 +1275,7 @@
     if (cur) cur.setAttribute('aria-current', 'page');
     // Questions: open questions (minus the ones a top row already stands for) plus Ready to submit.
     const open = pendingQuestions().length
-      + (S.context?.settings?.review_mode === 'one_tap' ? 0 : S.postings.filter(readyToSend).length);
+      + S.postings.filter(readyToSend).length;   // in one tap, a filled application still here is held for him
     const badge = $('#qbadge');
     badge.hidden = !open;
     badge.textContent = String(open);
@@ -1518,7 +1518,7 @@
     }}, input, add);
     const all = S.postings.filter(p => p.application);
     const picks = curatedPicks();
-    const ready = S.context?.settings?.review_mode === 'one_tap' ? [] : S.postings.filter(readyToSend);
+    const ready = S.postings.filter(readyToSend);   // in one tap only held applications are still here
     const questions = pendingQuestions();
     const signins = questions.filter(isSignIn);
     const latest = h('section', {class: 'home-card'}, h('h2', null, modWording('home.latest', 'Latest')));
@@ -3343,7 +3343,7 @@
   function renderCompanyQuestions(pane, onlyCompany = null) {
     const state = loadState('questions', 'questions') || loadState('postings', 'your applications');
     if (state) return pane.replaceChildren(pageTitle(modWording('questions.title', 'Questions')), state);
-    const ready = S.context?.settings?.review_mode === 'one_tap' ? [] : S.postings.filter(readyToSend);
+    const ready = S.postings.filter(readyToSend);   // in one tap only held applications are still here
     const groups = new Map();
     for (const q of pendingQuestions()) {
       const company = companyOfQuestion(q);
