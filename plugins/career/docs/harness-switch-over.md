@@ -284,8 +284,13 @@ The old launchd daily label is `com.aldrin.career-daily-run`, with
 `com.aldrin.career-phone-deploy`. Preserve their definitions and verify absence
 before switching. The new scheduler invokes the installed Python environment
 and installed `tools/schedule.py --watch`, with `CAREER_HOME=$HOME/.devdroid/career`
-and the real OS HOME. Retain 07:00 and its timezone in `settings.daily_run`;
-the watcher computes that deadline and the independent mail/scan deadlines.
+and the real OS HOME. Retain 07:00 and its timezone in `settings.daily_run`
+(`"at": "07:00", "timezone": "America/Phoenix", "interval_seconds": 86400`; the
+imported settings carry neither, and a daily run without `at` counts 24 hours from
+its first run instead of keeping 07:00). Aldrin's mail choice is once a day
+(`settings.mail.interval_seconds: 86400`). Before bootstrapping, check
+`python3 tools/schedule.py --home "$CAREER_HOME" --deadlines` shows the next
+07:00; the watcher computes that deadline and the independent mail/scan deadlines.
 Its launchd `RunAtLoad`/`KeepAlive` start the watcher rather than an unconditional
 daily run. On Linux install the watcher service and stop any old hourly timer.
 See [scheduler service](scheduler-service.md) for catch-up and restart semantics. The scheduler
