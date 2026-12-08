@@ -226,9 +226,10 @@ class Workflow:
     def gate(self, pid, *, attempt_request=None):
         self.settings = read_json(self.root / "settings.json", {})
         rec, fill, review = self.record(pid), self.fill(pid), self.review(pid)
-        from review_policy import configuration as review_configuration, selection, needs_approval
+        from review_policy import configuration as review_configuration, selection, needs_approval, drafted_text_hold
         policy = review_configuration(self.settings)
         reviewer_enabled = selection(self.root)['enabled']
+        drafts = drafted_text_hold(self.settings, reviewer_enabled)
         own_attempt = False
         if attempt_request is not None:
             from current_requests import CurrentRequests
@@ -280,7 +281,7 @@ class Workflow:
             for box in review.get("boxes", []):
                 if policy['box_approval'] and box.get("state") == "approved" and box.get("approved_by") not in (*PERSON_BY, "auto"):
                     missing.append("this box has no personal approval: " + box["label"])
-                if (box.get("state") != "approved" and needs_approval(box, policy, reviewer_enabled, self.threshold())) or box.get("needs_apply"):
+                if (box.get("state") != "approved" and needs_approval(box, policy, reviewer_enabled, self.threshold(), drafts=drafts)) or box.get("needs_apply"):
                     missing.append(f"review or apply edit: {box['label']}")
                 if reviewer_enabled and policy['reviewer_flags'] and any(f.get("severity") == "block" and f.get("source") != "workflow" for f in box.get("flags", [])):
                     missing.append(f"blocked box: {box['label']}")
@@ -2219,9 +2220,12 @@ class Workflow:
                 "submit_control": after.get("submit_control"), "material_digest": self.material_digest(rec),
                 "account": account, "site": rec["site"], "proof_site":self.proof_site(rec), "review_min_words": self.threshold(), "steps":steps, "complete":complete, "submission_terms":after.get("submission_terms", "")}
         if schema:fill['schema']=schema.receipt()
-        from review_policy import configuration as review_configuration, selection, identity, receipt, execute, needs_approval
+        from review_policy import configuration as review_configuration, selection, identity, receipt, execute, needs_approval, drafted_text_hold
         policy = review_configuration(read_json(self.root / 'settings.json', {}))
         reviewer_role = selection(self.root)
+        # One tap: a long draft that the reviewer passed is approved by the review
+        # itself ("auto"); a reviewer flag on it still makes it pending.
+        drafts = drafted_text_hold(read_json(self.root / 'settings.json', {}), reviewer_role['enabled'])
         info_notes = old_review.get("info_notes", [])
         seen_by_reviewer = {}
         reviewed_steps = set(old_review.get("reviewed_steps", []))
@@ -2283,7 +2287,7 @@ class Workflow:
             if (row["source"] == "prior edit" and not row.get('intentional_empty')) or (row["source"] == "draft" and row["options"]):
                 field_flags = field_flags + [{"severity": "warn", "source":"workflow", "text": "Confirm this proposed fact or retained edit."}]
             needs = needs_approval(dict(row, flags=field_flags, requires_person=bool(changed)),
-                                   policy, reviewer_role['enabled'], threshold)
+                                   policy, reviewer_role['enabled'], threshold, drafts=drafts)
             approved = (old and not changed and old.get("value") == row["value"] and
                         old.get("approved_by") in ("phone", "web", "terminal-person") and not old.get("needs_apply"))
             seen = seen_by_reviewer.get(row["name"]) or ((old["reviewed_value"], old.get("reviewed_missing", False)) if old and "reviewed_value" in old else None)
@@ -2701,6 +2705,9 @@ class Workflow:
                            for key in ('handle','tab','account','site','context')}}
 
     def submit(self, rec, current_request_id=None):
+        """The one submit path. Its authority is current_request_id alone: a pending
+        `submit` request (second tap) or a bound `apply` request (one tap), checked by
+        CurrentRequests against the live fill, review and material at every step."""
         from current_requests import CurrentRequests
         requests = CurrentRequests(self.root)
         pid = rec["id"]

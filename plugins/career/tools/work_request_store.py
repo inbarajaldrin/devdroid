@@ -167,6 +167,12 @@ class WorkRequestStore:
             return self.selection(request_id, pid, intent=_native_id(request_id)[0], state=state)
         return self.applications.validate(owner, request_id, pid, state=state)
 
+    def bind(self, owner, request_id, pid):
+        """One-tap applications only (CurrentRequests.bind); assessments have no one tap."""
+        if _native_id(request_id):
+            raise Refused('CURRENT_REQUEST_REQUIRED', 'An assessment request is never a one-tap request.')
+        return self.applications.bind(owner, request_id, pid)
+
     def finish(self, request_id, pid, *, state, only_pending=False, **kwargs):
         if not _native_id(request_id):
             return self.applications.finish(request_id, pid, state=state, only_pending=only_pending, **kwargs)

@@ -1,4 +1,21 @@
-"""One current user request names exactly what may be submitted once."""
+"""One current user request names exactly what may be submitted once.
+
+What authorizes a submit (Q6): only a request the person made now (`by` is a
+person entrance: the app, the phone or a terminal), naming the application, that is
+still the latest request for it and still pending. Two kinds can submit:
+
+- `submit` (two taps): the second tap. Its entry is the exact fill, review and
+  material digests the person was shown when they tapped.
+- `apply` (one tap): the Today or Home tap in one-tap mode. It names applications
+  before they are filled, so its entry starts with no content. After the worker
+  fills and the reviewer passes the fill, the engine binds the entry once to that
+  exact filled and reviewed state (`bind`). From then on it is checked exactly like
+  a `submit` entry.
+
+A `fill` request, a saved ruling, an earlier approval, a standing grant or page text
+never authorizes a submit. Every check compares the live fill, review and material
+with the entry; any difference refuses.
+"""
 from copy import deepcopy
 from contextlib import ExitStack
 from pathlib import Path
@@ -11,6 +28,14 @@ from runtime import PERSON_BY, Refused, assert_writable, locked, now, read_json,
 def fingerprint(value):
     from workflow import digest
     return digest(value)
+
+
+def consent_terms(content):
+    """The consent and submission terms texts of an application's content, in a stable order."""
+    content = content if isinstance(content, dict) else {}
+    texts = [content.get('submission_terms'), *[step.get('submission_terms') for step in content.get('steps') or []
+                                                 if isinstance(step, dict)]]
+    return sorted({text for text in texts if isinstance(text, str) and text.strip()})
 
 
 class CurrentRequests:
@@ -57,15 +82,20 @@ class CurrentRequests:
                 if any(expected.get(key) != actual[key] for key in ('fill_digest','review_digest','material_digest')):
                     raise Refused('STALE_REQUEST', 'The application changed since the user previewed it.')
                 expected = actual
-            elif intent == 'apply':
-                if (not isinstance(expected.get('approved_content'), dict) or
-                        not isinstance(expected.get('material_digest'), str)):
-                    raise Refused('REQUEST_PREVIEW', 'One tap requires the exact proposed answers and consent terms preview.')
-                if expected['material_digest'] != workflow.material_digest(workflow.record(pid)):
-                    raise Refused('STALE_REQUEST', 'The proposed application material changed.')
             else:
+                # fill and apply name the application only. An apply entry gets its
+                # exact content later, from the filled and reviewed form (bind).
                 rec = workflow.record(pid)
+                tapped = expected.get('tapped')
                 expected = {'id':pid, 'url':(rec.get('posting') or {}).get('apply_url') or rec.get('url')}
+                if intent == 'apply' and tapped is not None:
+                    # A proposed plan shown on the tap screen: its consent terms and
+                    # the material it was made from. A difference after the fill holds.
+                    if (not isinstance(tapped, dict) or set(tapped) != {'material_digest', 'terms'}
+                            or not isinstance(tapped['material_digest'], str) or not isinstance(tapped['terms'], list)
+                            or any(not isinstance(text, str) for text in tapped['terms'])):
+                        raise Refused('REQUEST_SELECTION', 'Record what the tap screen showed for each application.')
+                    expected['tapped'] = deepcopy(tapped)
             entries[pid] = {'state':'pending', **expected}
         from workspace import company, company_identity, company_gate
         def identities():
@@ -104,13 +134,38 @@ class CurrentRequests:
             raise Refused('CURRENT_REQUEST_REQUIRED', 'This request is no longer current for this application.')
         return record
 
+    def bind(self, workflow, request_id, pid):
+        """One tap: fix, once, the exact filled and reviewed application this tap submits.
+
+        Called by the engine after the fill, after the reviewer passed it and after
+        every hold was checked. The review must cover this exact fill. The entry then
+        records the fill, review and material digests (and the answers they hash, for
+        the record). Nothing can bind an entry twice, bind a fill or submit request,
+        or bind a request that is no longer the person's latest for this application.
+        """
+        with locked(self.directory):
+            record = self.selection(request_id, pid, intent='apply')
+            entry = record['applications'][pid]
+            if entry.get('bound_at') or entry.get('fill_digest'):
+                raise Refused('CURRENT_REQUEST_REQUIRED', 'This one-tap request already fixed its reviewed application.')
+            fill, review = workflow.fill(pid), workflow.review(pid)
+            if not fill or review.get('fill_digest') != fingerprint(fill):
+                raise Refused('STALE_REQUEST', 'The review does not cover this exact filled application.')
+            actual = self.snapshot(workflow, pid)
+            entry.update(bound_at=now(), **{key:actual[key] for key in
+                         ('fill_digest','review_digest','material_digest','approved_content')})
+            write_json(self._path(request_id), record)
+            return record
+
     def _checked_snapshot(self, workflow, request_id, pid, *, state='pending'):
         record = self.selection(request_id, pid, state=state)
         if record.get('intent') not in ('submit','apply'):
             raise Refused('CURRENT_REQUEST_REQUIRED', 'A request to fill never authorizes submission.')
         entry = record['applications'][pid]
+        if record['intent'] == 'apply' and not entry.get('bound_at'):
+            raise Refused('CURRENT_REQUEST_REQUIRED', 'This one tap has not fixed a filled and reviewed application yet.')
         actual = self.snapshot(workflow, pid)
-        keys = ('fill_digest','review_digest','material_digest') if record['intent'] == 'submit' else ('approved_content','material_digest')
+        keys = ('fill_digest','review_digest','material_digest')
         if any(entry.get(key) != actual.get(key) for key in keys):
             raise Refused('STALE_REQUEST', 'The answers, review, material or consent terms differ from the user’s current request.')
         if state=='claimed' and entry.get('execution')!={key:actual[key] for key in ('fill_digest','review_digest','material_digest')}:

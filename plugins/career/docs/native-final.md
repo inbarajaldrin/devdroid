@@ -15,6 +15,12 @@ The capability delegates to the existing `Workflow` and `CurrentRequests`:
 | `pre_execute(url)` | Validate request; compare application schema; validate again; check the current gate |
 | `before_dispatch(browser_lease)` | Validate request; check gate; consume the actual claimed native action once |
 
+`validate_context()` and every later step accept only a `submit` request (the
+second tap) or an `apply` request (one tap) that the work-request executor bound
+to the exact filled and reviewed form after its holds cleared. Both compare the
+live fill, review and material digests with the request entry; an unbound `apply`
+request or a `fill` request refuses.
+
 The constructor retains the existing posting/browser match and the exact owner
 objects. This is a closed engine-owned resolver, with no callback registration,
 caller-provided authorizer or JSON authority implementation.

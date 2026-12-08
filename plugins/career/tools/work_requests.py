@@ -1,7 +1,7 @@
 """Execute one opaque current request through isolated workflows and the real queue."""
 from pathlib import Path
 
-from current_requests import CurrentRequests, fingerprint
+from current_requests import CurrentRequests, consent_terms, fingerprint
 from runtime import PERSON_BY, Refused, assert_writable, locked, now, read_json, slug, write_json
 from worker_queue import WorkerQueue
 from workspace import Workspace, application_dir
@@ -107,9 +107,14 @@ def _perform(workflow, application, *, action, current_request_id, cancel_event,
             if finish_pending: _finish_pending(requests, current_request_id, pid, 'completed')
         else:
             if action == 'apply':
+                # One tap. The tap (an `apply` request the person made now, naming this
+                # application) is the only authority, and only if this fill leaves
+                # nothing for the person. Every hold below leaves the application
+                # filled and waiting: open questions in Questions, everything else
+                # under Ready to send for the person's own decision.
                 receipt['phase'] = 'fill'; write_json(path, receipt)
                 _fill(workflow, pid, receipt)
-                requests.validate(workflow, current_request_id, pid)
+                requests.selection(current_request_id, pid, intent='apply')
                 import questions
                 for question in questions.list_q(workflow.question_paths()):
                     target = question.get('posting_id') or (question.get('applies_to') or {}).get('posting_id')
@@ -119,16 +124,33 @@ def _perform(workflow, application, *, action, current_request_id, cancel_event,
                 policy = configuration(read_json(workflow.root / 'settings.json', {}))
                 if policy['reviewer_flags'] and any(flag.get('severity') in ('warn', 'block') and flag.get('source') != 'workflow'
                        for box in workflow.review(pid).get('boxes', []) for flag in box.get('flags', [])):
-                    raise Refused('WORK_REQUEST_HOLD', 'The application reviewer raised a new flag.')
-                for box in workflow.review(pid).get('boxes', []):
-                    if box.get('state') != 'approved':
-                        requests.validate(workflow, current_request_id, pid)
-                        workflow.dispatch('box', pid, name=box['name'], decision='approve',
-                                          by=request['by'], seen=fingerprint(box))
+                    raise Refused('WORK_REQUEST_HOLD', 'The application reviewer raised a flag.')
+                # The tap approves no answer for the person. A box still pending
+                # after the review (a proposed fact, a changed or removed box, a
+                # grounding note, a long draft with no reviewer) needs the person.
+                if any(box.get('state') != 'approved' or box.get('needs_apply')
+                       for box in workflow.review(pid).get('boxes', [])):
+                    raise Refused('WORK_REQUEST_HOLD', 'An answer needs the person’s decision before sending.')
+                # Consents the tap did not cover: a box the agent ticked on its own
+                # judgment (not from the person's answers or profile), consent terms
+                # that differ from a proposed plan shown on the tap screen, and
+                # material that changed after the tap.
+                fill = workflow.fill(pid)
+                if any(row.get('type') == 'checkbox' and row.get('value') == 'Yes' and row.get('source') == 'draft'
+                       for row in fill.get('rows', [])):
+                    raise Refused('WORK_REQUEST_HOLD', 'The agent ticked a box the person has not answered before.')
+                tapped = entry.get('tapped')
+                if tapped and tapped['terms'] != consent_terms(workflow.approval_content(fill)):
+                    raise Refused('WORK_REQUEST_HOLD', 'The consent terms differ from the ones shown at the tap.')
+                if tapped and tapped['material_digest'] != workflow.material_digest(workflow.record(pid)):
+                    raise Refused('WORK_REQUEST_HOLD', 'The profile or resume changed after the plan shown at the tap.')
                 import daily
                 if daily.holds(workflow, pid):
                     raise Refused('WORK_REQUEST_HOLD', 'Resolve the new application questions or review flags.')
-                requests.validate(workflow, current_request_id, pid)
+                # Fix the exact filled and reviewed form this tap submits. Any later
+                # change to the answers, the review or the material refuses below,
+                # at the claim and inside the browser's final check.
+                requests.bind(workflow, current_request_id, pid)
                 workflow.dispatch('approve-submit', pid, by=request['by'],
                                   fill_digest=CurrentRequests.snapshot(workflow, pid)['fill_digest'])
             else:

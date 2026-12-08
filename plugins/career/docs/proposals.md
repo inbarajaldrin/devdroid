@@ -1,7 +1,9 @@
 # Requested answer previews from observed forms
 
-A one-tap Today request needs concrete proposed answers, upload bytes and consent
-terms before the user taps. `proposals.propose` produces that preview from a
+A proposed answer preview shows concrete answers, upload bytes and consent terms
+before the user taps. One tap does not need it: the tap fills and sends, and what
+is sent is the filled form the reviewer passed (see "Today tap and actual
+execution"). `proposals.propose` produces that preview from a
 previously observed form schema and current user material. It never visits a job
 site, opens a live application, runs a reviewer, grants approval, delivers a
 message or submits anything. Call it only when the user or their agent requests
@@ -118,11 +120,12 @@ tap. The previous live application and observed source are untouched.
 ## Today tap and actual execution
 
 After a successful proposal, `tap_actions.preview(workflow, [posting_id])` reads
-its concrete content and material digest. The user's current Today tap passes
-the returned `seen` token into `tap_actions.today`. Only that tap may issue the
-current `apply` request. The existing work-request executor, worker queue and
-Workflow then fill the real form, perform live read-back and reviewer checks,
-and compare `Workflow.approval_content` byte for byte with the current request.
+its concrete content and material digest, and Today shows it. The user's current
+Today tap passes the returned `seen` token into `tap_actions.today`, which issues
+the current `apply` request in one-tap mode whether or not a plan exists. The plan
+grants nothing: the work-request executor, worker queue and Workflow fill the real
+form, read it back and run the reviewer, and the request is then bound to that
+filled and reviewed form (`CurrentRequests.bind`), not to the plan.
 
 Before that tap, Today shows every proposed answer, the application destination,
 and submission terms, including distinct terms and destinations from individual
@@ -134,10 +137,11 @@ is unavailable; the client never constructs a link from its local value.
 Inspecting or downloading a file creates no application request. Preparing a
 missing preview and applying remain separate explicit actions.
 
-Any changed or new question, term, control, field value, choice identity, upload
-or material must hold that request. A plan is never evidence that a form was
-visited or permission to bypass that equality check. `needs_preview` exposes no
-concrete content, so Today follows the two-tap fill-and-review path.
+A new question, reviewer flag, pending answer or personal step holds that
+request, and any change after the review to an answer, the review or the material
+refuses its submit. A plan is never evidence that a form was visited or
+permission to bypass that equality check. `needs_preview` exposes no concrete
+content; Today then shows no proposed answers.
 
 ## Fixture checks
 

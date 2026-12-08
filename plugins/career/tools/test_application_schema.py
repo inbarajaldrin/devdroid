@@ -267,8 +267,8 @@ def test_api_required_missing_fact_asks_without_changing_native_required(install
 def test_apply_request_also_binds_schema_signature_and_native_mapping(installed):
     system=installed['system'];filled=fill(system)
     requests=CurrentRequests(system.root)
-    request=requests.issue(system,[dict(id='job-one',approved_content=system.approval_content(filled),
-        material_digest=system.material_digest(system.record('job-one')))],by='phone',intent='apply')
+    request=requests.issue(system,[dict(id='job-one')],by='phone',intent='apply')
+    requests.bind(system,request['id'],'job-one')
     changed=deepcopy(filled);changed['schema']['digest']='0'*64
     write_json(system.adir('job-one')/'form_fill.json',changed)
     with pytest.raises(Refused) as error:requests.validate(system,request['id'],'job-one')
@@ -284,13 +284,13 @@ def test_proposed_schema_bound_answers_match_the_actual_fresh_journey(installed)
     assert proposed['state']=='proposed',proposed
     assert proposed['live_verified'] is False and not system.fill('fresh')
     requests=CurrentRequests(system.root)
-    request=requests.issue(system,[dict(id='fresh',approved_content=proposed['approved_content'],
-        material_digest=proposed['material_digest'])],by='phone',intent='apply')
+    request=requests.issue(system,[dict(id='fresh')],by='phone',intent='apply')
     for field in system.browser.fields:field['value']=''
     system.dispatch('pick','fresh',decision='approved')
     system.dispatch('fill','fresh')
     actual=system.fill('fresh')
     assert proposed['approved_content']==system.approval_content(actual)
+    requests.bind(system,request['id'],'fresh')
     requests.validate(system,request['id'],'fresh')
     assert not system.browser.clicks
 

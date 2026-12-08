@@ -282,7 +282,7 @@ def test_refresh_failure_invalidates_a_previous_concrete_plan(system):
     assert tap_actions.preview(system, ['fresh'])['items'][0]['approved_content'] is None
 
 
-def test_new_known_question_still_fails_exact_current_content_comparison(system, monkeypatch):
+def test_new_known_question_answered_from_the_profile_is_sent_on_one_tap(system, monkeypatch):
     from test_workflow import field_contract
     observed(system)
     profile = yaml.safe_load((system.root / 'profile.yml').read_text())
@@ -299,9 +299,10 @@ def test_new_known_question_still_fails_exact_current_content_comparison(system,
     factory=lambda application:actual
     result = work_requests.execute(system.root, action['request_id'], workflow_factory=factory,
         agent_runner=company_cli(system.root,monkeypatch,workflow_factory=factory))
-    assert result['state'] == 'held' and result['applications'][0]['error']['code'] == 'STALE_REQUEST', result
+    # The plan is a guide; the reviewed fill, answered from the profile, is what is sent.
+    assert result['state'] == 'completed', result
     assert result['applications'][0]['learning']['needed_new_answers'] is False
-    assert not browser.clicks and actual.fill('fresh')['complete'] is True
+    assert len(browser.clicks) == 1 and actual.fill('fresh')['complete'] is True
 
 
 def test_public_command_is_requested_only_and_returns_needs_preview_without_a_template(system, capsys):

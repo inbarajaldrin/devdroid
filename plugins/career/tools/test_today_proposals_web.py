@@ -167,14 +167,14 @@ def test_today_prepares_only_selected_plans_and_requires_a_separate_personal_tap
             write_json(system.adir('fresh') / 'plan.json', saved_plan)
             ui.click('[data-select-application=fresh-two]')
             ui.wait("document.querySelectorAll('.today-plan').length===2 && !!document.querySelector('.today-plan .mat')")
-            assert ui.eval("document.querySelector('.today-apply').textContent") == 'Apply and submit 2 as previewed'
+            assert ui.eval("document.querySelector('.today-apply').textContent") == 'Apply to 2'
             assert not ui.eval("!!document.querySelector('.today-propose')")
             ui.click('.today-apply')
             ui.wait("!!document.querySelector('.request-status')")
             assert len(deliveries) == 1 and deliveries[0]['intent'] == 'apply' and deliveries[0]['by'] == 'web'
             assert list(deliveries[0]['applications']) == ['fresh', 'fresh-two']
         else:
-            assert ui.eval("document.querySelector('.today-selection').textContent.includes('guided two-tap application first')")
+            assert ui.eval("document.querySelector('.today-selection').textContent.includes('Applying still works')")
             assert not ui.eval("document.querySelectorAll('.today-plans pre').length")
             assert ui.eval("document.querySelector('.today-apply').textContent") == 'Apply to 2'
         assert not system.browser.clicks

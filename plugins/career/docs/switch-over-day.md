@@ -711,10 +711,10 @@ postings are not this path: their employer form is another company's site.
   (`tools/integrations.py` `_submission_guard`, line 1922 onward), and `Workflow.submit`
   first validates a current request (`tools/workflow.py` lines 2703 to 2707).
 - A current request whose intent is `fill` never authorizes submission
-  (`tools/current_requests.py` line 110); a fill work request ends at `filled`
+  (`tools/current_requests.py` line 146); a fill work request ends at `filled`
   (`tools/work_requests.py` lines 103 to 107).
 - One tap turns an Apply tap into fill and submit only when `review_mode` is
-  `one_tap` (`tools/tap_actions.py` line 102); the proving home is `two_tap`.
+  `one_tap` (`tools/tap_actions.py` line 110); the proving home is `two_tap`.
 - The terminal submit asks Aldrin to type `yes` to the displayed application
   (`tools/career.py` line 448). It is not used today.
 - Sign-in's proof accepts only `read`, `fill` and `upload`
