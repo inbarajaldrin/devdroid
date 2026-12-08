@@ -2,6 +2,60 @@
 
 The native shell registers with APNs and the server sends visible, generic alerts over HTTP/2. Delivery does not depend on an active WebView or foreground polling. Tapping an alert opens an existing screen; it never approves, submits or resumes an application. Current-request and final-action guards remain with the engine.
 
+## In plain words
+
+The iPhone app is a thin shell around the server's web pages. When the app is in the background, closed, or the phone has restarted, the web pages are not running, so they cannot notice anything. Instead the server tells Apple, and Apple shows the alert on the phone. This is the only way an alert reliably reaches a phone whose app is not open.
+
+What reaches the phone:
+
+| Moment | Kind in `phone_push.kinds` | Tap opens | When it is sent |
+| --- | --- | --- | --- |
+| New questions are waiting on you | `question` | Questions | As soon as an application step leaves a new open question (a missing form fact, a login choice, a stop that needs your help), or when your agent asks one |
+| An application is ready to send (two taps) | `application-review` | Questions (Ready to send sits at the top) | As soon as a filled application has been read back and reviewed |
+| A company replied | `mail` | Applied | When the mail check records a reply whose category you chose to hear about straight away (`mail.immediate_categories`); other replies go in the daily summary |
+| The daily summary | `daily-summary` | Home | Once a day, after the scheduled run |
+| An application was sent | `submission` | Applied | After a confirmed submission |
+
+Only the kinds listed in `phone_push.kinds` are sent; the rest stay in the local outbox. A reply reaches the phone only when both its category is in `mail.immediate_categories` and `mail` is in `phone_push.kinds`. It cannot arrive sooner than the next mail check, so with mail checked once a day, a reply alert arrives at most once a day.
+
+Every alert says the same thing: "Career has updates. Open the app to view them." It carries no company, job, name or answer, only which screen to open. Tapping it opens that screen and nothing else. It never approves, fills or sends anything. In one-tap mode, the ready-to-send alert can arrive just before the application is sent; leave `application-review` out of the kinds if you do not want it.
+
+### Limits you should know
+
+- iOS decides how alerts appear. Focus modes, Notification Summary, notifications turned off for Job Search, or a phone that is off or offline can delay, group or hide them. Alerts are sent at normal priority, so Low Power Mode may hold them for a while to save battery.
+- If the phone is offline, Apple keeps only the latest alert, for up to one hour, then drops it.
+- After a restart, alerts arrive once the phone has been unlocked once.
+- Alerts still arrive if you swipe the app away. They stop if you tap Disable notifications, turn notifications off for Job Search, or delete the app.
+- The server only knows that Apple accepted an alert, not that you saw it.
+
+### Why server alerts and not the other iOS options
+
+| Option | What it does | Why it is not used |
+| --- | --- | --- |
+| Visible alerts sent by the server through Apple (chosen) | Shown by iOS even when the app is closed or the phone restarted | This is the reliable path |
+| Silent background pushes | Wake the app quietly so it can fetch something | iOS limits them to a few an hour, delays them in Low Power Mode, and never delivers them to an app you swiped away |
+| Background refresh (`BGAppRefreshTask`) | iOS runs the app now and then | iOS picks the time, may skip days, and never runs it after you swipe the app away |
+| Alerts scheduled on the phone ahead of time | Fire at a set time | Only works for times known in advance, and a question or reply is not |
+
+So the shell needs no background mode. It registers for alerts, and that is all. No `UIBackgroundModes` entry is added.
+
+### What the server needs
+
+- To send an alert, the server makes an outgoing HTTPS connection to Apple. The phone does not need to reach the server for an alert to arrive. It can be on mobile data, away from home and off the tailnet.
+- The phone does need to reach the server to turn alerts on (enrollment) and to show the screen after a tap. Enrollment only works over the server's HTTPS address, so the phone must be paired with that address, not a plain `http://` one.
+- The server, the mail check and the daily run must be running for anything to be sent. If the Mac is asleep or off, nothing is sent until it is back.
+
+### Steps that need your Apple account or your phone
+
+None of these have been done by the code in this plugin. They need your Apple account or your phone.
+
+1. In your Apple developer account, create an APNs authentication key (a `.p8` file) for the team in `apple_team_id`, and note its ten-character Key ID. The App ID `<bundle_id_prefix>.careerapp` needs the Push Notifications capability. Xcode's automatic signing should add it during the rebuild in step 4; if the rebuild fails on signing, turn it on for that App ID in the developer account and rebuild.
+2. Save the `.p8` somewhere private (owner-only, mode 600) and write `.private/apns.json` in the workspace, also mode 600: `{"team_id":"<apple_team_id>","key_id":"<Key ID>","private_key_path":"<absolute path to the .p8>"}`.
+3. Add `phone_push` to `settings.json`, for example `{"enabled":true,"kinds":["question","application-review","mail"],"sound":false,"environment":"development","topic":"<bundle_id_prefix>.careerapp"}`. Use `development`: the shell is exported for development (`debugging`), which signs it for Apple's sandbox alert service. Choose the kinds you want; see the table above.
+4. Run the reviewed shell rebuild (`tools/build_app.py`). It adds the push entitlement for the chosen environment and publishes the new build. Install it on the phone through the existing OTA path (the install link or `tools/phone_deploy.py`), as for any other shell update.
+5. On the phone, make sure the app is paired with the server's HTTPS address, then open the gear (or Settings, iPhone connected) and tap Enable notifications, and allow them when iOS asks.
+6. Send one real test alert (for example by letting a question be created), lock the phone or swipe the app away, and check that the alert appears and that tapping it opens Questions.
+
 ## Server entrance
 
 `serve.py` authenticates each request using its current pairing bearer token, then derives `principal = sha256(Handler.token.encode()).hexdigest()`. A principal, token path or grant cannot come from JSON. Both existing listeners expose these routes under `/api` and `/web/api`:
@@ -16,7 +70,7 @@ Enroll requires exactly `{version:1, installation_id:<lowercase UUID>, generatio
 
 Delivery calls `.deliver(event_id, kind, route, principal=principal)` with an opaque stable event ID (1–128 letters, digits, underscores or hyphens). It filters by the explicitly configured kinds and current principal. Routes are `today`, `questions`, `applied`; semantic `home` and `jobs` normalize to the existing `today` screen. There is no action URL or job ID in an alert.
 
-`Workflow.receipt` retains the notification in the existing outbox, then attempts phone and WhatsApp independently according to their separate settings. Installing the module does not enable either channel or create a new schedule. Existing question, application review and submission events carry explicit kinds; the daily summary already uses `daily-summary`. Question/help events route to `questions`, summaries and application reviews to `today`, successful submissions to `applied`. Chat/notice kinds route to `today` if explicitly selected.
+`Workflow.receipt` retains the notification in the existing outbox, then attempts phone and WhatsApp independently according to their separate settings. Installing the module does not enable either channel or create a new schedule. Existing question, application review, mail reply and submission events carry explicit kinds; the daily summary uses `daily-summary`. `notifications.KIND_ROUTES` fixes the route per kind: `question` and `application-review` (Ready to send) go to `questions`, `mail` replies and `submission` to `applied`, `daily-summary` to `today` (Home). Chat/notice kinds route to `today` if explicitly selected. `Workflow.dispatch` sends one `question` notice when an application action leaves new open questions for that application; stop questions send their own notice and are not counted twice, and a question that was already open is not announced again.
 
 ### Current pairing token and custom server paths
 
@@ -64,7 +118,7 @@ A durable local generation advances before each enroll or disable request. The s
 
 The native APNs callback synchronously persists its generation and clears the previous enrollment ID before scheduling async OS or network work. The shared registration helper checks that exact intent before enrollment and after its response. An older callback cannot acquire a newer generation by returning from an OS settings read later. Only a matching successful response restores an enrollment ID; an unconfirmed rotation holds all notification taps until registration is acknowledged. Device tokens remain transient callback data.
 
-The app delegate installs the notification delegate at launch, before notification responses arrive. A valid default tap is accepted only for the opted-in current pairing's enrollment ID and one of the fixed routes. The payload contains a generic visible alert and `{career:{version:1,route,enrollment_id}}`; there are no custom approval actions, background fetches, application fields, names, CV details, event IDs or approval digests. Foreground presentation respects payload sound. The former foreground questions poll/local-alert loop is removed.
+The app delegate installs the notification delegate at launch, before notification responses arrive. A valid default tap is accepted only for the opted-in current pairing's enrollment ID and one of the fixed routes. Every tap navigates the web view, even when it names the screen opened last, because the person may have moved elsewhere inside the web view since. The payload contains a generic visible alert and `{career:{version:1,route,enrollment_id}}`; there are no custom approval actions, background fetches, application fields, names, CV details, event IDs or approval digests. Foreground presentation respects payload sound. The former foreground questions poll/local-alert loop is removed.
 
 **Disable notifications** stops registration locally, clears delivered/pending alerts and asks the authenticated server to revoke. An unavailable old server produces an explicit unconfirmed-revocation message. Forget/re-pair asks to revoke the old enrollment first. APNs alerts already queued before revocation can still appear; their text is generic, and a stale enrollment tap is refused. OS Focus, permissions, device connectivity and APNs delivery policy can delay or suppress alerts.
 
