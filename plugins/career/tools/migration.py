@@ -154,8 +154,9 @@ def _check_destination_paths(files, mappings):
 
 
 def preview(source, *, destination=None, require_phone=True, operations=None, mail_account=None, mail_query=None,
-            company_templates=None, site_mapping=None, binding_catalog=None):
+            company_templates=None, site_mapping=None, binding_catalog=None, choices=None):
     source, destination = _roots(source, destination or standard_home())
+    choices = _choices(choices)
     harness = (source / 'harness/data/postings').is_dir()
     from workspace import Workspace
     counts = Workspace(source).inspect()['counts']
@@ -172,7 +173,7 @@ def preview(source, *, destination=None, require_phone=True, operations=None, ma
             'require_phone': require_phone, 'operations': operations,
             'mail_account': mail_account, 'mail_query': mail_query,
             'company_templates': copy.deepcopy(company_templates), 'site_mapping': copy.deepcopy(site_mapping),
-            'binding_catalog':copy.deepcopy(binding_catalog),
+            'binding_catalog':copy.deepcopy(binding_catalog), 'choices':copy.deepcopy(choices),
             'archive_paths': ([m['source'] for m in mappings
                                if m['source'].casefold()=='applications' or m['source'].casefold().startswith('harness/')] +
                               ['harness/tools', 'harness/app', 'harness/web']) if harness
@@ -199,15 +200,26 @@ def preview(source, *, destination=None, require_phone=True, operations=None, ma
                                              templates=company_templates, site_mapping=site_mapping,
                                              binding_catalog=binding_catalog)
     plan['registration_needs'] = plan.get('adapters', {}).get('registration_needs', [])
+    records = Workspace(source).records('postings') if harness else []
     if harness:
         intents = _legacy_intents(source)
-        changes = []
-        for original in Workspace(source).records('postings'):
-            normalized = _harness_record(source, original, intents)
+        changes, locations = [], []
+        for original in records:
+            normalized = _harness_record(source, original, intents, choices.get('locations'))
             if normalized.get('status') != original.get('status'):
                 changes.append({'id':original['id'], 'from':original.get('status'), 'to':normalized.get('status'),
                                 'attempted':bool((normalized.get('submission') or {}).get('attempted_at'))})
-        plan['record_transformations'] = {'statuses':changes, 'fresh_pick_required':True, 'legacy_approvals_are_history':True}
+            if normalized.get('location') != original.get('location'):
+                locations.append({'id':original['id'], 'from':original.get('location'), 'to':normalized.get('location')})
+        unknown = set(choices.get('locations', {})) - {rec['id'] for rec in records}
+        if unknown:
+            raise Refused('MIGRATION_OPTIONS', 'Location corrections name postings the source does not have: ' + ', '.join(sorted(unknown)))
+        plan['record_transformations'] = {'statuses':changes, 'fresh_pick_required':True, 'legacy_approvals_are_history':True,
+                                          'locations':locations,
+                                          'questions':_question_transformations(source, source, {r['id']:r for r in records},
+                                                                                Workspace(source).records('questions')
+                                                                                if (source / 'harness/data/questions').is_dir() else [])}
+    plan['settings_choices'] = _settings_choices(source, material, harness, files, mappings, records, choices)
     plan['digest'] = digest(plan)
     return plan
 
@@ -640,7 +652,247 @@ def _legacy_intents(raw):
     return result
 
 
-def _harness_record(source, original, intents):
+# A degree requirement such as "pursuing a degree in Robotics, Computer Science" ends in this clause.
+_EDUCATION_CLAUSE = re.compile(
+    r"(?i)\b(?:degrees?|ph\.?\s?d\.?|doctorate|doctoral|master(?:['’]?s)?|bachelor(?:['’]?s)?|b\.\s?s\.?|m\.\s?s\.?"
+    r"|programs?|programme|major(?:ing)?|field of study|studies)(?=\W)[^\n]{0,50}?\bin\s+$")
+
+
+def _misparsed_location(rec):
+    """True when the saved location is only ever a field-of-study list in the saved posting text."""
+    location = rec.get('location')
+    if not isinstance(location, str) or not location.strip():
+        return False
+    posting = rec.get('posting') if isinstance(rec.get('posting'), dict) else {}
+    found = []
+    for text in (posting.get('description'), posting.get('degree'), rec.get('description')):
+        if isinstance(text, str):
+            for match in re.finditer(re.escape(location), text):
+                found.append(bool(_EDUCATION_CLAUSE.search(text[max(0, match.start() - 160):match.start()])))
+    return bool(found) and all(found)
+
+
+def _choices(choices):
+    """Explicit importer choices; a present null declines the derived proposal."""
+    if choices is None:
+        return {}
+    if not isinstance(choices, dict) or set(choices) - {'daily_target', 'resume_pdf', 'resume', 'resume_mode', 'locations'}:
+        raise Refused('MIGRATION_OPTIONS', 'Import choices take daily_target, resume_pdf, resume, resume_mode and locations only.')
+    target = choices.get('daily_target')
+    if target is not None and (type(target) is not int or target < 1):
+        raise Refused('MIGRATION_OPTIONS', 'Choose a positive daily target, or null for none.')
+    for key in ('resume_pdf', 'resume'):
+        value = choices.get(key)
+        if value is not None and (not isinstance(value, str) or not value or Path(value).is_absolute() or '..' in Path(value).parts):
+            raise Refused('MIGRATION_OPTIONS', 'Name a resume file by its path inside the source folder.')
+    from onboarding import CV_STRATEGIES
+    if choices.get('resume_mode') is not None and choices['resume_mode'] not in CV_STRATEGIES:
+        raise Refused('MIGRATION_OPTIONS', 'Choose a CV strategy: ' + ', '.join(CV_STRATEGIES) + '.')
+    locations = choices.get('locations', {})
+    if not isinstance(locations, dict) or any(not isinstance(k, str) or not isinstance(v, str) or not v.strip() or len(v) > 200
+                                              for k, v in locations.items()):
+        raise Refused('MIGRATION_OPTIONS', 'Location corrections map a posting id to its location text.')
+    return choices
+
+
+def _source_relative(source, value):
+    """A harness path (absolute inside the source, or relative to it) as a source-relative path."""
+    if not isinstance(value, str) or not value:
+        return None
+    path = Path(value).expanduser()
+    if path.is_absolute():
+        path = path.resolve()
+        return path.relative_to(source).as_posix() if path.is_relative_to(source) else None
+    return None if '..' in path.parts else path.as_posix()
+
+
+def _latex_closure(root, relative, known, depth=0):
+    """Source-relative files a LaTeX document reads through \\input or \\include, in reading order."""
+    if depth > 10 or relative not in known:
+        raise Refused('MIGRATION_RESUME', 'Review the chosen LaTeX CV: an input is missing or nested too deeply: ' + relative)
+    rows = [relative]
+    for line in (root / relative).read_text(encoding='utf-8').splitlines():
+        code = re.split(r'(?<!\\)%', line, maxsplit=1)[0]
+        for name in re.findall(r'\\(?:input|include)\{([^}]+)\}', code):
+            child = Path(relative).parent / name.strip()
+            child = child if child.suffix else child.with_suffix('.tex')
+            child = Path(os.path.normpath(child))
+            if child.is_absolute() or '..' in child.parts:
+                raise Refused('MIGRATION_RESUME', 'A LaTeX CV input reaches outside the source folder: ' + name)
+            rows += [row for row in _latex_closure(root, child.as_posix(), known, depth + 1) if row not in rows]
+    return rows
+
+
+def _latex_text(root, relative, depth=0):
+    """The document with each input written in place, so the drafter reads the whole CV."""
+    out = []
+    for line in (root / relative).read_text(encoding='utf-8').splitlines(keepends=True):
+        code = re.split(r'(?<!\\)%', line, maxsplit=1)[0]
+        match = re.search(r'\\(?:input|include)\{([^}]+)\}', code)
+        if not match or depth > 10:
+            out.append(line)
+            continue
+        child = Path(os.path.normpath(Path(relative).parent / match.group(1).strip()))
+        child = child if child.suffix else child.with_suffix('.tex')
+        out.append(line[:match.start()] + '\n' + _latex_text(root, child.as_posix(), depth + 1).rstrip('\n') + '\n' + line[match.end():])
+    return ''.join(out)
+
+
+def _settings_choices(source, material, harness, files, mappings, records, choices):
+    """Settings the import would write, each with where it came from. Nothing here is a hidden default."""
+    known = {row['path'] for row in files if row['kind'] == 'file'}
+    current = read_json(material / 'settings.json', {}) if (material / 'settings.json').is_file() else {}
+    current = current if isinstance(current, dict) else {}
+    plan = {}
+    volume = material / 'volume.yml'
+    if harness and current.get('daily_target') is None and volume.is_file():
+        try:
+            config = yaml.safe_load(volume.read_text())
+            channels = config.get('channels') if isinstance(config, dict) else None
+            caps = {name: row['max'] for name, row in channels.items()
+                    if isinstance(row, dict) and type(row.get('max')) is int and row['max'] >= 0} if isinstance(channels, dict) else {}
+        except (yaml.YAMLError, OSError, AttributeError):
+            caps = {}
+        if caps and sum(caps.values()) >= 1:
+            plan['daily_target'] = dict(value=sum(caps.values()), origin='harness/volume.yml', channels=caps,
+                reason='volume.yml ramps each channel from start by step a day up to max; /jobs keeps one daily target '
+                       'with no ramp, so it takes the total the ramp reaches (the sum of every channel\'s max).')
+    used = sorted({value for value in (_source_relative(source, (rec.get('materials') or {}).get('resume_source'))
+                                       for rec in records) if value})
+    if harness and not current.get('resume_pdf') and len(used) == 1 and used[0] in known and used[0].lower().endswith('.pdf'):
+        count = sum(1 for rec in records if (rec.get('materials') or {}).get('resume_source'))
+        plan['resume_pdf'] = dict(value=used[0], origin='postings materials.resume_source',
+                                  reason=f'Every one of the {count} applications that records its CV used this file.')
+        log = Path(used[0]).with_suffix('.log').as_posix()
+        if not current.get('resume') and log in known:
+            head = (source / log).read_text(encoding='utf-8', errors='replace').splitlines()[:20]
+            driver = next((line[2:].strip() for line in head if line.startswith('**') and line.strip().endswith('.tex')), None)
+            driver = (Path(used[0]).parent / driver).as_posix() if driver and '/' not in driver else None
+            if driver in known:
+                plan['resume'] = dict(value=driver, origin=log,
+                                      reason='The LaTeX log beside that PDF names the document it was built from.')
+    for key in ('daily_target', 'resume_pdf', 'resume', 'resume_mode'):
+        if key in choices:
+            plan[key] = dict(value=choices[key], origin='explicit choice')
+            if choices[key] is None:
+                plan[key]['reason'] = 'Declined; the setting stays as imported.'
+    for key in ('resume_pdf', 'resume'):
+        value = (plan.get(key) or {}).get('value')
+        if value is None:
+            continue
+        if value not in known or _mapped_relative({'mappings': mappings}, Path(value)) is None:
+            raise Refused('MIGRATION_RESUME', 'The chosen ' + key + ' is not an imported source file: ' + value)
+        if key == 'resume':
+            if value.endswith('.tex'):
+                plan[key]['inputs'] = _latex_closure(source, value, known)
+            else:
+                try:
+                    (source / value).read_text(encoding='utf-8')
+                except UnicodeError as error:
+                    raise Refused('MIGRATION_RESUME', 'The resume setting needs UTF-8 text, such as the CV\'s LaTeX source.') from error
+    return plan
+
+
+def _apply_settings_choices(stage, plan, raw):
+    chosen = plan.get('settings_choices') or {}
+    if not chosen:
+        return
+    settings = read_json(stage / 'settings.json', {})
+    if chosen.get('daily_target', {}).get('value') is not None:
+        settings['daily_target'] = chosen['daily_target']['value']
+        settings['daily_run'] = {**settings.get('daily_run', {}), 'target': chosen['daily_target']['value']}
+    if chosen.get('resume_pdf', {}).get('value') is not None:
+        settings['resume_pdf'] = _mapped_relative(plan, Path(chosen['resume_pdf']['value'])).as_posix()
+    if chosen.get('resume', {}).get('value') is not None:
+        row = chosen['resume']
+        if len(row.get('inputs') or []) > 1:
+            # One readable file for the drafter; the LaTeX originals stay in resume/legacy.
+            target = Path('resume/imported') / Path(row['value']).name
+            write_text(stage / target, _latex_text(raw, row['value']))
+        else:
+            target = _mapped_relative(plan, Path(row['value']))
+        settings['resume'] = target.as_posix()
+    if chosen.get('resume_mode', {}).get('value') is not None:
+        settings['resume_mode'] = chosen['resume_mode']['value']
+    write_json(stage / 'settings.json', settings)
+
+
+APPROVE_OPTIONS = ['Approve as written', 'Change it (say how in the comment)']
+APPROVE_PREFIX = 'Approve this answer? '
+
+
+def _legacy_draft(root, source, question, records):
+    """Convert an open harness "Approve this answer?" choice into the agent draft Questions shows (U17).
+
+    Returns (converted question, None), (None, reason it stays as it was) or (None, None) for other questions.
+    The draft is the harness review box's own value, so approving writes exactly the text it would have.
+    """
+    if question.get('status') != 'open' or question.get('kind') != 'choice' or question.get('options') != APPROVE_OPTIONS:
+        return None, None
+    target = question.get('applies_to') if isinstance(question.get('applies_to'), dict) else {}
+    refs = [target['review_box']] if isinstance(target.get('review_box'), dict) else target.get('review_boxes') or []
+    if not isinstance(refs, list) or not refs:
+        return None, 'it has no review box'
+    if len(refs) != 1 or not isinstance(refs[0], dict):
+        return None, 'one answer goes to several review boxes'
+    ref = refs[0]
+    rec = records.get(ref.get('posting_id'))
+    review = _source_relative(source, ((rec or {}).get('materials') or {}).get('review_json'))
+    value = read_json(root / review, None) if review else None
+    box = next((b for b in value.get('boxes', []) if isinstance(b, dict) and b.get('key') == ref.get('key')), None) \
+        if isinstance(value, dict) and isinstance(value.get('boxes'), list) else None
+    draft, label = (box or {}).get('value'), (box or {}).get('label')
+    if not isinstance(draft, str) or not draft.strip() or not isinstance(label, str) or not label.strip():
+        return None, 'its review box has no draft'
+    context = question.get('context') if isinstance(question.get('context'), str) else ''
+    shown = context.split('\n\n')[0].split('\nwarn:')[0]
+    shown = shown[len('On the form: '):] if shown.startswith('On the form: ') else shown
+    if draft.strip() != shown.strip() and '"' + draft + '"' not in str(question.get('question')):
+        return None, 'the draft it showed differs from its review box'
+    lines = context.split('\n')
+    while lines and (lines[-1].startswith(('Posting: ', 'In the app: ')) or not lines[-1].strip()):
+        lines.pop()
+    note = '\n'.join(lines).strip()[len(context.split('\n\n')[0]):].strip() if context else ''
+    text = str(question.get('question') or '')
+    text = text[len(APPROVE_PREFIX):] if text.startswith(APPROVE_PREFIX) else label
+    applies = dict(target, posting_id=ref['posting_id'], form_question=label)
+    if rec.get('country'):
+        applies['country'] = rec['country']
+    converted = copy.deepcopy(question)
+    converted.update(kind='confirm', question=text, context=draft, options=None, applies_to=applies)
+    thread = converted.get('thread') if isinstance(converted.get('thread'), list) else []
+    thread.append({'role':'ask', 'at':question.get('asked_at'), 'by':question.get('by'), 'text':text, 'kind':'confirm',
+                   'options':None, 'context':draft, 'applies_to':applies, 'n':len(thread) + 1})
+    converted['thread'] = thread
+    converted['career_import'] = {'version':1, 'converted':'approve-draft', 'draft_from':'review box ' + ref['key'],
+                                  **({'agent_note':note} if note else {})}
+    return converted, None
+
+
+def _question_transformations(root, source, records, questions):
+    converted, kept = [], []
+    families = {}
+    for question in questions:
+        new, reason = _legacy_draft(root, source, question, records)
+        if new is not None:
+            converted.append(question['id'])
+        elif reason:
+            kept.append({'id':question['id'], 'reason':reason})
+        elif question.get('status') == 'open' and question.get('kind') == 'choice' and isinstance(question.get('options'), list):
+            options = question['options']
+            family = ('Leave it empty / Fill it' if options[:1] == ['Leave it empty'] else
+                      'Approve as written / Change to' if options[:1] == ['Approve as written'] else None)
+            if family:
+                families[family] = families.get(family, 0) + 1
+    return {'drafts':converted, 'kept':kept, 'other_open_legacy_choices':families}
+
+
+def _harness_records(root):
+    from workspace import Workspace
+    return {rec['id']:rec for rec in Workspace(root).records('postings') if isinstance(rec.get('id'), str)}
+
+
+def _harness_record(source, original, intents, locations=None):
     """Keep attempts immutable and make unattempted legacy picks require a fresh tap."""
     from workspace import application_dir, submission_record
     rec = copy.deepcopy(original)
@@ -672,6 +924,14 @@ def _harness_record(source, original, intents):
         metadata['submission_tombstones'] = observed
     if 'career_import' in rec:
         metadata['previous'] = rec['career_import']
+    corrected = (locations or {}).get(rec['id'])
+    if corrected is not None or _misparsed_location(original):
+        # A harness scan saved a degree's fields of study as the location; show none rather than wrong text.
+        metadata['legacy_location'] = original.get('location')
+        if corrected is not None:
+            rec['location'] = corrected
+        else:
+            rec.pop('location', None)
     rec['career_import'] = metadata
     if not (rec.get('submission') or {}).get('attempted_at') and rec.get('status') in ('queued', 'approved'):
         rec['status'] = 'new'
@@ -775,6 +1035,7 @@ def _native(stage, plan, raw):
         services.rename(stage / '.private/imported-services')
     prepare(stage, service_home=plan['destination'], preserve=True)
     _resume_paths(stage, plan)
+    _apply_settings_choices(stage, plan, raw)
     _archive_browser_contexts(stage)
     if plan['layout'] != 'harness':
         for path in (stage / 'data/postings').glob('*.json'):
@@ -786,8 +1047,9 @@ def _native(stage, plan, raw):
     from workspace import Workspace
     source = Path(plan['source'])
     intents = _legacy_intents(raw)
+    _convert_legacy_drafts(stage, source, raw)
     for path in (stage / 'data/postings').glob('*.json'):
-        rec = _harness_record(source, read_json(path), intents)
+        rec = _harness_record(source, read_json(path), intents, (plan.get('choices') or {}).get('locations'))
         # Absolute artifact links become portable; raw records stay byte-exact in the backup.
         materials = rec.get('materials') or {}
         for key, value in materials.items():
@@ -805,6 +1067,34 @@ def _native(stage, plan, raw):
     write_json(stage / 'data/chat.json', Workspace(source).listing('chat'))
     write_json(stage / '.private/import.json', {'version': 1, 'layout': 'harness', 'source': str(source)})
     return observations
+
+
+def _convert_legacy_drafts(stage, source, raw):
+    """Rewrite open approve-this-answer choices as drafts; the original records move to import history."""
+    folder = stage / 'data/questions'
+    if not folder.is_dir():
+        return
+    records = _harness_records(raw)
+    rows = []
+    for path in sorted(folder.glob('*.json')):
+        original = read_json(path)
+        converted, _ = _legacy_draft(raw, source, original, records) if isinstance(original, dict) else (None, None)
+        if converted is not None:
+            rows.append((path, original, converted))
+    if not rows:
+        return
+    fingerprint = digest({path.name:checksum(path) for path, _, _ in rows})
+    history = stage / '.private/history/imported-questions' / fingerprint
+    history.mkdir(parents=True, mode=0o700)
+    manifest = []
+    for path, original, converted in rows:
+        target = history / path.name
+        path.rename(target)
+        converted['career_import']['original'] = target.relative_to(stage).as_posix()
+        write_json(path, converted)
+        manifest.append({'id':original['id'], 'history':target.relative_to(stage).as_posix(), 'sha256':checksum(target)})
+    write_json(history / 'manifest.json', {'version':1, 'authority':'historical only; the active question is the converted draft',
+                                           'files':manifest})
 
 
 def _resume_paths(stage, plan):
@@ -924,7 +1214,8 @@ def migrate(plan, *, confirmation, operations):
     if preview(source, destination=destination, require_phone=plan['require_phone'],
                operations=plan['operations'], mail_account=plan.get('mail_account'),
                mail_query=plan.get('mail_query'), company_templates=plan.get('company_templates'),
-               site_mapping=plan.get('site_mapping'), binding_catalog=plan.get('binding_catalog')) != plan:
+               site_mapping=plan.get('site_mapping'), binding_catalog=plan.get('binding_catalog'),
+               choices=plan.get('choices')) != plan:
         raise Refused('MIGRATION_STALE', 'Source changed after preview; review a fresh plan.')
     parent = _safe_root(destination.parent)
     context = {'source': str(source), 'destination': str(destination),
@@ -1240,6 +1531,8 @@ def main(argv=None):
     parser.add_argument('--site-mapping', type=Path, help='Explicit JSON company-to-site mapping included in the preview')
     parser.add_argument('--binding-catalog', type=Path, help='Reviewed JSON fixture proof catalog included in the preview')
     parser.add_argument('--web-only', action='store_true', help='Explicitly confirm no existing paired phone needs switching')
+    parser.add_argument('--choices', type=Path, help='JSON import choices shown in the preview: daily_target, resume_pdf, '
+                        'resume, resume_mode (null declines a derived proposal) and locations {posting id: text}')
     args = parser.parse_args(argv)
     if args.action == 'preview':
         if not args.source:
@@ -1252,7 +1545,7 @@ def main(argv=None):
                          mail_account=args.mail_account, mail_query=args.mail_query,
                          company_templates=read_json(args.company_templates) if args.company_templates else None,
                          site_mapping=read_json(args.site_mapping) if args.site_mapping else None,
-                         binding_catalog=catalog)
+                         binding_catalog=catalog, choices=read_json(args.choices) if args.choices else None)
     elif args.action == 'ready':
         if not args.plan:
             parser.error('ready requires --plan')

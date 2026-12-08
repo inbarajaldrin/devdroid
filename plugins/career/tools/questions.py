@@ -703,7 +703,8 @@ def _apply_locked(paths: Paths, q: dict) -> dict:
         return q          # needs_reading: answered with free text; the agent that asked reads it
     try:
         result = _effect(paths, q)
-    except (AskError, OSError, ValueError, KeyError, yaml.YAMLError) as e:
+    except (AskError, Refused, OSError, ValueError, KeyError, yaml.YAMLError) as e:
+        # A refused step (for example an unconfigured role) stays visible on the question and is retried.
         q["apply_error"] = str(e)
         write_q(paths, q)
         return q

@@ -101,6 +101,63 @@ hold. `mail.import_watcher` carries the announced-message map, `last_ok`, `last_
 and auth alert into the private watcher state. `last_ok` is a time, never a Gmail
 page token. New users' initial mail window is configured by the mail workflow.
 
+### Settings, locations and draft questions
+
+A harness has no `settings.json`, so the preview's `settings_choices` shows what the
+import writes and where each value came from. Confirming the plan digest confirms them.
+
+- `daily_target` (and `daily_run.target`) from `harness/volume.yml`: the sum of every
+  channel's `max`. volume.yml ramps each channel from `start` by `step` a day up to
+  `max`; /jobs has one fixed target and no ramp, so it takes the total the ramp
+  reaches. This rule holds for any harness volume.yml.
+- `resume_pdf`: the CV file every harness application that records
+  `materials.resume_source` used, only when they all name the same file.
+- `resume` (the UTF-8 text the drafter reads): the LaTeX document named in the
+  pdflatex log beside that PDF. Its `\input` files are written in place into
+  `resume/imported/<name>.tex`; the originals stay in `resume/legacy/`.
+- `resume_mode` is never derived; it is the person's CV strategy.
+
+`--choices FILE` (updater `CAREER_MIGRATION_CHOICES`; review copies take the same flag)
+is a JSON object with any of `daily_target`, `resume_pdf`, `resume` (paths inside the
+source folder), `resume_mode` and `locations` (`{posting id: location text}`). A value
+overrides the derived one; `null` declines it. The object is part of the plan digest.
+
+`record_transformations.locations` lists postings whose saved location is only a
+degree's fields of study in the posting text (for example "Robotics, Computer
+Science" taken from "pursuing a degree in Robotics, Computer Science"). The import
+removes that location, so the app shows none, unless `locations` supplies the real
+one. The old value stays in the record's `career_import.legacy_location`.
+
+`record_transformations.questions` lists open "Approve as written / Change it"
+questions converted to agent drafts: one review box, whose value is the draft the
+question showed. The draft becomes a `confirm` question with the form label as its
+question, the box value as its context and `applies_to.form_question` set, so an
+untouched Send writes that exact text to the application's answers file and an edit
+writes the edit. Originals move to `.private/history/imported-questions/`; the
+reviewer's note stays in `career_import.agent_note` and the question thread.
+Questions that answer several boxes, show a draft that differs from the box, or
+belong to other families ("Leave it empty / Fill it", "Change to: ...") stay as
+they were, as do answered and dismissed ones.
+
+Aldrin's choices for the switch-over (the eleven locations are read from each
+posting's saved page header):
+
+```json
+{"resume_mode": "as-is",
+ "locations": {
+  "akoncagua-ai--ai-ml-engineer-intern-winter-spring-2027-masters-or-phd--20261114": "Lakeland, FL",
+  "bosch-group--robot-learning-research-intern-pittsburgh-pa-15222-indeed-com--20261117": "Pittsburgh, PA",
+  "dematic-corp--we-offer--20261117": "Grand Rapids, MI (hybrid)",
+  "falcomm--ai-ml-software-engineer-graduate-intern-ai-cad-integration--20261117": "Atlanta, GA",
+  "kiewit--machine-learning-intern-kiewit-data-services-summer-2027--20261114": "Omaha, NE",
+  "mitsubishi-electric-research-laboratorie--internship-humanoid-dexterous-manipulation--20261117": "Cambridge, MA",
+  "roboforce--machine-learning-engineer-intern-ai-robotics-milpitas-ca-indeed-com--20261117": "Milpitas, CA",
+  "robonex-88-technologies--grad-engineering-intern--20261117": "Atlanta, GA",
+  "tetramem--us-2026-software-machine-learning-intern--20261114": "San Jose, CA",
+  "toyota-research-institute--robotics-intern-teleoperation-and-spatial-computing--20261117": "Cambridge, MA",
+  "toyota-research-institute--robotics-intern-world-action-models-for-robot-policy--20261117": "Cambridge, MA"}}
+```
+
 For an existing paired phone, readiness requires both clients. Aldrin's switch-over
 waits until the new shell is installed; there is no compatibility layer. A general
 web-only user can explicitly choose `--web-only`; it is never inferred from missing

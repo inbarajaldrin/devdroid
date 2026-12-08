@@ -10,7 +10,7 @@ import migration
 from runtime import Refused, read_json, write_json
 
 
-def copy_for_review(source, destination):
+def copy_for_review(source, destination, choices=None):
     """Reuse the data importer without carrying logins, changing pointers or services."""
     source = migration._safe_root(source)
     destination = migration._safe_root(destination)
@@ -28,8 +28,16 @@ def copy_for_review(source, destination):
     raw = destination.with_name(destination.name + '-source-' + uuid.uuid4().hex)
     migration._copy(source, raw)
     migration._verify(source, raw, files)
+    choices = migration._choices(choices)
+    from workspace import Workspace
+    records = Workspace(source).records('postings') if harness else []
+    unknown = set(choices.get('locations', {})) - {rec['id'] for rec in records}
+    if unknown:
+        raise Refused('MIGRATION_OPTIONS', 'Location corrections name postings the source does not have: ' + ', '.join(sorted(unknown)))
     plan = dict(source=str(source), destination=str(destination), files=files, mappings=mappings,
-                layout='harness' if harness else 'career')
+                layout='harness' if harness else 'career', choices=choices,
+                settings_choices=migration._settings_choices(source, source / 'harness' if harness else source, harness,
+                                                             files, mappings, records, choices))
     destination.mkdir(parents=True, mode=0o700)
     migration._native(destination, plan, raw)
     # These are retained history, never active review integrations or permissions.
@@ -43,7 +51,8 @@ def copy_for_review(source, destination):
         (destination / name).mkdir(parents=True, exist_ok=True, mode=0o700)
     receipt = dict(version=1, workspace=str(destination), source=str(source), backup=str(raw),
                    source_sha256=migration.digest(files), source_files=len(files),
-                   external_effects=False, services_started=False, pointer_changed=False)
+                   external_effects=False, services_started=False, pointer_changed=False,
+                   settings_choices=plan['settings_choices'])
     write_json(destination / '.private/review-copy.json', receipt)
     return receipt
 
@@ -91,8 +100,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', type=Path, required=True)
     parser.add_argument('--destination', type=Path, required=True)
+    parser.add_argument('--choices', type=Path, help='JSON import choices: daily_target, resume_pdf, resume, resume_mode, locations')
     args = parser.parse_args()
-    print(json.dumps(copy_for_review(args.source, args.destination), indent=2))
+    print(json.dumps(copy_for_review(args.source, args.destination, read_json(args.choices) if args.choices else None), indent=2))
 
 
 if __name__ == '__main__':
