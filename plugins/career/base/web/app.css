@@ -696,7 +696,7 @@ body:has(.pane-detail .composer) .chat-panel { bottom: 214px; height: min(600px,
 .pv-status { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 14px; padding: 4px 10px; border-radius: 10px; }
 .pv-status.ok { background: var(--green-fill); color: var(--green); }
 .pv-status.act { background: var(--orange-fill); color: var(--orange); }
-.pv-status.hold { background: var(--fill); color: var(--fg2); }
+.pv-status.hold { background: var(--orange-fill); color: var(--orange); }
 .pv-section h2 { font-size: 18px; margin: 0 0 6px; padding-bottom: 8px; border-bottom: 1px solid var(--sep); }
 .pv-group { display: flex; flex-direction: column; gap: 14px; padding-top: 6px; }
 .pv-group + .pv-group { margin-top: 14px; padding-top: 14px; border-top: 0; }

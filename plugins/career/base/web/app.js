@@ -1467,7 +1467,7 @@
       h('span', { class: 'body' },
         h('span', { class: 'title' }, p.title),
         h('span', { class: 'sub' }, [p.company, str(p.location)].filter(Boolean).join(' · ')),
-        h('span', { class: 'chips' }, decided, chip, payChip(p), fitBadge(fitOf(p)), siteLabel(p)),
+        h('span', { class: 'chips' }, decided, chip, payChip(p), siteLabel(p)),
         why ? h('span', { class: 'why' }, why) : null, modRowExtras(p)));
   }
 
@@ -2097,7 +2097,7 @@
         h('span', { class: 'title' }, p.title),
         str(p.location) ? h('span', { class: 'sub' }, p.location) : null,
         variants.length ? h('span', { class: 'sub' }, 'Also posted as: ' + variants.join(', ')) : null,
-        h('span', { class: 'chips' }, chip ? dateChip(chip, d.level) : null, payChip(p), fitBadge(fitOf(p)),
+        h('span', { class: 'chips' }, chip ? dateChip(chip, d.level) : null, payChip(p),
           flags ? h('span', { class: 'chip', title: `${flags} flags` }, icon('flag'), String(flags)) : null, siteLabel(p))));
   }
 
