@@ -1,10 +1,15 @@
 # Application workers
 
 `WorkerQueue(root, action_callback=..., workflow_factory=...).run(...)` schedules
-applications through the configured worker role. The default is three workers,
-with one worker on each explicit adapter site. `roles.worker.count` changes the
-total; `roles.worker.per_site` accepts a positive integer or `null` for unlimited
-same-site work. User role files and merged roles retain their existing precedence.
+applications through the configured worker role. A worker is one full agent per
+company, so rows carrying the same `company_key` run one after another in input
+order, and the count is how many companies work at once. The default is three
+workers, with one worker on each explicit adapter site, shared across companies
+on that site. `roles.worker.count` changes the total; `roles.worker.per_site`
+accepts a positive integer or `null` for unlimited same-site work. Settings'
+"Workers at once" saves `roles.worker.count` (and the older `workers` key) and
+shows the count the queue resolves. User role files and merged roles retain their
+existing precedence, so a count in `roles/worker.md` still wins.
 
 Limits apply across independent current-request queues and CLI processes using
 the same workspace. Separate workspaces have separate capacity. Admission occurs

@@ -57,6 +57,12 @@ def snapshot(root):
     setup = onboarding._load(setup_path)
     out = dict(revision=_revision(settings, profile, setup),
                settings={key: deepcopy(settings[key]) for key in KEYS if key in settings}, profile=_display_profile(profile))
+    try:
+        # Show the worker count the queue actually uses (a role file can set it).
+        from roles import RoleCatalog
+        out['settings']['workers'] = RoleCatalog(root, settings).get('worker')['count']
+    except (Refused, OSError, ValueError):
+        pass
     # An installation receipt is distinct from this browser having a pairing token.
     phone = read_json(root / '.private/phone/deploy-state.json', {})
     out['phone'] = dict(installed=bool(phone.get('installed_shell_hash') and phone.get('installed_build')))
@@ -126,6 +132,12 @@ def save(root, body):
             if preferences:
                 onboarding._review_preferences(setup, preferences, requested_by_user=True)
             settings.update(values)
+            if 'workers' in values:
+                # Workers at once is the worker role's count, which the queue reads.
+                roles = settings.setdefault('roles', {})
+                if not isinstance(roles, dict) or not isinstance(roles.setdefault('worker', {}), dict):
+                    raise Refused('ROLE_CONFIG', 'Role settings must be objects.')
+                roles['worker']['count'] = values['workers']
             if 'daily_target' in values:
                 settings['daily_run'] = {**settings.get('daily_run', {}), 'target': values['daily_target']}
             settings_path = root / 'settings.json'
