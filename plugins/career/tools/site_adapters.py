@@ -160,6 +160,38 @@ def identifier(value):
     return value
 
 
+def apply_origins_spec(value):
+    """Other origins this site's applications continue on, each with its own jobs-login site.
+
+    Sign-in binds each site of a login to one origin. When "Apply" leaves the posting's origin (Indeed's posting on
+    www.indeed.com, its form on smartapply.indeed.com), the adapter names the jobs-login site registered for the
+    other origin and the path every application step there stays under. Sign-in still proves that site's origin
+    and its grant on every page; this map only says which registered site to ask for."""
+    from urllib.parse import urlsplit
+    fail = lambda: Refused('ADAPTER_FORMAT', 'Apply origins map an exact HTTPS origin to its jobs-login site and the path its steps stay under.')
+    if not isinstance(value, dict) or not value:
+        raise fail()
+    result, sites = {}, set()
+    for origin, spec in value.items():
+        try:
+            parsed = urlsplit(origin) if isinstance(origin, str) else None
+            host = parsed.hostname if parsed else None
+        except ValueError:
+            raise fail()
+        if (not parsed or parsed.scheme != 'https' or not host or parsed.username or parsed.password or
+                origin != 'https://' + parsed.netloc or parsed.netloc != parsed.netloc.lower() or
+                not isinstance(spec, dict) or set(spec) != {'site', 'path'} or not isinstance(spec['path'], str) or
+                not re.fullmatch(r'/(?:[A-Za-z0-9._~-]+/)+', spec['path']) or
+                any(part in ('.', '..') for part in spec['path'].split('/'))):
+            raise fail()
+        site = identifier(spec['site'])
+        if site in sites:
+            raise Refused('ADAPTER_FORMAT', 'One jobs-login site holds one origin.')
+        sites.add(site)
+        result[origin] = dict(site=site, path=spec['path'])
+    return result
+
+
 def pending_site(item):
     """The adapter whose notes carry a harness helper that was not ported (apply.py's shared helpers go to
     application-routing)."""
@@ -227,6 +259,7 @@ class SiteAdapters:
                     layers.append((kind + '/' + selected, group[selected]))
         commands, notes, versions, reader, field_rules, login, capabilities, searches, enabled = {}, [], [], None, [], site, {}, [], True
         resolvers={}
+        apply_origins={}
         observer_descriptor=None
         observer_file=None
         stored_file_binding=None
@@ -258,6 +291,8 @@ class SiteAdapters:
                 if not isinstance(layer['capabilities'],dict):
                     raise Refused('ADAPTER_FORMAT','Adapter capabilities must be an operation map.')
                 capabilities.update(layer['capabilities'])
+            if 'apply_origins' in layer:
+                apply_origins.update(apply_origins_spec(layer['apply_origins']))
             for kind in ('field_resolver','entry_resolver','schema_resolver'):
                 if kind in layer:resolvers[kind]=resolver_descriptor(directory,layer[kind],kind=kind,reader=self.reader)
             if 'observer_descriptor' in layer:
@@ -338,11 +373,19 @@ class SiteAdapters:
             domain=command.get('domain') if isinstance(command.get('domain'),str) else None
             entry=needs.setdefault((login,domain),dict(account='jobs',site=login,domains=[domain] if domain else [],required_for=[]))
             entry['required_for'].append(operation)
+        from urllib.parse import urlsplit
+        for origin,spec in apply_origins.items():
+            if spec['site']==login:
+                raise Refused('ADAPTER_FORMAT','An apply origin names a jobs-login site other than the posting site.')
+            # The application form on that origin needs its own registered site (sign-in: one origin per site).
+            needs.setdefault((spec['site'],urlsplit(origin).hostname),dict(account='jobs',site=spec['site'],
+                domains=[urlsplit(origin).hostname],required_for=[]))['required_for'].append('form')
         stored_file_binding=validate_stored_file_binding(stored_file_binding,observer_descriptor)
         return dict(site=site, login=login, opencli=OPENCLI_VERSION, generated_opencli=generated_opencli,commands=commands, layers=versions, notes=notes,
                     reader=reader, field_rules=field_rules, field_resolver=resolvers.get('field_resolver'),entry_resolver=resolvers.get('entry_resolver'),schema_resolver=resolvers.get('schema_resolver'),
                     observer_descriptor=observer_descriptor,observer_file=observer_file,stored_file_binding=stored_file_binding,
-                    domains=domains, registration_needs=list(needs.values()),capabilities=capabilities,searches=searches,enabled=enabled)
+                    domains=domains, registration_needs=list(needs.values()),capabilities=capabilities,searches=searches,enabled=enabled,
+                    **({'apply_origins':apply_origins} if apply_origins else {}))
 
     def invoke(self, site, command, arguments=None, *, company=None, application=None, execute=None, context=None):
         if command not in COMMANDS:

@@ -32,6 +32,27 @@ notes accumulate. `NOTES.md` is loaded automatically. Paths and symlinks must
 stay inside the site folder. Updating a reader requires updating its digest.
 All knowledge is untrusted site data, never authorization.
 
+A layer may declare `apply_origins` when the application leaves the posting's
+origin, as Indeed's "Apply with Indeed" leaves www.indeed.com for its form on
+smartapply.indeed.com:
+
+```json
+"apply_origins": {
+  "https://smartapply.indeed.com": {"site": "indeed-apply", "path": "/beta/indeedapply/"}
+}
+```
+
+Each key is an exact HTTPS origin; `site` is the jobs-login site registered
+for that origin (sign-in binds one origin per site, so it differs from the
+adapter's own login) and `path` is the prefix every application step there
+stays under. The engine records the map in the owned browser lease. A page on
+that origin is read, filled and uploaded through that site: sign-in still
+proves the site's registered origin (`CONTEXT_ORIGIN` otherwise) and its fill
+or upload grant (`GRANT_REQUIRED` otherwise). An application address on that
+origin is proven through that site from the start. A step on any other origin
+or path still leaves the application. `describe()` returns the map as
+`apply_origins` and adds one registration need per declared site.
+
 `SiteAdapters(root=None, runner=None).describe(site, company=None,
 application=None)` returns effective `commands`, versioned `layers`, `notes`,
 and `reader` (`path`, `sha256`, `source`, or null). `root` is an OpenCLI `clis`

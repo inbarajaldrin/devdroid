@@ -376,6 +376,45 @@ def _workday_observation(source, module):
     })'''
 
 
+INDEED_APPLY_SITE = 'indeed-apply'
+_INDEED_APPLY_EVIDENCE = {
+    'indeed_page': ("const ON_APPLY = () => /(^|\\.)smartapply\\.indeed\\.com$/.test(location.hostname) || /\\/indeedapply\\//.test(location.pathname);",
+                    "easy_apply_href: ia ? (ia.getAttribute('href') || '') : ''"),
+    'apply_indeed': ('if not re.match(r"https://(smartapply\\.indeed\\.com|www\\.indeed\\.com)/", href):',),
+}
+
+
+def _indeed_apply(source, site):
+    """Indeed's own apply form, from the harness's indeed_page.py and apply_indeed.py.
+
+    "Apply with Indeed" on the posting (www.indeed.com/viewjob) is a same-tab link to smartapply.indeed.com, and every
+    page of that wizard sits under /beta/indeedapply/ (harness ON_APPLY, IndeedFlow.open_flow and its tests). The form
+    is therefore on another origin than the posting: the adapter names the jobs-login site registered for it
+    (`indeed-apply`, the switch-over kit's shared site) and the reader offers the observed link as the application
+    opener. The engine still proves that site's origin and grant through sign-in before every write."""
+    if site != 'indeed':
+        return None
+    try:
+        if any(any(line not in source.module(module)['text'] for line in lines) for module, lines in _INDEED_APPLY_EVIDENCE.items()):
+            return None
+    except (KeyError, FileNotFoundError, AttributeError):
+        return None
+    return dict(apply_origins={'https://smartapply.indeed.com': dict(site=INDEED_APPLY_SITE, path='/beta/indeedapply/')},
+                reader_extension=r'''((page, observation) => {
+      // The posting page's "Apply with Indeed" link (harness indeed_page.py easy_apply_href) opens Indeed's form.
+      // Only the one native link whose address is exactly that href becomes the opener; the engine checks where it
+      // points (the adapter's apply origins) before it follows it.
+      const state = observation && observation.state;
+      if (!state || state.dialog || (page.fields || []).length || page.apply_control) return page;
+      let target = null;
+      try { target = state.easy_apply_href ? new URL(state.easy_apply_href, location.href).href : null; } catch (e) { return page; }
+      const links = target ? (page.controls || []).filter(control => control.tag === 'a' && control.href === target && !control.in_form && control.enabled === true) : [];
+      const evidence = 'Indeed (harness indeed_page.py STATE easy_apply_href and apply_indeed.py IndeedFlow.open_flow, live 2026-11-17): ' +
+        '"Apply with Indeed" is a same-tab link to Indeed\'s own form on smartapply.indeed.com; following it opens the form and sends nothing.';
+      return links.length === 1 ? {...page, apply_control: {...links[0], non_submitting: true, evidence}} : page;
+    })''')
+
+
 def _page_program(source, module, rules=None, *, _observation_transform=None):
     prelude, state, scripts = _page_parts(source, module)
     if not state:
@@ -639,6 +678,8 @@ def convert(source_tools, destination_clis, *, domains=None, binding_catalog=Non
                 _observation_transform=_menu_observation(source,module) or _workday_observation(source,module))
             dismiss=render_dismiss_controls(source,site)
             bootstrap=render_bootstrap(source,site)
+            apply_handoff=_indeed_apply(source,site)
+            if apply_handoff:state['apply_origins']=apply_handoff['apply_origins']
             reader_pending=dismiss['pending']+bootstrap['pending']
             if reader_pending:
                 symbols={name for item in reader_pending for name in item.get('definitions',[])}
@@ -648,7 +689,8 @@ def convert(source_tools, destination_clis, *, domains=None, binding_catalog=Non
                 pending.extend(reader_pending)
             domain = domains.get(site)
             if program:
-                extension=_extension(program,reader_extensions(dismiss['reader_extension'],bootstrap['reader_extension']))+'\n'
+                extension=_extension(program,reader_extensions(dismiss['reader_extension'],bootstrap['reader_extension'],
+                                                               (apply_handoff or {}).get('reader_extension')))+'\n'
                 put(site,'page-reader.js',extension)
                 state['reader']=dict(path='page-reader.js',sha256=digest(extension.encode()),normalizer='site-state-v1')
                 if bootstrap['reader_extension']:
@@ -796,6 +838,11 @@ def convert(source_tools, destination_clis, *, domains=None, binding_catalog=Non
             notes += '\nData helpers: ' + '; '.join(name+': '+', '.join(helpers) for name, helpers in state['data_helpers'].items())+'\n'
         if state.get('cautions'):
             notes += '\n'+ '\n\n'.join(state['cautions'])+'\n'
+        for origin, spec in state.get('apply_origins', {}).items():
+            notes += ('\nThe application continues on ' + origin + spec['path'] + ', another origin than the posting. '
+                      'Pages there are proven and granted through the jobs-login site `' + spec['site'] + '` '
+                      '(register it with that origin, and grant it fill and upload). Its steps must stay under '
+                      + spec['path'] + '.\n')
         unported = [row for row in pending if row.get('definitions') and pending_site(row) == site]
         if unported:
             notes += _unported_notes(unported)
@@ -807,7 +854,7 @@ def convert(source_tools, destination_clis, *, domains=None, binding_catalog=Non
         put(site, 'NOTES.md', notes)
         put(site, 'career.json', json.dumps(dict(version=1, opencli=OPENCLI_VERSION, site=site,
             platform=dict(version=1, commands=state['commands'], notes=['NOTES.md',*state.get('extra_notes',[])],capabilities=state.get('capabilities',{}),
-                **{key:state[key] for key in ('field_resolver','entry_resolver','schema_resolver','observer_descriptor','stored_file_binding') if state.get(key)},
+                **{key:state[key] for key in ('field_resolver','entry_resolver','schema_resolver','observer_descriptor','stored_file_binding','apply_origins') if state.get(key)},
                 **({'field_rules':'field-rules.json'} if state.get('field_rules') else {}), **({'reader': state['reader']} if 'reader' in state else {})), companies=state.get('companies',{}), applications={}), indent=2) + '\n')
         put(site, 'package.json', '{"type":"module","private":true}\n')
     # Validate every target before writing any output; staging is the updater's transaction.
