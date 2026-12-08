@@ -1,7 +1,7 @@
 """CV source snapshots and reviewed guidance; never changes profile or settings.
 
 extract(source, *, destination, toolchain=None, run=None) supports UTF-8, PDF,
-and LaTeX. PDF needs toolchain.pdf; LaTeX also needs toolchain.latex and an
+Word (.docx) and LaTeX. PDF needs toolchain.pdf; LaTeX also needs toolchain.latex and an
 explicit files mapping {snapshot-relative-name: original-path}. Each tool is a
 pinned argv recipe. No binary, model, strategy, or execution effort is selected
 by extraction. verify_extraction only reads bytes; it never runs a tool.
@@ -172,7 +172,12 @@ def run_recipe(recipe, source, work, *, run=None):
     if output.exists() or output.is_symlink():
         raise Refused('CV_COLLISION', 'A document build needs a fresh output path.')
     supplied = {str(path):file_hash(path) for path in work.rglob('*') if path.is_file()}
-    argv = [arg.format_map(dict(source=str(source), output=str(output), workdir=str(work))) for arg in recipe['argv']]
+    names = dict(source=str(source), output=str(output), workdir=str(work))
+    if recipe['source_format'] == 'latex':
+        # TeX's paranoid file rules refuse any absolute path through a hidden folder
+        # (for example ~/.devdroid/career), so the compiler runs on names inside its scratch.
+        names = dict(source=source.relative_to(work.resolve()).as_posix(), output=output.name, workdir='.')
+    argv = [arg.format_map(names) for arg in recipe['argv']]
     with (work/'build.log').open('wb') as log:
         try:
             result = (run or subprocess.run)(argv, cwd=work, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
@@ -205,7 +210,7 @@ def run_recipe(recipe, source, work, *, run=None):
     validate_recipe(recipe, output_format='text' if recipe['source_format']=='pdf' else 'pdf')
     verify_files(supplied)
     verify_files(files)
-    return output, dict(argv=argv, files=files, inputs=supplied, output_sha256=hashlib.sha256(data).hexdigest())
+    return output, dict(argv=argv, cwd=str(work), files=files, inputs=supplied, output_sha256=hashlib.sha256(data).hexdigest())
 
 
 def latex_document(text, recipe):
@@ -217,6 +222,44 @@ def latex_document(text, recipe):
                '%':r'\%', '_':r'\_', '~':r'\textasciitilde{}', '^':r'\textasciicircum{}'}
     body = '\n\n'.join(''.join(escapes.get(char, char) for char in line) for line in text.splitlines())
     return read_bytes(template['path']).decode('utf-8').replace('%%CAREER_BODY%%', body)
+
+
+W = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
+
+
+def docx_text(raw):
+    """Paragraph text of a Word .docx, read with the standard library (tabs kept)."""
+    import io
+    import xml.etree.ElementTree as ET
+    import zipfile
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        info = archive.getinfo('word/document.xml')
+        if info.file_size > MAX_BYTES:
+            raise Refused('CV_SOURCE', 'The Word document is too large to read.')
+        root = ET.fromstring(archive.read(info))
+    lines = []
+    for paragraph in root.iter(W + 'p'):
+        parts = []
+        for node in paragraph.iter():
+            if node.tag == W + 't' and node.text:
+                parts.append(node.text)
+            elif node.tag == W + 'tab':
+                parts.append('\t')
+            elif node.tag in (W + 'br', W + 'cr'):
+                parts.append('\n')
+        lines.append(''.join(parts))
+    return '\n'.join(lines)
+
+
+def source_format(path, raw):
+    if raw.startswith(b'%PDF-'):
+        return 'pdf'
+    suffix = Path(path).suffix.lower()
+    if suffix in ('.tex', '.latex'):
+        return 'latex'
+    if suffix == '.docx' and raw.startswith(b'PK'):
+        return 'docx'
+    return 'text'
 
 
 @_typed
@@ -266,7 +309,7 @@ def extract(source, *, destination, toolchain=None, run=None):
     selected_source = Path(source).expanduser().absolute()
     source = selected_source.resolve()
     raw = read_bytes(source)
-    kind = 'pdf' if raw.startswith(b'%PDF-') else 'latex' if source.suffix.lower() in ('.tex', '.latex') else 'text'
+    kind = source_format(source, raw)
     tools = copy.deepcopy(toolchain or {})
     if not isinstance(tools, dict):
         raise Refused('CV_TOOLCHAIN', 'Choose an extraction toolchain object.')
@@ -277,6 +320,8 @@ def extract(source, *, destination, toolchain=None, run=None):
     evidence = []
     if kind == 'text':
         text = raw.decode('utf-8')
+    elif kind == 'docx':
+        text = docx_text(raw)
     else:
         pdf_recipe = validate_recipe(tools.get('pdf'), output_format='text')
         pdf = work/'source.pdf'
@@ -458,6 +503,11 @@ def toolchain_proposal(*, pdf_extractor=None, latex_compiler=None, resource_root
     if discover:
         pdf_extractor = pdf_extractor or shutil.which('pdftotext')
         latex_compiler = latex_compiler or shutil.which('pdflatex')
+        if latex_compiler and not resource_roots:
+            # The distribution that holds the compiler, found by path only (nothing runs).
+            installed = next((parent for parent in Path(latex_compiler).resolve().parents
+                              if (parent/'texmf-dist').is_dir()), None)
+            resource_roots = [str(installed)] if installed else None
     tools, needed = {}, []
     if source_files is not None:
         verify_source_files({'files':source_files})
