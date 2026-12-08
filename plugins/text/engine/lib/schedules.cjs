@@ -9,6 +9,9 @@ function validateSchedule(s) {
     : Number.isSafeInteger(w.everyMinutes) && w.everyMinutes > 0 && w.everyMinutes <= 525600 && w.weekdays === undefined,
   'INVALID_SCHEDULE', 'daily is HH:MM with optional weekdays 1 (Monday) to 7; everyMinutes is 1 to 525600');
   insist(s.paused === undefined || typeof s.paused === 'boolean', 'INVALID_SCHEDULE', 'paused must be boolean');
+  // A header-less script schedule may list the exact messages it posts; approving the rule approves those words.
+  insist(s.words === undefined || s.type === 'script' && s.header === 'none' && Array.isArray(s.words) && s.words.length > 0 && s.words.length <= 50 && s.words.every(w => typeof w === 'string' && !!w.trim() && w.length <= 1000),
+    'INVALID_SCHEDULE', 'words lists, for a script schedule with header none, the exact messages it may post');
   if (s.timeZone !== undefined) {
     let valid = false;
     try { valid = typeof s.timeZone === 'string' && !!s.timeZone && !!new Intl.DateTimeFormat('en', {timeZone:s.timeZone}); } catch {}

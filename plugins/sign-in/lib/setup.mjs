@@ -1,3 +1,4 @@
+import {setupProtection} from '../browser/protection.mjs';
 import extension,{runtimeFolders,runtimeFiles} from '../extensions.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -10,7 +11,7 @@ import {installAdapters} from './adapters.mjs';
 import { pins, platform, binary } from '../browser/settings.mjs';
 import { daemonStatus } from './daemon.mjs';
 import {patchOpenCLI,patchExtensionTransport,TRANSPORT_MARK} from '../browser/private-opencli.mjs';
-import {assertPrivateMigration,installationDaemons,stopInstallationDaemon,retireLegacyExtensions,daemonFile} from './legacy-control.mjs';
+import {assertPrivateMigration,installationDaemons,stopInstallationDaemon,retireLegacyExtensions,pendingExtensionMigrations,daemonFile} from './legacy-control.mjs';
 import { patchExtension, readsPatched } from '../browser/extension-reads.mjs';
 import { focusRule, focusRuleQuestion, focusGuard, focusGuardQuestion, kdePlasma, gnome } from '../browser/desktop.mjs';
 // On KDE Plasma, setup offers the one window rule that keeps login windows from taking focus, and on GNOME the
@@ -109,7 +110,7 @@ export async function migrateLegacyLabels(file) {
 }
 
 export async function setup(accountsFile, accountsFrom, dependencies = {}) {
-  const d = { execute: run, download, extract, root: HOME, target: platform(), chrome: null, focusRule: desktopFocus, ...dependencies };
+  const d = { execute: run, download, extract, root: HOME, target: platform(), chrome: null, focusRule: desktopFocus, setupDeadline: Date.now()+600000, ...dependencies };
   insist(Number(process.versions.node.split('.')[0]) >= 22, 'NODE_VERSION', 'Node 22 or newer is required');
   verifyRuntime(); dependencyLock();
   privateRoot(d.root);
@@ -122,6 +123,7 @@ export async function setup(accountsFile, accountsFrom, dependencies = {}) {
   const destinationReady=()=>!fs.existsSync(accountsFile)||interviewOnly&&JSON.stringify(read(accountsFile))===JSON.stringify(before);
   insist(!imported || destinationReady(), 'ACCOUNTS_EXISTS', 'Accounts file exists; setup never overwrites accounts');
   if (fs.existsSync(accountsFile)) load(accountsFile);
+  const savedSignIns = await setupProtection({root:d.root,...d.protection});
   const receiptFile = path.join(d.root, 'install.json');
   if (fs.existsSync(receiptFile)) {
     insist(!imported, 'ALREADY_INSTALLED', 'Use create for a new account on an installed browser layer');
@@ -131,7 +133,7 @@ export async function setup(accountsFile, accountsFrom, dependencies = {}) {
     await migrateLegacyLabels(accountsFile);
     const report = await doctor(accountsFile, { ...d, connectivity: false });
     const focus = await d.focusRule().catch(e => ({ desktop: 'unknown', rule: 'unknown', changed: false, error: e.message }));
-    return { ...report, adapters:installAdapters({user:d.adapterDir}), ...(moved ? { pinsMoved: moved } : {}), ...(upgraded ? { runtimeUpgraded: upgraded } : {}), ...focusReport(focus) };
+    return { ...report, savedSignIns, adapters:installAdapters({user:d.adapterDir}), ...(moved ? { pinsMoved: moved } : {}), ...(upgraded ? { runtimeUpgraded: upgraded } : {}), ...focusReport(focus) };
   }
   return locked(path.join(d.root, 'setup'), async () => {
     const relative = components();
@@ -181,7 +183,7 @@ export async function setup(accountsFile, accountsFrom, dependencies = {}) {
       if (imported) await locked(accountsFile, publish); else publish();
       await migrateLegacyLabels(accountsFile);
       const focus = await d.focusRule().catch(e => ({ desktop: 'unknown', rule: 'unknown', changed: false, error: e.message }));
-      return { ...focusReport(focus), adapters:installAdapters({user:d.adapterDir}), installed: true, root: d.root, accountsFile, accountsImported: !!imported, bridgesStarted: false, pins, chrome: { path: chrome, version: browser, updates: 'Google Chrome updates itself; doctor reports the version in use' } };
+      return { ...focusReport(focus), savedSignIns, adapters:installAdapters({user:d.adapterDir}), installed: true, root: d.root, accountsFile, accountsImported: !!imported, bridgesStarted: false, pins, chrome: { path: chrome, version: browser, updates: 'Google Chrome updates itself; doctor reports the version in use' } };
     } finally { fs.rmSync(stage, { recursive: true, force: true }); }
   });
 }
@@ -277,10 +279,18 @@ async function upgradeRuntime(d, receiptFile, accountsFile) {
   if (receipt !== recorded) atomicJSON(receiptFile, receipt);
   const cliDir=path.join(d.root,'opencli'),extDir=path.join(d.root,'opencli-extension',pins.extension.version);
   verifyFiles(cliDir,receipt.files.opencli);verifyFiles(extDir,receipt.files['opencli-extension/'+pins.extension.version]);
-  if(fs.existsSync(daemonFile(d.root))&&!fs.readFileSync(daemonFile(d.root),'utf8').startsWith(TRANSPORT_MARK))await retireLegacyExtensions(accountsFile,d.root,d.chrome||binary(),{launch:d.maintenanceLaunch});
+  const legacy=fs.existsSync(daemonFile(d.root))&&!fs.readFileSync(daemonFile(d.root),'utf8').startsWith(TRANSPORT_MARK);
+  let pending=await retireLegacyExtensions(accountsFile,d.root,d.chrome||binary(),{launch:d.maintenanceLaunch,pendingOnly:!legacy});
   (d.privateTransport||((cli,ext)=>{patchOpenCLI(cli,d.root);patchExtensionTransport(ext); }))(cliDir,extDir);
   receipt.files.opencli=fileHashes(cliDir);receipt.files['opencli-extension/'+pins.extension.version]=fileHashes(extDir);
   atomicJSON(receiptFile,receipt);
+  // Retry only protected, pending copies after publishing the private transport.
+  // A completed Chrome launch can leave its key store warm. Share two minutes across retries,
+  // reserving a minute of the updater's ten-minute setup budget for completion.
+  const deadline=Math.min(d.setupDeadline-60000,Date.now()+120000);
+  for(let retry=0;pending.length&&retry<2&&Date.now()+40000<deadline;retry++){
+    pending=await retireLegacyExtensions(accountsFile,d.root,d.chrome||binary(),{launch:d.maintenanceLaunch,pendingOnly:true,deadline});
+  }
   // Verify an extension against its receipt before applying a missing page-script wrapper,
   // then record the patched hashes. Running browsers load it on their next start.
   const extensionKey = `opencli-extension/${pins.extension.version}`, extensionDir = path.join(d.root, extensionKey);
@@ -353,7 +363,8 @@ export async function doctor(accountsFile, dependencies = {}) {
     return {daemonVersion:report.daemonVersion,profiles:report.profiles?.length||0,probe:'status-only',spawned:false};
   });
   if(d.connectivity)await examine('bridge-work',()=>d.bridgeStatus?d.bridgeStatus(accountsFile):(import('../browser/ext-bridge.mjs').then(layer=>layer.command(accountsFile,'state'))));
-  const report = { healthy: checks.every(c => c.ok), checks, repaired: false };
+  const extensionMigrations=pendingExtensionMigrations(accountsFile,d.root);
+  const report = { healthy: checks.every(c => c.ok), checks, repaired: false, ...(extensionMigrations.length?{extensionMigrations}:{}) };
   insist(report.healthy, 'DOCTOR_FAILED', 'Browser layer needs attention; no repair was attempted', report);
   return report;
 }

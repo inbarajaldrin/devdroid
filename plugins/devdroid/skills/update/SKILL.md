@@ -10,7 +10,9 @@ and selected GitHub source, and saves a private plan. It changes no plugins or r
 Show the user the installed and latest versions, source repository and ref,
 release notes, and affected hosts. Explain that this updates every installed
 devdroid plugin on those hosts and restarts installed text and sign-in runtimes;
-absent runtimes are skipped. Ask them to confirm this concrete plan. Wait for
+absent runtimes are skipped. Include the planned replacement of `docs` with
+`apple-docs` on macOS, `windows-docs` on Windows, or both on Linux when present.
+Ask them to confirm this concrete plan. Wait for
 their reply before applying it.
 
 When `career` is present, its standard home is `~/.devdroid/career`. A saved
@@ -71,6 +73,15 @@ after a decline or report healthy logins individually. The inventory opens no
 browsers and is not a signed-in verdict. Read sign-in's
 [review guide](../../../sign-in/skills/sign-in/references/operations.md#agent-review)
 from its installed plugin for the full command workflow.
+
+After a successful update, if `~/.devdroid/onboarding/progress.json` does not exist, this
+user has never been through onboarding: continue with onboarding's "From an update"
+section. If it exists, compare its `shown.plugins` and `shown.tours` with the plugin
+sections and tours in `onboarding.md`; when any are missing, continue with onboarding's
+"New since last time" section. Otherwise show nothing more. Read `onboarding.md` from the devdroid marketplace checkout (`claude plugin
+marketplace list` or `codex plugin marketplace list` shows its root), else from
+https://github.com/inbarajaldrin/devdroid/blob/main/onboarding.md. Each item shows once;
+the progress file records what was shown.
 
 End with
 the returned reload instructions: `/reload-plugins` for Claude Code; restart the

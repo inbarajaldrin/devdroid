@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { insist, run, quote, processStart } from '../lib/core.mjs';
+import {HOME, machineId, atomicJSON, insist, run, quote, processStart } from '../lib/core.mjs';
 
 export async function requireMacDesktop({ uid = process.getuid?.(), consoleUid = () => fs.statSync('/dev/console').uid, execute = run } = {}) {
   const current = consoleUid();
@@ -14,15 +14,53 @@ export async function requireMacDesktop({ uid = process.getuid?.(), consoleUid =
 // Execute Chrome itself: LaunchServices would make a login the person's normal Chrome.
 // SSH cannot adopt the desktop's audit session with unprivileged `launchctl asuser`.
 // A one-shot GUI LaunchAgent can, and leaves only its independently running Chrome behind.
-export async function launchChrome(binary, args, { pipe, logFile, pid: _findPid, ...options } = {}, dependencies = {}) {
+export async function launchChrome(binary, args, { pipe, logFile, pid: _findPid, savedSignIns, ...options } = {}, dependencies = {}) {
   const d = { system: process.platform, uid: process.getuid?.(), consoleUid: () => fs.statSync('/dev/console').uid,
     execute: run, spawn, start: processStart, kill: (pid, signal) => process.kill(pid, signal), sleep: ms => new Promise(r => setTimeout(r, ms)), ...dependencies };
+  const profile=args.find(a=>a.startsWith('--user-data-dir='))?.slice('--user-data-dir='.length);
+  const disposable=args.includes('--use-mock-keychain');
+  let display={mode:disposable&&args.some(a=>a.startsWith('--headless'))?'headless-fallback':'real-display'},virtual;
+  if(!disposable){
+    args=args.filter(a=>!a.startsWith('--headless'));
+    args=[...new Set([...args,'--disable-backgrounding-occluded-windows','--disable-renderer-backgrounding','--disable-background-timer-throttling','--disable-features=CalculateNativeWinOcclusion'])];
+  }
+  if(d.system==='linux'&&!disposable){
+    const {protection,checkProtection,markProtection}=await import('./protection.mjs');
+    const session=await import('./linux-session.mjs');
+    const policy=(d.protection||protection)(d.root||HOME),store=savedSignIns?.store||policy.store;
+    insist(profile,'CHROME_PROFILE_REQUIRED','Chrome needs its own login profile');
+    if(!savedSignIns?.source)(d.checkProtection||checkProtection)(profile,store);
+    // Alternate stores are used only by carry on private source copies; the receiving profile uses the machine choice.
+    let env={...(options.env||process.env)};
+    if(store!=='basic'){
+      env=await (d.desktopSession||session.desktopSession)({env});
+      await (d.keyringReady||session.keyringReady)(env,{store});
+    }else{
+      try{env=await (d.desktopSession||session.desktopSession)({env});}
+      catch(e){if(e.code!=='LINUX_SIGN_IN_REQUIRED')throw e;for(const k of ['DISPLAY','WAYLAND_DISPLAY','XAUTHORITY'])delete env[k];}
+    }
+    if(!await (d.realDisplay||session.realDisplay)(env)){
+      try{virtual=await (d.virtualDisplay||session.virtualDisplay)({root:d.root||HOME,env});}
+      catch(e){if(e.code==='CHROME_NO_DISPLAY')e.detail={display:{mode:'no-display',code:e.code}};throw e;}
+      env=virtual.env;
+      display={mode:'owned-virtual-display',display:env.DISPLAY,server:virtual.receipt};
+    }else display={mode:'real-display',display:env.DISPLAY||env.WAYLAND_DISPLAY};
+    options.env=env;
+    if(!savedSignIns?.source)(d.markProtection||markProtection)(profile,store);
+    if(env.WAYLAND_DISPLAY&&!env.DISPLAY)args.push('--ozone-platform=wayland');
+    args=args.filter(a=>!a.startsWith('--password-store='));args.push(`--password-store=${store}`);
+  }
+  const record=async result=>{
+    if(virtual)await (d.displayClient||(await import('./linux-session.mjs')).displayClient)(virtual.receipt,result.pid);
+    if(profile&&fs.existsSync(profile))atomicJSON(path.join(profile,'sign-in-display.json'),{...display,pid:result.pid,start:d.start(result.pid),machine:machineId(),...(d.system==='linux'?{env:Object.fromEntries(['DISPLAY','WAYLAND_DISPLAY','XAUTHORITY','XDG_RUNTIME_DIR'].filter(k=>options.env?.[k]).map(k=>[k,options.env[k]]))}:{})});
+    return {...result,display};
+  };
   if (d.system === 'darwin') await requireMacDesktop(d);
   if (d.system !== 'darwin' || (await d.execute('/bin/launchctl', ['managername'])).stdout.trim() === 'Aqua') {
     const child = d.spawn(binary, args, { detached: true, stdio: 'ignore', ...options });
     await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
     child.unref();
-    return { pid: child.pid, child };
+    try{return await record({ pid: child.pid, child });}catch(e){if(d.start(child.pid))try{child.kill('SIGTERM');}catch{}throw e;}
   }
   insist(!args.includes('--remote-debugging-pipe') || pipe?.paths?.length === 2, 'DEVTOOLS_PIPE_REQUIRED', 'The controlled browser needs its DevTools pipe');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sign-in-launch-'));
@@ -56,7 +94,7 @@ export async function launchChrome(binary, args, { pipe, logFile, pid: _findPid,
         if (!matches) try { matches = fs.realpathSync(executable) === fs.realpathSync(binary); } catch {}
         if (matches) {
           await d.execute('/bin/launchctl', ['bootout', `${domain}/${label}`]); loaded = false;
-          started = true; return { pid };
+          const result=await record({pid});started = true; return result;
         }
       }
       await d.sleep(200);

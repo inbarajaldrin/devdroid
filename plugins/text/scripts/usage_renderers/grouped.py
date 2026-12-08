@@ -7,13 +7,6 @@ INK, SUB, FAINT = '#111827', '#6b7280', '#9ca3af'
 TRACK, LINE, BG, CARD = '#e5e7eb', '#e5e7eb', '#ffffff', '#f7f8fa'
 
 
-def ordered(accounts):
-    def rank(a):
-        peak = max((w['percent'] for w in a['limits'] if w['percent'] is not None), default=-1)
-        return (a['provider'] != 'claude', a['state'] != 'read', -peak, a['email'].casefold())
-    return sorted(accounts, key=rank)
-
-
 def colour(p):
     return FAINT if p is None else '#2e7d32' if p < 60 else '#ef6c00' if p < 85 else '#c62828'
 
@@ -70,7 +63,7 @@ def render(data, output_path):
                 fonts[size, bold] = ImageFont.load_default()
         return fonts[size, bold]
 
-    accounts = ordered(data['accounts'])
+    accounts = data['accounts']
     counts = Counter((a['provider'], a['email'].casefold()) for a in accounts)
     probe = ImageDraw.Draw(Image.new('RGB', (1, 1)))
     def plan(a):

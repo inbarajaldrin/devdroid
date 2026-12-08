@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { realpathSync } from 'node:fs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,14 +18,15 @@ const siteCLI=extension.cli;
 import {remember} from '../lib/rulings.mjs';
 export const HELP=`sign-in [--accounts FILE] [--on-holder EXPECTED_ID] COMMAND
   machine
-  migrate --registry FILE [--identities FILE] [--sites-from FILE]
+  migrate --registry FILE [--identities FILE] [--sites-from FILE] [--login LOGIN] (--login imports that one bridge into an existing accounts file)
   list | overview | bridge-up-all
   review-needed (logins without learned cookies, a site account check or a confirmed check URL; opens no browser)
   check|observe|finish|open|sign-in-status|cancel-sign-in ACCOUNT [--site SITE]
     open: [--device laptop|phone] [--approve] [--inspect-only] [--notify NAME_OR_ID] [--controlled] [--agent-machine STABLE_ID]
     open: sign in through plain Chrome on the login's profile; --controlled explicitly watches in the controlled browser
-  bridge|show|wake|bridge-down ACCOUNT
+  display LOGIN [--site SITE] (holder display diagnostics for the verified browser context; never opens Chrome)
   context ACCOUNT --site SITE --url HTTPS_URL [--action read|fill|upload] (owned browser and site grant; no employer sign-in claim)
+  bridge|show|wake|bridge-down ACCOUNT
     show: [--session TASK] (give one agent task's page its own window, for a step only the person may take)
   drive LOGIN [--site SITE] -- browser --session TASK COMMAND ...
   run LOGIN [--site SITE] [--session TASK] -- SITE COMMAND args ...
@@ -38,6 +40,7 @@ export const HELP=`sign-in [--accounts FILE] [--on-holder EXPECTED_ID] COMMAND
   split ACCOUNT --keep SITE [--names JSON_FILE]
   cookies LOGIN --to PATH|HOST:PATH [--site SITE] (the login's site cookies as a Netscape file only the owner can read, for a tool such as yt-dlp; allowed once per login and place in a window)
   carry LOGIN [--to SSH_ALIAS] (bring a Chrome for Testing login's sign-in into Google Chrome; with --to, copy it to another of the owner's machines: asked in an approval window unless the owner runs it)
+    carry: [--source-browser ABSOLUTE_CFT_EXECUTABLE] [--offline] (local only: an imported profile names the Chrome for Testing that can read it; --offline visits no website and leaves its sign-in checks unverified)
   grant ACCOUNT --site SITE --action ACTION --resource EXACT_RESOURCE [--why TEXT] (asked by an agent: an approval window on the person's screen)
   ask LOGIN [--site SITE] --why TEXT [-- browser --session TASK COMMAND ...] (one Allow; an attached changing command runs once, never saved)
   enroll LOGIN [--site SITE] [--session signin-review] [--cookie-names FILE] (confirm the inspected page; cookie names contain only host and name)
@@ -58,7 +61,7 @@ export function parse(argv){
   while(['--accounts','--on-holder'].includes(args[0])){if(args.shift()==='--accounts'){insist(!file,'USAGE','Duplicate --accounts');file=args.shift();insist(file&&!file.startsWith('-'),'USAGE','--accounts needs a file');}else{insist(!onHolder,'USAGE','Duplicate --on-holder');onHolder=args.shift();insist(/^[a-f0-9]{64}$/.test(onHolder||''),'USAGE','Expected stable holder ID required');}}
   const cmd=args.shift(),definitions={
     machine:[0,[]],migrate:[0,['registry','identities','sites-from','login']],list:[0,[]],overview:[0,[]],'bridge-up-all':[0,[]],'review-needed':[0,[]],
-    check:[1,['site']],observe:[1,['site']],context:[1,['site','url','action']],open:[1,['site','device','approve','inspect-only','notify','plain','controlled','agent-machine']],bridge:[1,[]],window:[1,['site','notify','notification-request']],finish:[1,['site']],
+    display:[1,['site']],check:[1,['site']],observe:[1,['site']],context:[1,['site','url','action']],open:[1,['site','device','approve','inspect-only','notify','plain','controlled','agent-machine']],bridge:[1,[]],window:[1,['site','notify','notification-request']],finish:[1,['site']],
     'sign-in-status':[1,['site']],'cancel-sign-in':[1,['site']],drive:[1,['site','policy']],run:[1,['site','session']],'site-skill':[1,['site','harness']],download:[1,['site','session','adapter','click','to','pick','set']],show:[1,['session']],wake:[1,[]],'bridge-down':[1,[]],
     create:[1,['from']],remove:[1,[]],'add-site':[-1,['site','origin','shared','disposable']],carry:[1,['to','source-browser','offline']],cookies:[1,['site','to']],'carry-in':[1,[]],split:[1,['keep','names']],grant:[1,['site','action','resource','via','why']],ask:[1,['site','why']],revoke:[1,['site','action','resource','via']],enroll:[1,['site','session','cookie-names']],propose:[1,['site','via']],permission:[1,['site','action','resource','via']],setup:[0,['accounts-from','sites',...siteCLI.setupOptions]],doctor:[0,[]],
     'accounts-upgrade':[0,[]],ruling:[1,['value','remove']],
@@ -134,6 +137,7 @@ async function dispatch(argv,dependencies={}){
   if(cmd==='open')return open(file,name,a,o.site,o,dependencies);
   if(cmd==='bridge')return bridge(file,name,a);
   if(cmd==='context')return browserContext(file,name,a,o.site,{url:o.url,action:o.action,...dependencies.context});
+  if(cmd==='display')return (await import('../lib/display.mjs')).displayDiagnostic(file,name,a,o.site,dependencies.display);
   if(cmd==='window')return window(file,name,a,o.site,{request:o['notification-request']?validateNotificationRequest(JSON.parse(o['notification-request'])):notificationRequest(process.env,o.notify)});
   if(cmd==='finish')return finish(file,name,a,o.site);
   if(cmd==='run')return (await import('../lib/adapters.mjs')).runAdapter(file,name,a,o.site,rest,{taskSession:o.session});
@@ -230,6 +234,6 @@ export async function main(argv,dependencies={}){
   return (dependencies.withBridge||withBridge)(file,name,a,siteCLI.purpose(cmd,route),()=>dispatch(argv,dependencies));
 }
 // An outdated cached copy hands every command to the installed runtime instead of running its own code.
-const staleTarget=process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)?(await import('../lib/stale-copy.mjs')).staleCopy(path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..')):null;
+const staleTarget=process.argv[1]&&realpathSync(path.resolve(process.argv[1]))===realpathSync(fileURLToPath(import.meta.url))?(await import('../lib/stale-copy.mjs')).staleCopy(path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..')):null;
 if(staleTarget){const {spawnSync}=await import('node:child_process');const r=spawnSync(process.execPath,[staleTarget,...process.argv.slice(2)],{stdio:'inherit'});process.exit(r.status??1);}
-else if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url))main(process.argv.slice(2)).then(data=>console.log(JSON.stringify({ok:true,data:process.argv.includes('--on-holder')?{holdingMachine:machineId(),result:data}:data},null,2))).catch(e=>{console.error(JSON.stringify({ok:false,code:e.code||'SIGN_IN_FAILED',error:safeMessage(e.message),...(e.detail?{detail:e.detail}:{})},null,2));process.exitCode=1;});
+else if(process.argv[1]&&realpathSync(path.resolve(process.argv[1]))===realpathSync(fileURLToPath(import.meta.url)))main(process.argv.slice(2)).then(data=>console.log(JSON.stringify({ok:true,data:process.argv.includes('--on-holder')?{holdingMachine:machineId(),result:data}:data},null,2))).catch(e=>{console.error(JSON.stringify({ok:false,code:e.code||'SIGN_IN_FAILED',error:safeMessage(e.message),...(e.detail?{detail:e.detail}:{})},null,2));process.exitCode=1;});

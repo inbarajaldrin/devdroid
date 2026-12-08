@@ -37,8 +37,15 @@ tool list only after explaining what that lets the agent do. Do not invent a cho
 continuation. Names can contain slashes. A failed lookup never starts a substitute
 for a live session. Named agents use @name.
 
-Swipe-replies win over commands, /help and all ordinary triggers. A genuine reply from the user
-to a UUID-addressed stamp remains addressed by its UUID/name/host.
+An untagged swipe-reply wins over commands, /help and all ordinary triggers. A genuine
+untagged reply from the user to a UUID-addressed stamp reaches its exact UUID/name/host.
+When the user's swipe-reply includes agent tags, only the tagged agents receive it,
+with the replied-to message as quoted context. To include the replied-to agent, tag it too.
+For example, swipe-reply to plan47's message with `@plan29 what do you think?`:
+only plan29 receives it, with plan47's message attached. If no tag matches, nobody
+receives the swipe and the user gets the unmatched-tag notice, without a fallback.
+Without an agent tag, swipe controls (`send`, `confirm`, `discard`, `renew`, `resend`,
+`allow`, `ask`, `deny`) and `/rename` keep their usual behavior.
 New stamps use the same readable name-first, UUID-last format, with @host.
 Standing/home return addresses are also retained behind each sent message ID.
 Plain messages keep their exact return address behind their ID. Unknown peer quotes
@@ -47,20 +54,26 @@ Phone/LID aliases are learned from WhatsApp and checked for both incoming and ou
 messages. An unresolved address cannot evade a protected contact's chosen mode.
 
 Without a rule, the user can route by swipe-reply or a unique roster @name. A
-swipe-reply in a shared chat holds its answer as a private draft; an @name request
+swipe-reply without tags in a shared chat holds its answer as a private draft; an @name request
 uses answer mode. A swipe never changes the saved chat mode. Otherwise a keyword anywhere
 in the message, a WhatsApp mention of the linked account, @name or every:true can wake the
 target.
-ownerEvery:true wakes the target on every message from the user in that chat, without admitting other people's chatter.
+With ownerEvery:true, untagged messages from the user wake the target; other people's chatter does not.
 Defaults: a chat holding only the user's numbers uses ownerEvery:true; a chat with other people uses a wake word, a mention and @name (keywords:["@ai"], mention:true), so plain talk there wakes nothing. Set every or ownerEvery there only when the user asks.
-Tagging means calling the agent. The chat's own trigger calls its rule target when it
-matches, and every matching configured @name or unique roster @name also calls its agent.
-Each agent receives the message once, even when it is both the chat target and tagged.
-For example, `@ai @helper status` calls both the keyword target and helper; `@helper status`
-alone calls helper when the chat requires `@ai`. An ownerEvery chat still calls its target
-when another agent is tagged. Each delivery follows the chat's saved answer mode and
-permissions and answers with that agent's normal name or label. Swipe-replies call only
-the agent replied to; chat commands and /help keep their precedence.
+Tagging means calling the agent. In a chat that wakes an agent on every message,
+the user's agent tags send their message only to the tagged agents. Other people's
+@words keep the chat's existing delivery and access checks. The chat's target receives
+the user's tagged message only when tagged by its name or a configured keyword such as `@ai`. Without an agent
+tag, the chat's triggers work as usual. Configured @names and unique roster @names
+count; WhatsApp mentions of people keep their usual behavior. Each agent receives
+the message once. For example, in a chat that wakes plan47 on every message,
+`@plan29 status` reaches only plan29; `@plan47 @plan29 status` reaches both.
+For the user's tags, including swipe-replies, `@plan29` also reaches `@plan29/co-coordinator` when exactly one roster or configured agent has that path-segment prefix; an exact name always wins.
+If several agents fit, the notice lists their full tags; if none fit, it lists nearby names when available (at most eight), and that tag delivers to nobody.
+In keyword-only chats, `@ai` still calls the target and other agent tags call their agents.
+Each delivery follows the chat's saved answer mode and
+permissions and answers with that agent's normal name or label. Chat commands and
+/help keep their precedence outside swipe-replies.
 In any chat, the user can tag either harness by its own name: `example-worker-87`
 answers to @example-worker-87. An unnamed agent answers to its folder, such as
 @example-folder. Spaces and punctuation become hyphens; letters are lowercase. Tags begin with a letter, digit or underscore and continue with letters, digits, underscores, slashes or hyphens. A name that normalizes to nothing falls back to the folder, then the id.
@@ -76,7 +89,8 @@ Stopped agents show as `asleep`; messaging resumes that exact conversation throu
 UUID reply stamps keep their exact return addresses. Listing agents leaves saved rules and retained targets unchanged.
 An unmatched tag in the user's routing message gets a short notice naming it. The
 user's own chat or private group keeps the note there; other chats use `noticeChat`,
-else `ownerChat`. Matched agents still receive the message. Configured names and wake
+else `ownerChat`. If no tag matches, nobody receives the message; the chat's target
+is not a fallback. Matched agents still receive the message. Configured names and wake
 words are recognized; other people's tags produce no notice to the user.
 ownerContext:true lets the chat's agent read the user's own messages there as context, without answering
 them unless the user wakes it. Setup asks this once for each chat with other people.

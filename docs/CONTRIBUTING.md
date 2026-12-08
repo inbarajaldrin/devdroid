@@ -171,11 +171,11 @@ explicit read-only input: after `/text` is installed, the pinned copy is at
 
 Details moved out of the plugin READMEs, for people changing these plugins.
 
-## docs
+## apple-docs and windows-docs
 
 Live-fetch checks and agent verification instructions are in the
-[Apple docs test guide](../plugins/docs/skills/apple-docs/tests/README.md) and
-[Windows docs test guide](../plugins/docs/skills/windows-docs/tests/README.md).
+[Apple docs test guide](../plugins/apple-docs/skills/apple-docs/tests/README.md) and
+[Windows docs test guide](../plugins/windows-docs/skills/windows-docs/tests/README.md).
 
 ## text
 

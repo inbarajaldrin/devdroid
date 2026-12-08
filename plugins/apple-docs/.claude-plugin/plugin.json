@@ -1,7 +1,7 @@
 {
   "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
-  "name": "docs",
-  "description": "Help building for Apple platforms and Windows, working from their current documentation.",
+  "name": "apple-docs",
+  "description": "Build for iPhone, iPad, Mac, Apple Watch, Apple TV and Vision Pro from Apple's current documentation.",
   "author": {
     "name": "Aldrin Inbaraj"
   },

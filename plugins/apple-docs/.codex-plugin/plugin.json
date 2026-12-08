@@ -1,0 +1,21 @@
+{
+  "name": "apple-docs",
+  "description": "Build for iPhone, iPad, Mac, Apple Watch, Apple TV and Vision Pro from Apple's current documentation.",
+  "author": {
+    "name": "Aldrin Inbaraj"
+  },
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/inbarajaldrin/devdroid",
+  "repository": "https://github.com/inbarajaldrin/devdroid",
+  "version": "1.0.0",
+  "dependencies": [
+    "devdroid"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "apple-docs",
+    "shortDescription": "Build for iPhone, iPad, Mac, Apple Watch, Apple TV and Vision Pro from Apple's current documentation",
+    "developerName": "Aldrin Inbaraj",
+    "category": "Developer Tools"
+  }
+}

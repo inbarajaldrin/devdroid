@@ -29,7 +29,11 @@ test('desktop launches execute Chrome directly with exact arguments and pipe des
   }};
   for(const args of [plainArgs(path.join(dir,'profile space'),"https://example.test/login?q='x'&a=$b"),launchArgs({profileDir:dir,port:19341}),carryArgs(dir)]){
     assert.equal((await launchChrome(binary,args,{stdio},deps)).pid,42);
-    assert.deepEqual(calls.at(-1),[binary,args,{detached:true,stdio}]);
+    const [actualBinary,actualArgs,options]=calls.at(-1);
+    assert.equal(actualBinary,binary);assert.deepEqual(options,{detached:true,stdio});
+    for(const arg of args.filter(a=>!a.startsWith('--headless')))assert.ok(actualArgs.includes(arg));
+    for(const flag of ['--disable-backgrounding-occluded-windows','--disable-renderer-backgrounding','--disable-background-timer-throttling','--disable-features=CalculateNativeWinOcclusion'])assert.ok(actualArgs.includes(flag));
+    assert.ok(!actualArgs.some(a=>a.startsWith('--headless')));
   }
   assert.deepEqual(calls[0],['/bin/launchctl',['print','gui/501']]);
   const count=calls.length;

@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def module(name, file):
     spec = importlib.util.spec_from_file_location(name, file)
     result = importlib.util.module_from_spec(spec)
+    sys.modules[name] = result
     spec.loader.exec_module(result)
     return result
 

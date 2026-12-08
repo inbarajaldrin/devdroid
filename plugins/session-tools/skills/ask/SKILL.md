@@ -153,6 +153,8 @@ acceptance. Follow up through `--session <name-or-id>`; active Codex input uses 
 Claude replies arrive through cross-session messaging. Codex can wait for its final reply
 without `--no-wait`. `--output` on a persistent Claude start records launch diagnostics.
 
+Codex `--no-wait` reports completion, failure, or two minutes of model connection retries back to the caller; `--no-notify` disables notices, and `--output` still saves the final reply. Use `--await --session <thread>` to wait for an existing Codex turn without sending input; see [turn notices](references/turn-notices.md).
+
 The retained Claude print-worker path is explicit:
 
 ```bash
@@ -229,7 +231,7 @@ It records identity independently of acceptance; unknown outcomes can still name
 recipient.
 
 Stable flags: `--whoami --list --host --session/--to --message --prompt-file --raw --self --from
---no-wait --timeout --codex --start --name --one-shot --steer --find --cwd --model --sandbox --approval-policy --effort
+--no-wait --no-notify --await --timeout --codex --start --name --one-shot --steer --find --cwd --model --sandbox --approval-policy --effort
 --add-dir --output --metadata --exact --ensure --auto --inspect --since --briefing-marker --rename --outcome`. `--outcome FILE` records versioned `accepted`, `started`, `not-delivered` or `unknown` evidence; a non-zero exit alone does not prove non-delivery. Errors have one
 `ERROR:` line on stderr. `--whoami` / `--list` print to stdout; status goes to stderr.
 Codex outcomes record auth recovery separately; `code` and `turnId` describe the final attempt.

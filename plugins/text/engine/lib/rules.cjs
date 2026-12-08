@@ -1,5 +1,5 @@
 const { insist } = require('./errors.cjs');
-const { tagOK } = require('./agents.cjs');
+const { tagOK, tags } = require('./agents.cjs');
 const {validateSchedule} = require('./schedules.cjs');
 const MODES = ['answer', 'draft', 'listen', 'tell-me'];
 const bare = jid => String(jid || '').replace(/:\d+(?=@)/, '').toLowerCase();
@@ -91,6 +91,8 @@ function ownerOnly(rule, m, config) {
   return m.chat === config.ownerChat || m.chat === config.noticeChat || !!rule?.private && !(rule.allow || []).length && !Object.values(rule.commands || {}).some(c => c.allow?.length);
 }
 function allowed(list, m) { return [...(m.senders || []), m.sender].some(j => (list || []).map(bare).includes(bare(j)) && !!bare(j)); }
+// WhatsApp mentions of people are separate from agent tags, including unmatched agent tags.
+function agentTags(m) { return tags(m.text).filter(name => !(m.mentions || []).some(j => bare(j).split('@')[0] === name)); }
 function answerMode(rule) { return rule?.answerMode || (rule?.private ? 'answer' : null); }
 function stamp(target, name, body, config = {}, about) {
   const label = String(name || target.name || (target.kind === 'standing' ? target.id : target.agent)).replace(/[`\n]/g, '');
@@ -131,7 +133,7 @@ function indexedRoute(item,config){
   const target={kind:/^[a-f0-9-]{36}$/i.test(id)?'live':'standing',agent:item.agent || (item.threadId?'codex':'claude'),host:item.host || config.legacyHost,id};
   return targetOK(target)?target:null;
 }
-// A swipe calls only its exact agent. Otherwise the chat trigger and each named target call independently.
+// The user's tags select recipients; an untagged swipe calls its exact agent.
 function match(bundle, m, config, now = Date.now()) {
   validate(bundle);
   const rule = bundle.rules.find(r => r.chat === m.chat);
@@ -144,9 +146,12 @@ function match(bundle, m, config, now = Date.now()) {
   if (!own && !rule) return { kind: 'none', reason: 'not-allowed' };
   if (!own && rule?.expiresAt && Date.parse(rule.expiresAt) <= now) return { kind: 'none', reason: 'expired' };
   const text = String(m.text || '').trim();
+  const tagged = own && agentTags(m).length > 0;
+  const taggedReply = tagged && !!(m.quotedId || m.quotedOwn);
   let target = m.quotedOwn ? (targetOK(m.quotedTarget) ? m.quotedTarget : parseStamp(m.quotedText)) : null;
   if (!target && m.quotedOwn) target = legacyRoute(m.quotedText, config);
-  if (!target) {
+  if (taggedReply) target = null;
+  if (!target && !taggedReply) {
   if (text === '/help') return own || allowed(rule?.allow, m) || Object.values(rule?.commands || {}).some(c => allowed(c.allow, m)) ? { kind: 'help', rule, host: controlHost, own } : { kind: 'none', reason: 'not-allowed' };
   const commandName = text.match(/^\/[^\s]+/)?.[0];
   const command = rule?.commands?.[commandName];
@@ -161,22 +166,23 @@ function match(bundle, m, config, now = Date.now()) {
   if (!target && rule) {
     namedTargets = Object.entries(rule.named || {}).filter(([name]) => new RegExp(`(?:^|\\s)@${name}(?=$|\\s|[,.:;!?])`, 'i').test(text));
     const t = rule.triggers || {};
+    const taggedOnly = tagged && (taggedReply || t.every || t.ownerEvery);
     // A wake word counts anywhere in the message, as a whole word ("fix this @ai", "@ai: fix this").
     const word = k => new RegExp(`(?:^|\\s)${k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|\\s|[,.:;!?])`, 'i');
-    if (!target && (t.keywords || []).some(k => word(k).test(text))) trigger = 'keyword';
-    if (!target && !trigger && t.mention && (m.mentionsOwn || (m.mentions || []).some(j => (config.linkedJids || []).map(bare).includes(bare(j))))) trigger = 'mention';
+    if (!target && (t.keywords || []).some(k => (!taggedOnly || tags(k).length) && word(k).test(text))) trigger = 'keyword';
+    if (!target && !trigger && !taggedOnly && t.mention && (m.mentionsOwn || (m.mentions || []).some(j => (config.linkedJids || []).map(bare).includes(bare(j))))) trigger = 'mention';
     const ordinaryOwnDM=own && m.fromMe && !m.chat.endsWith('@g.us') && m.chat!==config.ownerChat;
-    if (!target && !trigger && !ordinaryOwnDM && (t.every || own && t.ownerEvery)) trigger = 'every';
+    if (!target && !trigger && !taggedOnly && !ordinaryOwnDM && (t.every || own && t.ownerEvery)) trigger = 'every';
     if (trigger && !target) target = rule.target;
     if (!target && namedTargets.length) { target = namedTargets[0][1]; trigger = '@' + namedTargets[0][0]; }
     // The user chose to let this chat's agent read their own messages here, as context it does not answer.
-    if (!target && own && t.ownerContext && !(ownerOnly(rule, m, config) && /^\/rename(?:\s|$)/i.test(text))) return { kind: 'deliver', target: rule.target, rule, host: rule.target.host, trigger: 'owner-context', own, mode: 'listen', style: rule.style || 'plain' };
+    if (!target && own && !taggedOnly && t.ownerContext && !(ownerOnly(rule, m, config) && /^\/rename(?:\s|$)/i.test(text))) return { kind: 'deliver', target: rule.target, rule, host: rule.target.host, trigger: 'owner-context', own, mode: 'listen', style: rule.style || 'plain' };
   }
   // The user renames the session they addressed, as /rename does in its terminal. Nobody else may.
   const nameTrigger = namedTargets.length ? '@' + namedTargets[0][0] : null;
   const addressed = trigger === 'swipe-reply' ? text : nameTrigger ? text.replace(new RegExp(`(?:^|\\s)${nameTrigger}(?=$|\\s|[,.:;!?])`, 'i'), ' ').trim() : null;
   // A bare /rename in a chat that belongs to one agent (only the user reads it, or it is marked private) renames that agent.
-  const renaming = /^\/rename(?:[ \t]+(.*))?$/i.exec(addressed ?? (own && (ownerOnly(rule, m, config) || rule?.private) ? text : ''));
+  const renaming = !taggedReply && /^\/rename(?:[ \t]+(.*))?$/i.exec(addressed ?? (own && (ownerOnly(rule, m, config) || rule?.private) ? text : ''));
   const named = nameTrigger ? namedTargets[0][1] : addressed === null ? rule?.target || null : target;
   if (renaming) return own ? { kind: 'rename', target: named, name: (renaming[1] || '').trim(), rule, host: named?.host || controlHost, own, style: rule?.style || (rule?.private || m.chat===config.ownerChat?'stamped':'plain') } : { kind: 'none', reason: 'rename-not-allowed' };
   return target ? { kind: 'deliver', target, targets: [target, ...namedTargets.map(([, t]) => t)], rule, host: target.host, trigger, own, mode: answerMode(rule) || (m.chat===config.ownerChat?'answer':'draft'), style: rule?.style || (rule?.private || m.chat===config.ownerChat?'stamped':'plain') } : { kind: 'none', reason: 'no-match', own, host: controlHost };
@@ -189,7 +195,7 @@ function ownerHelp(rule, { approvals = false, names = {} } = {}) {
   const lines = ['Only you are in this chat, so this lists everything you can do here.'];
   if (rule) lines.push('Default agent: ' + agent(rule.target) + (wake.length ? '. Reach it with ' + wake.join(', ') : '. Nothing here wakes it on its own') + (t.ownerContext ? '; your other messages reach it as context only.' : '.'));
   for (const [name, target] of Object.entries(rule?.named || {})) lines.push('@' + name + ' reaches ' + agent(target) + '.');
-  lines.push('Swipe-reply to an agent’s message to answer that exact session.');
+  lines.push('Swipe-reply to an agent’s message to answer that exact session; add @tags to send only to those agents with the quoted message.');
   lines.push('/rename new name, in a swipe-reply or after @name, renames that agent.');
   lines.push('Commands: ' + ['/help', ...Object.keys(rule?.commands || {})].join(', ') + '.');
   for (const [name,s] of Object.entries(rule?.schedules || {})) lines.push('Schedule '+name+': '+(s.paused?'paused; ':'active; ')+(s.when.daily?'daily at '+s.when.daily+(s.when.weekdays?' on weekdays '+s.when.weekdays.join(', '):''):'every '+s.when.everyMinutes+' minutes')+'; '+(s.timeZone || 'configured local time zone')+'; on '+s.host+'.');
@@ -213,4 +219,4 @@ function help(rule, { shared = false, owner = false, approvals = false, names } 
   }
   return result;
 }
-module.exports = { headerOK, validate,validateWiring,canonicalRules, match, help, stamp, parseStamp, legacyRoute, indexedRoute,targetOK, answerMode, isOwner, bare, hostOK, ownerOnly };
+module.exports = { headerOK, validate,validateWiring,canonicalRules, match, help, stamp, parseStamp, legacyRoute, indexedRoute,targetOK, answerMode, isOwner, bare, hostOK, ownerOnly, agentTags };

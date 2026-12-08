@@ -114,3 +114,18 @@ test('malformed timing, commands and unknown hosts refuse rule saves',async t=>{
   assert.throws(()=>validateWiring(f.options.config,{version:1,rules:[{...f.rule,schedules:{bad:script({everyMinutes:1},'',{host:'unknown'})}}]}),{code:'UNKNOWN_RULE_HOST'});
   await assert.rejects(f.e.request({cmd:'rules-set',bundle:{version:1,rules:[{...f.rule,schedules:{bad:script({everyMinutes:1},'',{host:'unknown'})}}]}}),{code:'UNKNOWN_RULE_HOST'});
 });
+test('a header-less schedule posts the words its rule listed as the user\'s own; other output waits, and such a rule needs no AI name',async t=>{
+  const listed=(code,words)=>script({everyMinutes:1},code,{header:'none',words});
+  const f=fixture(t,{church:listed("console.log('Leaving for church')",['Leaving for church','Leaving for church now']),other:listed("console.log('Something else')",['Leaving for church'])});
+  f.rule.chat='family@g.us';f.rule.private=false;f.rule.answerMode='answer';write(f.options.rulesFile,{version:1,rules:[f.rule]});f.restart();
+  f.at('2035-01-01T00:01:00Z');await f.e.retry();
+  assert.deepEqual(f.sends.filter(s=>s.chat==='family@g.us').map(s=>s.text),['Leaving for church']);
+  // A script's post names no agent, so a swipe-reply to it reaches nobody.
+  assert.equal(Object.values(f.e.state.sent).find(s=>s.chat==='family@g.us').target,null);
+  assert.equal(Object.values(f.e.state.drafts).filter(d=>d.confirmWords).length,1);
+  assert.throws(()=>validate({version:1,rules:[{...f.rule,schedules:{bad:script({everyMinutes:1},'',{words:['x']})}}]}),{code:'INVALID_SCHEDULE'});
+  // A new chat with other people needs an AI name only when an agent can speak there.
+  const quiet={chat:'friends@g.us',target:f.rule.target,answerMode:'answer',schedules:{church:listed("console.log('hi')",['hi'])}};
+  const saved=await f.e.request({cmd:'rules-set',bundle:{version:1,rules:[f.rule,quiet]}});assert.ok(saved.ok,saved.code);
+  await assert.rejects(f.e.request({cmd:'rules-set',bundle:{version:1,rules:[f.rule,{...quiet,triggers:{keywords:['@ai']}}]}}),{code:'AI_NAME_REQUIRED'});
+});
