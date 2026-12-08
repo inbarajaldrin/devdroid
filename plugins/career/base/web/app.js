@@ -456,11 +456,20 @@
   }
 
   // ---------- data ----------
+  // A link pasted or forwarded a moment ago has no details yet: show its site and "Getting details…" until the agent
+  // fills in the company and title. Display only; the stored record keeps its own placeholder.
+  function present(p) {
+    if (!p || !p.untrusted || p.title !== 'Forwarded link' || p.company !== 'Unknown company') return p;
+    let site = '';
+    try { site = new URL(p.url).hostname.replace(/^www\./, ''); } catch { /* no readable link */ }
+    return {...p, company: site || 'Pasted link', title: 'Getting details…', intake_pending: true};
+  }
   function setPostings(list) {
-    S.postings = Array.isArray(list) ? list.filter((p) => p && typeof p.id === 'string') : [];
+    S.postings = Array.isArray(list) ? list.filter((p) => p && typeof p.id === 'string').map(present) : [];
     S.byId = new Map(S.postings.map((p) => [p.id, p]));
   }
   function upsertPosting(rec) {
+    rec = present(rec);
     const i = S.postings.findIndex((p) => p.id === rec.id);
     if (i >= 0) S.postings[i] = rec; else S.postings.push(rec);
     S.byId.set(rec.id, rec);
