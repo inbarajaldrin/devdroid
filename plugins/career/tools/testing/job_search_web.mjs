@@ -72,9 +72,15 @@ try {
   await wait('window.posts.some(p=>p.url.endsWith("/approve")&&p.url.includes("/review/")) && window.posts.some(p=>p.url.endsWith("/chat")&&p.body.field_name==="Why this role?")');
   await wait('document.body.innerText.includes("Waiting for the agent’s reply")');
   await route('#/settings'); await wait(`!!document.querySelector('input[aria-label="Daily target"]')`);
-  await set('input[aria-label="Daily target"]', '16');
-  await click('form.settings-card button[type=submit]');
-  await wait(`document.querySelector('input[aria-label="Daily target"]')?.value==="16" && document.querySelector('form.settings-card [role=status]')?.textContent==='Saved'`);
+  // Settings controls save on their own (mockup settings-v2): a stepper, a segmented control and a switch.
+  assert.deepEqual(await read('[...document.querySelectorAll(".set-gh > span:first-child")].map(e=>e.textContent)'), ['Applying','Schedule','More']);
+  await read(`(()=>{const e=document.querySelector('input[aria-label="Daily target"]');e.value='15';e.dispatchEvent(new Event('change',{bubbles:true}));return true})()`);
+  await click('button[aria-label="More Daily target"]');
+  await wait(`document.querySelector('input[aria-label="Daily target"]')?.value==="16" && document.querySelector('[data-settings-section=applying] .set-status')?.textContent==='Saved'`);
+  assert.equal(await read('window.posts.filter(p=>p.url.endsWith("/app-state")).at(-1).body.values.daily_target'), 16);
+  await click('input[aria-label="Summary on WhatsApp"]');
+  await wait('window.posts.some(p=>p.url.endsWith("/app-state") && p.body.values.summary_on_whatsapp!==undefined)');
+  await wait(`document.querySelector('[data-settings-section=schedule] .set-status')?.textContent==='Saved'`);
   await shot('you-mobile');
   await route('#/settings/personal'); await wait(`!!document.querySelector('input[aria-label="contact.email"]')`); await shot('personal-mobile');
   await route('#/settings/agents'); await wait('document.querySelectorAll("form[data-role]").length===6'); await shot('agents-mobile');

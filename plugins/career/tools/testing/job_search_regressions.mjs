@@ -3,6 +3,8 @@ import {connect} from './web_driver.mjs';
 import {writeFile} from 'node:fs/promises';
 const [endpoint, origin, rawIDs, proof] = process.argv.slice(2), ids = JSON.parse(rawIDs);
 const ui = await connect(endpoint), {command, evaluate: read, wait, click, route} = ui;
+const saved = `document.querySelector('[data-settings-section=applying] .set-status')?.textContent==='Saved'`;
+const setNumber = (selector, value) => read(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.value=${JSON.stringify(value)};e.dispatchEvent(new Event('change',{bubbles:true}));return true})()`);
 const set = (selector, value) => read(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.value=${JSON.stringify(value)};e.dispatchEvent(new Event('input',{bubbles:true}));return true})()`);
 try {
   await command('Page.addScriptToEvaluateOnNewDocument', {source: `
@@ -26,15 +28,11 @@ try {
   await read('window.holdContext=true; true');
   await click('#btn-refresh');
   await wait('!!window.heldContext');
-  await set('input[aria-label="Daily target"]', '17');
-  await click('form.settings-card button[type=submit]');
-  await wait(`window.posts.some(p=>p.url.endsWith("/app-state")) && document.querySelector('form.settings-card [role=status]')?.textContent==='Saved'`);
+  await setNumber('input[aria-label="Daily target"]', '17');
+  await wait(`window.posts.some(p=>p.url.endsWith("/app-state")) && ${saved}`);
   await read('window.releaseContext(); true');
   await wait('!document.querySelector("#btn-refresh").classList.contains("spin")');
   assert.equal(await read(`document.querySelector('input[aria-label="Daily target"]').value`), '17', 'An older read reply must not replace a saved preference');
-  assert.equal(await read('document.querySelector("form.settings-card [role=status]").textContent'), 'Saved', 'The saved receipt survives rendering');
-  await set('input[aria-label="Daily target"]', '18');
-  assert.equal(await read('document.querySelector("form.settings-card [role=status]").textContent'), '', 'An unsaved edit is not marked Saved');
   await route('#/questions');
   const row = `[data-question-item="${ids.unmarked}"]`;
   await wait(`!!document.querySelector(${JSON.stringify(row)})`);
@@ -45,10 +43,11 @@ try {
   await read(`document.querySelector(${JSON.stringify(row)}).closest('.company-card').querySelector('.company-send').click(); true`);
   await wait('!!window.heldAnswer');
   await route('#/settings');await wait(`!!document.querySelector('input[aria-label="Daily target"]')`);
-  await set('input[aria-label="Daily target"]','18');
+  await click('button[aria-label="More Daily target"]');
   await read('window.releaseAnswer();true');
   await wait(`document.querySelector('#toasts').innerText.includes('could not be applied')`);
-  assert.equal(await read(`document.querySelector('input[aria-label="Daily target"]').value`),'18','An unrelated completed Send must not discard an unsaved setting');
+  assert.equal(await read(`document.querySelector('input[aria-label="Daily target"]').value`),'18','An unrelated completed Send must not discard a setting being saved');
+  await wait(`window.posts.some(p=>p.url.endsWith('/app-state') && p.body.values.daily_target===18) && !document.querySelector('[data-settings-section=applying][data-dirty]') && ${saved}`);
   await route('#/questions');
   await wait(`document.querySelector(${JSON.stringify(row)})?.innerText.includes('could not be applied')`);
   assert.equal(await read(`document.querySelector(${JSON.stringify(row+' .question-note')}).value`), 'Please keep this answer if applying fails.');

@@ -1052,6 +1052,52 @@ body.chat-open .chat-fab { display: none; }
   .stage-sent { background: #1e3527; color: #97d9a7; }
   .stage-reply { background: #302343; color: #d2b3ef; }
 }
+/* Settings home (mockup settings-v2): grouped white cards on light grey, controls on the page. */
+body[data-screen=settings] { background: #f2f2f7; }
+@media (max-width: 919px) { body[data-screen=settings] .topbar .tabs { background: rgba(255,255,255,.94); } }
+.settings-page .set-group-wrap { background: none; border: 0; padding: 0; margin: 0; }
+.settings-page .set-gh { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 12px; font-weight: 500; color: var(--fg2);
+  text-transform: uppercase; letter-spacing: .04em; margin: 18px 14px 6px; }
+.settings-page .set-gh .set-status { text-transform: none; letter-spacing: 0; font-size: 12px; }
+.set-group { background: var(--card); border-radius: 12px; overflow: hidden; }
+.set-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 44px; padding: 7px 14px; border-top: 1px solid #f0f0f2; font-size: 14px; color: var(--fg); }
+.set-group > .set-row:first-child, .set-editor > .set-row:first-child { border-top: 0; }
+button.set-row { width: 100%; background: none; border: 0; border-top: 1px solid #f0f0f2; border-radius: 0; font: inherit; text-align: left; cursor: pointer; }
+.set-group > button.set-row:first-child { border-top: 0; }
+a.set-row:hover, button.set-row:hover { text-decoration: none; background: #fafafc; }
+.set-label { flex: 1 1 0; min-width: 0; }
+.set-value { flex: 0 0 auto; max-width: 62%; color: var(--fg2); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.set-value.set-chev::after, button.set-link .set-value::after { content: ' ›'; color: #c7c7cc; }
+button.set-link[aria-expanded=true] .set-value::after { content: ' ⌄'; }
+.set-editor { background: #fafafc; border-top: 1px solid #f0f0f2; padding-left: 14px; }
+.set-editor .set-row { padding-left: 0; font-size: 13px; }
+.set-editor select, .set-editor input[type=time] { width: auto; font-size: 13px; padding: 5px 8px; }
+.set-ok { color: #1f8a3b; font-weight: 600; }
+.seg2 { display: flex; background: #eeeef0; border-radius: 8px; padding: 2px; flex: none; }
+.seg2 button { border: 0; background: none; border-radius: 6px; padding: 4px 11px; font-size: 12.5px; color: var(--fg2); cursor: pointer; }
+.seg2 button.on { background: var(--card); color: var(--fg); font-weight: 600; box-shadow: 0 1px 3px #0000001a; }
+.stepper { display: flex; align-items: center; gap: 6px; flex: none; }
+.step-btn { width: 30px; height: 28px; border: 1px solid #d2d2d7; border-radius: 7px; background: var(--card); color: var(--fg); font-size: 16px; line-height: 1; cursor: pointer; padding: 0; }
+.step-btn:disabled { color: #c7c7cc; cursor: default; }
+.stepper input.step-value { width: 44px; text-align: center; border: 0 !important; background: none !important; padding: 2px 0 !important; font-size: 14px; font-variant-numeric: tabular-nums; -moz-appearance: textfield; }
+.stepper input.step-value::-webkit-inner-spin-button, .stepper input.step-value::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.switch { -webkit-appearance: none; appearance: none; width: 42px !important; height: 25px !important; border-radius: 13px; background: #e5e5ea; position: relative; cursor: pointer; transition: background .15s; flex: none; margin: 0; }
+.switch::after { content: ''; position: absolute; left: 2px; top: 2px; width: 21px; height: 21px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px #0003; transition: left .15s; }
+.switch:checked { background: #34c759; }
+.switch:checked::after { left: 19px; }
+.settings-page .pairing-card { background: #e8f1fd; border: 0; border-radius: 12px; padding: 12px 14px; margin: 4px 0 0; }
+.settings-page .pairing-card h2 { font-size: 14px; margin: 0 0 4px; }
+.settings-page .pairing-card ol { margin: 4px 0 10px 18px; padding: 0; font-size: 13px; }
+.settings-page .pairing-card.paired { background: var(--card); padding: 0; }
+.set-foot { display: flex; gap: 18px; align-items: baseline; margin: 16px 14px 0; color: var(--fg2); }
+.set-foot details { flex: 1; }
+@media (prefers-color-scheme: dark) {
+  body[data-screen=settings] { background: var(--bg); }
+  .set-row, button.set-row, .set-editor { border-color: var(--sep); }
+  .set-editor { background: var(--fill); }
+  .seg2 { background: var(--fill); }
+  .settings-page .pairing-card { background: #192c43; }
+}
 @media (min-width: 920px) and (prefers-color-scheme: dark) {
   .topbar .tabs { background: none; }
   .tabs a[aria-current=page] { background: #2c2c30; }

@@ -129,7 +129,7 @@ def _screen_case(system, tmp_path, monkeypatch, *, regressions=False):
                 assert failed == [retry_id] and retried['answer'] == ('Confirmed' if regressions == 'confirm' else 'Yes') and retried['applied']
                 assert not retried.get('apply_error')
                 if regressions is True:
-                    assert read_json(system.root / 'settings.json')['daily_target'] == 17
+                    assert read_json(system.root / 'settings.json')['daily_target'] == 18
                 assert system.browser.clicks == [] and not deliveries
                 return
             assert questions.read_q(paths, ids['choice'])['answer'] == 'Remote'

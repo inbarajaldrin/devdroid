@@ -3521,39 +3521,6 @@
     const message = form.querySelector('[role=status]');
     if (message?.textContent === 'Saved') { message.textContent = ''; message.className = 'small'; }
   }
-  function scalarSetting(key, label, value, {options, type = 'number', nullable = false} = {}) {
-    const input = options ? h('select', {'aria-label': label}, options.map(([id, name]) => h('option', {value: id}, name))) :
-      h('input', {type, min: type === 'number' ? 1 : null, step: type === 'number' ? 1 : null, 'aria-label': label, placeholder: nullable ? 'Not set' : ''});
-    input.value = value ?? '';
-    return {key, node: h('label', {class: 'settings-field'}, h('span', null, label), input), read: () => {
-      if (nullable && !input.value.trim()) return null;
-      if (type === 'number' && !options) {
-        const n = Number(input.value); if (!Number.isSafeInteger(n) || n < 1) throw Error(`${label}: enter a positive whole number.`); return n;
-      }
-      return input.value;
-    }};
-  }
-  function scheduleSetting(key, label, value) {
-    const current = value || {};
-    const enabled = h('input', {type: 'checkbox', checked: current.enabled === true, 'aria-label': `${label} on`});
-    const interval = h('select', {'aria-label': `${label} frequency`},
-      [[3600, 'Every hour'], [14400, 'Every four hours'], [86400, 'Every day'], [604800, 'Every week']]
-        .map(([v, text]) => h('option', {value: v}, text)));
-    // Existing custom cadences remain selected until the person chooses a new one.
-    const seconds = current.interval_seconds ?? 86400;
-    if (![3600, 14400, 86400, 604800].includes(seconds)) interval.append(h('option', {value: seconds}, `Every ${seconds} seconds`));
-    interval.value = String(seconds);
-    const at = h('input', {type: 'time', value: current.at || '', 'aria-label': `${label} time`});
-    const timezone = h('input', {value: current.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone, 'aria-label': `${label} time zone`});
-    const updateTime = () => { at.disabled = interval.value !== '86400'; }; interval.addEventListener('change', updateTime); updateTime();
-    const frequency = interval.options[interval.selectedIndex]?.textContent || '';
-    return {key, node: h('details', {class: 'schedule-fields'}, h('summary', {class: 'settings-field'}, h('span', null, label),
-      h('span', {class: 'small muted'}, current.enabled ? [current.at, frequency].filter(Boolean).join(' · ') : 'Off')),
-      h('fieldset', {class: 'info-group'}, h('legend', null, label),
-      h('label', {class: 'settings-field'}, 'On', enabled), h('label', {class: 'settings-field'}, 'Frequency', interval),
-      h('label', {class: 'settings-field'}, 'Time', at), h('label', {class: 'settings-field'}, 'Time zone', timezone))),
-      read: () => ({enabled: enabled.checked, interval_seconds: Number(interval.value), at: interval.value === '86400' ? at.value || null : null, timezone: timezone.value})};
-  }
   function renderSettings(main, page) {
     S.view = 'settings';
     const shell = h('section', {class: 'single stack settings-page'});
@@ -3625,31 +3592,154 @@
       shell.append(h('button', {type: 'button', class: 'btn', onclick: () => { chatToggle(true); $('#chat-input').value = 'Show my jobs sign-ins and fill permissions.'; $('#chat-input').dispatchEvent(new Event('input')); }}, 'Ask about sign-ins'));
       return;
     }
-    const pairing = h('section', {class: `settings-card pairing-card ${BY === 'phone' || S.context.phone?.installed ? 'paired' : ''}`}, h('h2', null,
-      BY === 'phone' ? 'iPhone connected' : S.context.phone?.installed ? 'iPhone app installed' : 'Job Search on your iPhone'),
-      BY === 'phone' || S.context.phone?.installed ? null :
-        h('p', {class: 'small muted'}, 'Keep your iPhone unlocked and nearby. Ask your agent for a pairing link, then open it on the phone.'),
-      h('a', {class: 'btn small', href: BY === 'phone' ? 'careerapp://phone-options' : '#/pair'}, BY === 'phone' ? 'Connection' : 'Pair iPhone'));
-    shell.append(pairing,
-      settingForm('applying', 'Applying', settings, [
-        scalarSetting('review_mode', 'Approve', settings.review_mode || 'two_tap', {options: [['two_tap', 'Two taps'], ['one_tap', 'One tap']]}),
-        scalarSetting('daily_target', 'Daily target', settings.daily_target, {nullable: true}),
-        scalarSetting('learning_window', 'Offer one tap after', settings.learning_window ?? 10),
-        scalarSetting('workers', 'Workers at once', settings.workers ?? 3)]),
-      settingForm('schedule', 'Schedule', settings, [scheduleSetting('daily_run', 'Daily run', settings.daily_run), scheduleSetting('mail', 'Check mail', settings.mail),
-        (() => {
-          const input = h('input', {type: 'checkbox', checked: settings.notification_preferences?.daily_summary_whatsapp ?? settings.notifications === 'Enabled', 'aria-label': 'Summary on WhatsApp'});
-          return {key: 'summary_on_whatsapp', node: h('label', {class: 'settings-field'}, 'Summary on WhatsApp', input), read: () => input.checked};
-        })()]));
+    shell.append(...settingsHome(settings, titles));
+  }
+
+  // Settings home (mockup settings-v2): pairing on top, then Applying, Schedule and More as grouped cards of on-page
+  // controls. Every control saves on its own as soon as it changes; a group shows Saved, or the error, in its header.
+  const FREQUENCIES = [[3600, 'Every hour'], [14400, 'Every 4 hours'], [86400, 'Once a day'], [604800, 'Once a week']];
+  const frequencyName = seconds => FREQUENCIES.find(([value]) => value === seconds)?.[1] || `Every ${Math.round(seconds / 60)} minutes`;
+  function clockName(at) {
+    const [hour, minute] = String(at || '').split(':').map(Number);
+    if (!Number.isInteger(hour)) return null;
+    return new Date(2000, 0, 1, hour, minute || 0).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
+  }
+  function scheduleName(value, daily) {
+    if (!value?.enabled) return 'Off';
+    const seconds = value.interval_seconds ?? 86400;
+    if (daily && seconds === 86400) return [clockName(value.at), 'every day'].filter(Boolean).join(', ');
+    return frequencyName(seconds);
+  }
+  let settingQueue = Promise.resolve();
+  function saveSetting(group, section, values, {onError} = {}) {
+    const status = group.querySelector('.set-status');
+    group.setAttribute('data-dirty', 'true');
+    status.textContent = 'Saving…'; status.className = 'set-status small';
+    settingQueue = settingQueue.then(async () => {
+      try {
+        S.contextVersion += 1;
+        S.context = await api('/app-state', {method: 'POST', body: {section, values, revision: S.context.revision}});
+        S.contextVersion += 1; S.contextError = null;
+        status.textContent = 'Saved'; status.className = 'set-status small ok-line';
+        S.settingStatus = {group: group.dataset.settingsSection, text: 'Saved', revision: S.context.revision};
+      } catch (error) {
+        status.textContent = error.message; status.className = 'set-status small warn-line';
+        S.settingStatus = null;
+        onError?.();
+      } finally {
+        group.removeAttribute('data-dirty');
+        if (S.repaint) { S.repaint = false; render({data: true, preferencesSaved: true}); }
+      }
+    });
+    return settingQueue;
+  }
+  function settingsGroup(title, ...rows) {
+    // The latest Saved stays in its group header across redraws until anything else changes the settings.
+    const shown = S.settingStatus?.group === title.toLowerCase() && S.settingStatus.revision === S.context?.revision;
+    const group = h('section', {class: 'settings-card set-group-wrap', 'data-settings-section': title.toLowerCase()},
+      h('h2', {class: 'set-gh'}, h('span', null, title), h('span', {class: `set-status small ${shown ? 'ok-line' : ''}`, role: 'status'}, shown ? 'Saved' : '')),
+      h('div', {class: 'set-group'}, ...rows.flat().filter(Boolean)));
+    return group;
+  }
+  const setRow = (label, control, extra = {}) => h('div', {class: 'set-row', ...extra}, h('span', {class: 'set-label'}, label), control);
+  function segmentedSetting(label, value, options, onPick) {
+    const box = h('div', {class: 'seg2', role: 'radiogroup', 'aria-label': label});
+    const draw = current => box.replaceChildren(...options.map(([id, name]) => h('button', {type: 'button', role: 'radio',
+      'aria-checked': String(current === id), class: current === id ? 'on' : '', onclick: () => { if (current !== id) { draw(id); onPick(id, () => draw(current)); } }}, name)));
+    draw(value);
+    return setRow(label, box);
+  }
+  function stepperSetting(label, value, {min = 1, max = 99, nullable = false, start = 10}, onChange) {
+    let current = value ?? null, timer;
+    const number = h('input', {type: 'number', inputmode: 'numeric', min, max, 'aria-label': label, class: 'step-value', placeholder: nullable ? 'Off' : ''});
+    const show = () => { number.value = current == null ? '' : String(current); less.disabled = current == null || (!nullable && current <= min); more.disabled = current != null && current >= max; };
+    // The group counts as being edited from the first tap, so a refresh cannot redraw it under the person.
+    const commit = () => {
+      clearTimeout(timer); number.closest('.settings-card')?.setAttribute('data-dirty', 'true');
+      const before = value ?? null; timer = setTimeout(() => onChange(current, () => { current = before; show(); }), 500);
+    };
+    const less = h('button', {type: 'button', class: 'step-btn', 'aria-label': `Less ${label}`, onclick: () => {
+      current = current == null ? null : current <= min ? (nullable ? null : min) : current - 1; show(); commit(); }}, '−');
+    const more = h('button', {type: 'button', class: 'step-btn', 'aria-label': `More ${label}`, onclick: () => {
+      current = current == null ? start : Math.min(max, current + 1); show(); commit(); }}, '+');
+    number.addEventListener('change', () => {
+      const n = number.value.trim() === '' ? null : Number(number.value);
+      if (n == null ? !nullable : !Number.isSafeInteger(n) || n < min || n > max) { show(); return; }
+      current = n; show(); commit();
+    });
+    show();
+    return setRow(label, h('div', {class: 'stepper'}, less, number, more));
+  }
+  function switchControl(label, checked, onChange) {
+    const input = h('input', {type: 'checkbox', role: 'switch', class: 'switch', checked, 'aria-label': label});
+    input.addEventListener('change', () => onChange(input.checked, () => { input.checked = !input.checked; }));
+    return input;
+  }
+  function scheduleRow(group, key, label, value, daily) {
+    const current = {enabled: false, interval_seconds: 86400, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...(value || {})};
+    const summary = h('span', {class: 'set-value'}, scheduleName(current, daily));
+    const editor = h('div', {class: 'set-editor', hidden: true});
+    const save = patch => {
+      Object.assign(current, patch); summary.textContent = scheduleName(current, daily); draw();
+      const sent = {enabled: current.enabled, interval_seconds: current.interval_seconds, timezone: current.timezone,
+        at: daily && current.interval_seconds === 86400 ? current.at || '07:00' : null};
+      if (sent.at) current.at = sent.at;
+      saveSetting(group, 'schedule', {[key]: sent});
+    };
+    const draw = () => {
+      const frequency = h('select', {'aria-label': `${label} frequency`}, FREQUENCIES.map(([v, name]) => h('option', {value: v}, name)));
+      if (!FREQUENCIES.some(([v]) => v === current.interval_seconds)) frequency.append(h('option', {value: current.interval_seconds}, frequencyName(current.interval_seconds)));
+      frequency.value = String(current.interval_seconds);
+      frequency.addEventListener('change', () => save({interval_seconds: Number(frequency.value), enabled: true}));
+      const time = h('input', {type: 'time', value: current.at || '07:00', 'aria-label': `${label} time`});
+      time.addEventListener('change', () => { if (time.value) save({at: time.value, enabled: true}); });
+      editor.replaceChildren(
+        setRow('On', switchControl(`${label} on`, current.enabled, on => save({enabled: on}))),
+        setRow('How often', frequency),
+        daily && current.interval_seconds === 86400 ? setRow('Time', time) : null);
+    };
+    draw();
+    const row = h('button', {type: 'button', class: 'set-row set-link', 'aria-expanded': 'false', onclick: () => {
+      editor.hidden = !editor.hidden; row.setAttribute('aria-expanded', String(!editor.hidden));
+    }}, h('span', {class: 'set-label'}, label), summary);
+    return [row, editor];
+  }
+  function settingsHome(settings, titles) {
+    const paired = BY === 'phone' || S.context.phone?.installed;
+    const pairing = paired
+      ? h('section', {class: 'set-group pairing-card paired'}, h('a', {class: 'set-row set-link', href: BY === 'phone' ? 'careerapp://phone-options' : '#/pair'},
+          h('span', {class: 'set-ok'}, 'iPhone connected'), h('span', {class: 'set-value set-chev'}, BY === 'phone' ? 'This iPhone' : 'Job Search app')))
+      : h('section', {class: 'pairing-card'}, h('h2', null, 'Get Job Search on your iPhone'),
+          h('ol', null, h('li', null, 'Keep your iPhone unlocked and nearby'), h('li', null, 'Tap Pair, then approve on the phone')),
+          h('a', {class: 'btn primary small', href: '#/pair'}, 'Pair iPhone'));
+    const applying = settingsGroup('Applying');
+    const body = $('.set-group', applying);
+    const save = (key, value, undo) => saveSetting(applying, 'applying', {[key]: value}, {onError: undo});
+    body.append(
+      segmentedSetting('Approve', settings.review_mode || 'two_tap', [['two_tap', 'Two taps'], ['one_tap', 'One tap']], (mode, undo) => save('review_mode', mode, undo)),
+      stepperSetting('Daily target', settings.daily_target, {nullable: true, start: 10}, (n, undo) => save('daily_target', n, undo)),
+      stepperSetting('Offer one tap after', settings.learning_window ?? 10, {}, (n, undo) => save('learning_window', n, undo)),
+      stepperSetting('Workers at once', settings.workers ?? 3, {max: 12}, (n, undo) => save('workers', n, undo)));
+    const schedule = settingsGroup('Schedule');
+    const sbody = $('.set-group', schedule);
+    const whatsapp = settings.notification_preferences?.daily_summary_whatsapp ?? settings.notifications === 'Enabled';
+    sbody.append(...scheduleRow(schedule, 'daily_run', 'Daily run', settings.daily_run, true),
+      ...scheduleRow(schedule, 'mail', 'Check mail', settings.mail, false),
+      setRow('Summary on WhatsApp', switchControl('Summary on WhatsApp', whatsapp,
+        (on, undo) => saveSetting(schedule, 'schedule', {summary_on_whatsapp: on}, {onError: undo}))));
+    const t = settings.targets || {};
+    const name = S.context.profile?.name;
+    const values = {personal: typeof name === 'string' ? name : name?.full_name || name?.preferred_name || '',
+      agents: '6 roles', preferences: [(settings.target_roles || [])[0], arr(t.locations)[0]].filter(Boolean).join(' · '),
+      signins: settings.account || 'jobs'};
+    const more = settingsGroup('More', Object.entries(titles).map(([id, title]) =>
+      h('a', {href: '#/settings/' + id, class: 'set-row set-link'}, h('span', {class: 'set-label'}, title), h('span', {class: 'set-value set-chev'}, str(values[id]) || 'Not set'))));
     const notificationBody = h('div');
     const notifications = h('details', {class: 'small notification-settings', ontoggle: event => {
       if (event.currentTarget.open && !notificationBody.childNodes.length) renderNotificationSettings(notificationBody);
-    }}, h('summary', null, 'WhatsApp connection'), notificationBody); shell.append(notifications);
-    shell.append(h('section', {class: 'settings-card'}, h('h2', null, 'More'), Object.entries(titles).map(([id, title]) =>
-      h('a', {href: '#/settings/' + id, class: 'settings-link'}, h('span', {class: 'grow'}, title), icon('chevron')))),
-      h('a', {href: '#/setup', class: 'small'}, 'Continue setup'));
+    }}, h('summary', null, 'WhatsApp connection'), notificationBody);
+    return [pairing, applying, schedule, more, h('div', {class: 'set-foot small'}, notifications, h('a', {href: '#/setup'}, 'Continue setup'))];
   }
-
   const signInSite = q => str(q.applies_to?.human_scope?.site || q.applies_to?.job_site || q.applies_to?.site);
   // A sign-in item asks the person to sign in or make an account. The 'site' topic alone also covers website
   // questions (portfolio and the like), so it does not make an item a sign-in.
