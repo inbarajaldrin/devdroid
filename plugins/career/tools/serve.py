@@ -290,6 +290,7 @@ class Handler(BaseHTTPRequestHandler):
     qpaths: ask.Paths
     deliver = True         # deliver stored answers/comments through /ask; tests may turn it off
     action_dispatcher = None  # explicit alternate coordinator; otherwise orchestration.Orchestrator.event
+    review_only = False
 
     # Failed-auth timestamps per client IP (sliding window); shared by every listener in the process.
     _auth_fails: dict = {}
@@ -743,6 +744,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authed():
             return
         parts = [p for p in urllib.parse.urlsplit(self.path).path.split("/") if p]
+        if self.review_only and (parts in (["mail", "poll"], ["signins", "open"], ["daily", "submit"]) or
+                parts and (parts[0] in ('phone', 'phone-pair') or parts[-1] in ('submit', 'confirm', 'resolve-uncertain'))):
+            return self._json(409, dict(code='REVIEW_COPY', error='Websites, phone changes and sending are paused in this review copy.'))
         if len(parts)==2 and parts[0]=='company-agents':
             try:
                 from company_admin import CompanyAdmin
@@ -1262,8 +1266,20 @@ def main(argv=None) -> int:
                     help="print the careerapp://pair URL for the Funnel base (works without the VPN) and exit")
     ap.add_argument("--pair-tailnet", action="store_true",
                     help="print the tailnet-only pairing URL (<tailscale ip>:<port>) and exit")
+    ap.add_argument('--review-copy', action='store_true', help='Serve only a marked imported review copy, with external effects blocked')
     ap.add_argument("--funnel-base", default=FUNNEL_BASE, help=f"public base for --pair (default {FUNNEL_BASE})")
     args = ap.parse_args(argv)
+    if args.review_copy:
+        import review_workspace
+        if args.files_root.resolve() != WORKSPACE_ROOT.resolve():
+            raise Refused('REVIEW_COPY', 'CAREER_HOME and files-root must name the same imported review copy.')
+        review_workspace.contain(args.files_root)
+        Handler.review_only = LinkPageHandler.review_only = True
+        Handler.deliver = LinkPageHandler.deliver = False
+        def paused(*args, **kwargs):
+            return dict(ok=False, state='paused', error=dict(code='REVIEW_COPY',
+                message='Your request is saved in the review copy. Websites, agents and sending are paused.'))
+        Handler.action_dispatcher = LinkPageHandler.action_dispatcher = staticmethod(paused)
     for path in (WORKSPACE_ROOT, args.postings, args.questions, args.profile, args.applications, TOKEN_PATH):
         assert_writable(path)
     sys.stdout.reconfigure(line_buffering=True)   # banner shows up even when stdout is a file

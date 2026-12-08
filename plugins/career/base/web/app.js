@@ -503,6 +503,7 @@
     }
     S.loading = false;
     spin(false);
+    document.body.classList.toggle('review-copy', S.context?.review_copy === true);
     if (p.status === 'rejected' || q.status === 'rejected' || b.status === 'rejected') S.dataStamp = null;   // try again
     if (opts.announce) {
       if (p.status === 'rejected' && q.status === 'rejected') toast(p.reason.message, 'error');
@@ -4327,6 +4328,12 @@
     for (const event of ['input', 'change']) document.addEventListener(event, e => {
       dirtyPreferences(e.target.closest?.('form.settings-card'));
     });
+    document.addEventListener('click', event => {
+      const link = event.target.closest?.('a[href]');
+      if (S.context?.review_copy && link && link.protocol !== 'blob:' && link.origin !== location.origin) {
+        event.preventDefault(); toast('External links are paused in this review copy.');
+      }
+    }, true);
     chatBuild();
     chatSchedule();
     window.addEventListener('hashchange', () => render());

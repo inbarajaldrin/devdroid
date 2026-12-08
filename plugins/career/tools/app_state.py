@@ -60,6 +60,8 @@ def snapshot(root):
     # An installation receipt is distinct from this browser having a pairing token.
     phone = read_json(root / '.private/phone/deploy-state.json', {})
     out['phone'] = dict(installed=bool(phone.get('installed_shell_hash') and phone.get('installed_build')))
+    from review_workspace import marker
+    out['review_copy'] = marker(root)
     out['run'] = read_json(root / 'data/daily-summary.json', {})
     out['next_run'] = None
     try:
