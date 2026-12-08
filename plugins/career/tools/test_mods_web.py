@@ -81,7 +81,7 @@ def test_installed_code_groups_words_styles_materials_and_base_owned_action(read
         reader.command('eval',"location.hash='#/inbox';true")
         wait(reader,"document.querySelector('input.search')?.placeholder==='Search my opportunities'")
         assert reader.command('eval',"document.querySelector('.list-body').textContent.includes('My region: Northport')")
-        assert reader.command('eval',"document.querySelector('.list-body').textContent.includes('My shortlist candidates')")
+        assert reader.command('eval',"document.querySelector('.segmented').textContent.includes('My shortlist candidates')")
         reader.command('eval',"location.hash='#/mod/personal--focus';true")
         wait(reader,"document.querySelector('#main').textContent.includes('User-arranged view')")
         assert reader.command('eval',"!!document.querySelector('[data-mod-action=\"posting.preview\"]')")

@@ -1354,8 +1354,8 @@
   function renderJobs(pane) {
     const state = loadState('postings', 'your jobs');
     if (state) return pane.replaceChildren(pageTitle('Jobs'), state);
-    const input = h('input', {type: 'search', class: 'search', placeholder: 'Search jobs', 'aria-label': 'Search jobs', value: S.query});
-    const rows = h('div', {class: 'jobs-list'}), selection = h('div', {class: 'job-selection'});
+    const input = h('input', {type: 'search', class: 'search', placeholder: modWording('listings.search', 'Search jobs'), 'aria-label': 'Search jobs', value: S.query});
+    const rows = h('div', {class: 'jobs-list list-body'}), selection = h('div', {class: 'job-selection'});
     const update = () => {
       selection.replaceChildren();
       if (S.request) selection.append(requestStatus(S.request));
@@ -1395,11 +1395,11 @@
           return h('section', {class: 'group'}, toggle, content);
         }));
       } else rows.replaceChildren(...posts.map(row));
-      if (!posts.length) rows.append(h('div', {class: 'empty'}, S.loaded.postings ? 'No jobs here yet.' : 'Loading jobs…'));
+      if (!posts.length) rows.append(h('div', {class: 'empty'}, S.loaded.postings ? modWording('listings.empty', 'No jobs here yet.') : 'Loading jobs…'));
     };
     input.addEventListener('input', () => { S.query = input.value; draw(); });
     pane.replaceChildren(pageTitle('Jobs'), h('div', {class: 'segmented', 'aria-label': 'Jobs shown'},
-      [['new', 'New for you'], ['all', 'All jobs']].map(([id, label]) => h('button', {type: 'button', class: 'seg',
+      [['new', modWording('listings.review', 'New for you')], ['all', 'All jobs']].map(([id, label]) => h('button', {type: 'button', class: 'seg',
         'aria-pressed': String(S.jobFilter === id), onclick: () => { S.jobFilter = id; renderJobs(pane); }}, label))), input, rows, selection);
     draw(); update();
   }

@@ -81,7 +81,7 @@ properties disable that mod as a whole.
 | Hook | Result |
 | --- | --- |
 | `grouping` | Ordered `[{id,label,posting_ids}]`, partitioning **all** current posting IDs exactly once. IDs stay distinct even if group labels match. Listings uses these groups within its existing status sections. The base renders every original row. |
-| `wording` | Text map using `listings.search`, `listings.empty`, or `listings.review`, `listings.approved`, `listings.skipped`, `listings.applied`, `listings.other`. Approval, consent and submission wording is base-owned. |
+| `wording` | Text map using `listings.search` (the Jobs search box), `listings.empty` (an empty Jobs list), `listings.review` (the New for you switch), or `listings.approved`, `listings.skipped`, `listings.applied`, `listings.other`. Approval, consent and submission wording is base-owned. |
 | `style` | A style map for this mod's own panels only. Colors: `color`, `backgroundColor`, `borderColor`. Numbers: `fontSize` 12–28, `gap`/`padding` 0–32, `borderRadius` 0–24 (pixels), `fontWeight` 400/500/600/700. No arbitrary CSS, URLs or selectors. |
 | `layout` | Ordered `[{id,tab,title,blocks}]`. `tab` is an existing extension slot (`today`, `inbox`, `questions`, `applied`) or `mod/<declared-tab-id>`. Custom tab URLs are `#/mod/<mod-id>--<tab-id>`. |
 
