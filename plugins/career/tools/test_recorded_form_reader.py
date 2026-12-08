@@ -259,13 +259,14 @@ def test_adjacent_autocomplete_requires_one_question_and_explicit_selection(read
 def test_recorded_hidden_captcha_storage_never_reads_value_or_clears_challenge(reader):
     page = reader((RECORDED / 'figure-captcha-storage.html').read_text())
     assert page['fields'] == []
-    assert page['challenge']
+    # The invisible-reCAPTCHA badge asks nothing of the person; a raised challenge is a separate frame.
+    assert not page['challenge'] and not page['unreadable']
     assert not any('g-recaptcha-response' in reason for reason in page['unreadable'])
     reader.command('eval', '''Object.defineProperty(document.querySelector('textarea'), 'value', {
       get(){throw new Error('CAPTCHA response value must not be read');}
     })''')
     page = reader.command('eval', reader.source)
-    assert page['fields'] == [] and page['challenge']
+    assert page['fields'] == [] and not page['challenge']
     # An inactive integration is still evidence of storage ownership, not a challenge.
     reader.command('eval', 'document.querySelector("iframe").hidden=true')
     page = reader.command('eval', reader.source)

@@ -173,7 +173,8 @@ CASES=[
     ('unowned-container',"observed.cards[1].container=dom.locator(node('#saved-group'));"),
     ('ref-another-radio',"node('#selected-label').htmlFor='older-radio';"),
     ('hidden-ref',"node('#selected-label').hidden=true;"),
-    ('hidden-input-ref',"observed.cards[1].ref={selector:'#selected-radio',tag:'input'};"),
+    # A hidden radio drawn by its visible label is a valid reference; with no visible label it is not.
+    ('hidden-input-ref',"observed.cards[1].ref={selector:'#selected-radio',tag:'input'};node('#selected-label').hidden=true;"),
     ('stale-selected',"node('#older-radio').checked=true;"),
     ('duplicate-control','observed.cards[0].control=structuredClone(observed.cards[1].control);'),
     ('duplicate-container','observed.cards[0].container=structuredClone(observed.cards[1].container);'),

@@ -199,7 +199,7 @@ _OBSERVER = r'''(scope,config,dom)=>{
     const label=radio.id?document.querySelector('label[for="'+CSS.escape(radio.id)+'"]'):null;
     const container=card.closest('[data-file-id]')||card;
     cards.push({id:asset(card),name,when:text(card).replace(name,'').replace(/^\s*(PDF|DOCX?)\b/i,'').trim().slice(0,60),
-      selected:radio.checked===true||radio.getAttribute('aria-checked')==='true',ref:ref(shown(radio)?radio:shown(label)?label:radio),
+      selected:radio.checked===true||radio.getAttribute('aria-checked')==='true',ref:ref(shown(radio)?radio:shown(label)&&ref(label)?label:radio),
       control:radio.tagName==='INPUT'&&radio.type==='radio'?{locator:dom.locator(radio),tag:'input',type:'radio'}:null,
       container:dom.locator(container)});
   }
