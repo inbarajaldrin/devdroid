@@ -181,6 +181,16 @@
     if (field.widget === 'date') {
       const units = ['month', 'day', 'year'].filter(unit => refs[unit]);
       const parts = units.map(unit => reference(refs[unit]));
+      // A year on its own (Workday's education years) is one native text box under the site's label.
+      if (units.length === 1 && units[0] === 'year') {
+        const year = parts[0], owners = year && visible(year) && year.getAttribute('data-automation-id') === 'dateSectionYear-input' ? native(year) : [];
+        if (owners.length !== 1 || !['text', 'number', 'tel'].includes(owners[0].type) || !['fill', 'type'].includes(owners[0].write?.command)) {
+          problem(field, 'year needs one native text box'); continue;
+        }
+        account([year], {...owners[0], name: field.label.trim(), visible_name: field.label.trim(), section: field.section || owners[0].section || '',
+          required: !!owners[0].required || !!field.required});
+        continue;
+      }
       if (!units.includes('month') || !units.includes('year') || parts.some(el => !el || !visible(el)) || new Set(parts).size !== parts.length) {
         problem(field, 'missing or ambiguous date parts'); continue;
       }
@@ -199,6 +209,7 @@
       if (!found) { problem(field, 'date has no bounded labelled group'); continue; }
       found.name = found.visible_name = field.label.trim();
       found.required ||= !!field.required;
+      if (typeof field.section === 'string' && field.section.trim()) found.section = field.section.trim();
       account([...parts, resolve(found.selector)], found);
       continue;
     }
@@ -216,10 +227,11 @@
         label: el => el === root ? field.label : el.getAttribute('aria-label') || text(el), humanOnly: stopped,
         chips: binding.chips.map(item => ({...item, element: reference(item.ref)})),
         options: binding.options.map(item => ({...item, element: reference(item.ref)})),
-        path: binding.path, commit: binding.commit ?? null, ownershipEvidence: binding.ownership_evidence || '',
+        path: binding.path, commit: binding.commit ?? null, searchTrigger: binding.search_trigger ?? null, ownershipEvidence: binding.ownership_evidence || '',
         noResults: reference(binding.no_results), context: field.section || ''});
       if (!result.field) { for (const item of result.unknown) problem(field, item.reason); continue; }
       result.field.required ||= !!field.required;
+      if (typeof field.section === 'string' && field.section.trim()) result.field.section = field.section.trim();
       account(result.handled, result.field);
       continue;
     }
@@ -228,6 +240,23 @@
     if (['radio', 'checkbox_group'].includes(field.widget)) refsToRead.push(...options.map(option => reference(option?.ref)));
     if (!refsToRead.length || refsToRead.some(el => !el)) { problem(field, 'missing or ambiguous selector reference'); continue; }
     const matches = [...new Set(refsToRead.flatMap(native))];
+    // A site question that groups separate native checkboxes (Workday's disability boxes: one legend, no shared
+    // name) is one multi-select of exactly those boxes. Each box keeps its own native check/uncheck write.
+    if (field.widget === 'checkbox_group' && matches.length > 1 && matches.length === options.length &&
+        matches.every(raw => raw.type === 'checkbox' && raw.write?.command === 'check' && typeof raw.selector === 'string')) {
+      const boxes = options.map(option => reference(option?.ref)), labels = options.map(option => typeof option?.text === 'string' ? option.text.trim() : '');
+      const owners = boxes.map(box => native(box));
+      if (owners.some(found => found.length !== 1) || new Set(owners.map(found => found[0])).size !== boxes.length ||
+          labels.some(label => !label) || new Set(labels).size !== labels.length) { problem(field, 'checkbox group needs one named native box per option'); continue; }
+      const members = owners.map(found => found[0]);
+      const found = {name: field.label.trim(), visible_name: field.label.trim(), id: '', selector: members[0].selector, form: members[0].form,
+        type: 'multiselect', required: !!field.required || members.some(raw => raw.required), context: field.section || field.label.trim(), section: field.section || '',
+        options: labels, option_selectors: Object.fromEntries(labels.map((label, index) => [label, members[index].selector])),
+        value: labels.filter((label, index) => members[index].value === 'Yes').join('; '),
+        human_only: members.some(raw => raw.human_only), write: {command: 'toggle-options'}, compare: {mode: 'exact'}};
+      account(boxes, found);
+      continue;
+    }
     if (matches.length !== 1) { problem(field, 'no single native field contract'); continue; }
     const raw = matches[0];
     const supported = {text: ['text','email','tel','number','url','search','date','month','time','datetime-local','week','password'],
@@ -240,6 +269,10 @@
     // option identity, query catalogue and comparison rules without rebuilding.
     const target = page.fields.find(f => same(f.selector, raw.selector));
     if (target) target.required ||= !!field.required;
+    // A native control the page leaves unnamed takes the site's question label; a named one keeps its own.
+    if (target && !String(target.name || '').trim()) target.name = target.visible_name = field.label.trim();
+    // A site section (a repeated block such as "Education 2") names otherwise identical questions apart.
+    if (target && typeof field.section === 'string' && field.section.trim() && !target.section) target.section = field.section.trim();
   }
   const state = observation.state;
   if (!Array.isArray(state)) {

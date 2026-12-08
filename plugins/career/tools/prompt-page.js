@@ -1,4 +1,4 @@
-({root, search, popup=null, chips, options, path, commit=null, noResults=null,
+({root, search, popup=null, chips, options, path, commit=null, searchTrigger=null, noResults=null,
   ownershipEvidence='', visible, selector, label, humanOnly=()=>false, context=''}) => {
   // The caller supplies observed DOM relationships, never a hostname recipe.
   const text=el=>(el?.innerText || el?.textContent || '').replace(/\s+/g,' ').trim();
@@ -60,6 +60,6 @@
       search:search.value || '',expanded:!!popup && visible(popup),live,loading:busy,
       ready:!!popup && visible(popup) && !busy,inspected:true,
       prompt:{root_selector:selector(root),page_url:root.ownerDocument.location.href,popup_selector:popup?selector(popup):null,path:path.map(identity),chips:selected,
-        ownership_evidence:ownership,no_results,commit:commit?{...commit}:null}}};
+        ownership_evidence:ownership,no_results,commit:commit?{...commit}:null,search_trigger:searchTrigger?{...searchTrigger}:null}}};
   return {field,handled:[...new Set(handled)],unknown};
 }

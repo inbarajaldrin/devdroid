@@ -1180,6 +1180,21 @@ class OpenCLIBrowser:
             raise Refused('FIELD_CONTRACT', 'Choose an observed, non-personal searchable field.')
         selector = field['selector']
         self._command('fill', choice['search_selector'], query)
+        chips_before = deepcopy(field.get('choice_identity'))
+        trigger = (choice.get('prompt') or {}).get('search_trigger') if isinstance(choice.get('prompt'), dict) else None
+        if trigger is not None:
+            # A prompt that searches on Enter (Workday) declares that key with its own non-submission evidence.
+            if (not isinstance(trigger, dict) or (field.get('write') or {}).get('command') != 'inspect-prompt' or
+                    trigger.get('command') != 'keys' or trigger.get('key') != 'Enter' or
+                    trigger.get('search_selector') != choice.get('search_selector') or trigger.get('non_submitting') is not True or
+                    not isinstance(trigger.get('evidence'), str) or not trigger['evidence'].strip()):
+                raise Refused('PROMPT_CONTRACT', 'A prompt search key needs its exact search box and non-submission evidence.')
+            from prompt_fields import _guard
+            typed = next((f for f in self._raw_read().get('fields', []) if f.get('selector') == selector), None)
+            if not typed or typed['name'] != name or typed.get('choice', {}).get('search') != query:
+                raise Refused('FORM_CHANGED', 'The search field or its buffer changed.')
+            _guard(self, typed)
+            self._command('keys', 'Enter')
         deadline = time.monotonic() + self.timing('choice_seconds')
         previous, quiet_since = None, None
         while True:
@@ -1188,6 +1203,12 @@ class OpenCLIBrowser:
                 raise Refused('IDENTITY_OR_PAGE', 'The page moved while searching its choices.')
             self._choice_page_safe(page, selector)
             current = next((f for f in page.get('fields', []) if f.get('selector') == selector), None)
+            if (trigger is not None and current and current['name'] == name and not current.get('choice', {}).get('search') and
+                    isinstance(chips_before, list) and isinstance(current.get('choice_identity'), list) and
+                    current['choice_identity'][:len(chips_before)] == chips_before and len(current['choice_identity']) == len(chips_before) + 1):
+                # The site picked the single match itself (Workday, harness 2026-10-20). Report the chip; it counts
+                # only if it is the wanted answer, which the caller checks before filling.
+                return {'state': 'auto-chip', 'field': name, 'query': query, 'chip': current['choice_identity'][-1], 'selected': True}
             if not current or current['name'] != name or current.get('choice', {}).get('search') != query:
                 raise Refused('FORM_CHANGED', 'The search field or its buffer changed.')
             state = current['choice']

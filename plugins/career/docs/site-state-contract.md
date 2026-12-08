@@ -33,8 +33,16 @@ Workday month/year and month/day/year references are resolved against their
 observed selector and index. Their bounded labelled group and complete calendar
 value are read by the shared structured reader. This produces the core
 `date-parts` write contract with exact comparison. Repeated question names use
-their observed section where available. Year-only or unbounded date groups stay
-unreadable. Core repeaters survive with their original action evidence.
+their observed section where available. A Workday year on its own (education
+years) binds to its one native text box under the site label. Unbounded date
+groups stay unreadable. Core repeaters survive with their original action evidence.
+
+A site `checkbox_group` whose options are separate native checkboxes (one legend,
+no shared name, such as Workday's disability boxes) becomes one `multiselect`
+with `toggle-options`: each option keeps its own native box and check/uncheck
+write. A native control the page leaves unnamed takes the site's label, and a
+site `section` (a repeated block such as "Education 2") is copied to fields that
+have none, so identical questions in repeated blocks get distinct names.
 
 Each consumed native control has a `handled_selectors` entry of the form
 `{selector, field}` naming a returned field. Only unknown reasons for those
@@ -53,7 +61,7 @@ observes the missing relationships can supply `observation.prompt_bindings`:
 ```js
 [{root, search, popup, chips: [{ref, key}], path: [{label, key}],
   options: [{ref, key, kind, non_submitting, evidence}],
-  commit, ownership_evidence, no_results}]
+  commit, search_trigger, ownership_evidence, no_results}]
 ```
 
 References accept legacy `{sel, nth, facts}`, exact document CSS, or the core's
@@ -61,7 +69,11 @@ explicit shadow-root locator. `kind` is an observed `branch` or `leaf`. `path`,
 `chips` and `options` must be explicit arrays, including when empty. The shared
 prompt reader checks the DOM ownership and identities. `commit` is the core's
 optional exact Enter contract, including its `search_selector`,
-`non_submitting` and `evidence`. Missing action evidence does not authorize a
+`non_submitting` and `evidence`. `search_trigger` has the same shape and is for
+prompts that search on Enter (Workday): after typing the query, the core presses
+it once, only while the search box is focused and holds exactly that query. If
+the site then adds a chip by itself (a single match), `search_choices` returns
+`{state: "auto-chip", chip}`; the caller checks that chip before filling. Missing action evidence does not authorize a
 click or keypress. Search and selection use the existing `OpenCLIBrowser`
 entrances; the normalizer never executes them.
 
