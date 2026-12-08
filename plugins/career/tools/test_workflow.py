@@ -511,7 +511,8 @@ def test_linux_and_mac_setup_only_stage_services_and_catch_up(tmp_path):
     assert 'schedule.py" "--watch"' in watcher
     assert "Type=simple" in watcher and "Restart=on-failure" in watcher
     service = (linux / ".private/services/career-server.service").read_text()
-    assert 'WorkingDirectory="' in service and "APPLE_TEAM" not in service
+    # systemd does not remove quotes from WorkingDirectory=; the path stands as is.
+    assert f'WorkingDirectory={linux.resolve()}\n' in service and "APPLE_TEAM" not in service
     mac = tmp_path / "Mac owned workspace"
     prepare(mac, platform="darwin")
     import plistlib

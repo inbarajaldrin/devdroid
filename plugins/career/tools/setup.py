@@ -70,6 +70,10 @@ def prepare(root, platform=sys.platform, *, service_home=None, preserve=False):
             if any(char in value for char in '\n\r\0'):
                 raise ValueError("Service paths must be single-line strings.")
             return '"' + value.replace('\\', '\\\\').replace('"', '\\"').replace('%', '%%') + '"'
+        def unit_path(value):
+            # WorkingDirectory= takes the path as is (no quote removal); only specifiers need escaping.
+            unit_arg(value)
+            return value.replace('%', '%%')
         env_lines = "\n".join("Environment=" + unit_arg(k + "=" + v) for k, v in env.items())
         for name, argv, kind in (
             ("server", [python, str(CODE / "tools/serve.py"), "--bind", "127.0.0.1", "--link-bind", "off"], "simple"),
@@ -80,7 +84,7 @@ def prepare(root, platform=sys.platform, *, service_home=None, preserve=False):
                 continue
             write_text(target,
                 f"[Unit]\nDescription=Career {name}\n[Service]\nType={kind}\n{env_lines}\n"
-                f"WorkingDirectory={unit_arg(str(service_home))}\nExecStart={' '.join(map(unit_arg, argv))}\n"
+                f"WorkingDirectory={unit_path(str(service_home))}\nExecStart={' '.join(map(unit_arg, argv))}\n"
                 + ("Restart=on-failure\n[Install]\nWantedBy=default.target\n" if kind == "simple" else ""))
     else:
         raise ValueError("Use a Mac or Linux workspace.")
