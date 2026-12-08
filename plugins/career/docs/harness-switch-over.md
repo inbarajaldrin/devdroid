@@ -126,8 +126,11 @@ import writes and where each value came from. Confirming the plan digest confirm
   pdflatex log beside that PDF. Its `\input` files are written in place into
   `resume/imported/<name>.tex`; the originals stay in `resume/legacy/`.
 - `resume_mode` is never derived; it is the person's CV strategy.
-- `review_mode` (`one_tap` or `two_tap`) is never derived. A moved user keeps the tap
-  mode they chose; the two-tap learning start is for new users.
+- `review_mode`: `one_tap` when the harness's own daily-list tool (`harness/tools/daily.py`)
+  says its list was approved with one tap. A moved user keeps the tap mode they chose;
+  the two-tap learning start is for new users. Without that evidence nothing is
+  proposed. Onboarding's learning state starts from the saved mode, so it never moves
+  a moved user back to two taps or offers one tap to someone already on it.
 - `daily_run` (`at`, `timezone`, `interval_seconds`): from the launchd agent in
   `~/Library/LaunchAgents/` whose program runs the source's `harness/daily-run/run.sh`
   (read only, never loaded or changed). Its `StartCalendarInterval` gives `at`;

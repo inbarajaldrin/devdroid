@@ -97,7 +97,12 @@ def _load(path):
     if state is None:
         if path.exists():
             raise Refused('ONBOARDING_STATE', 'Onboarding state must be an object.')
-        return _initial()
+        state = _initial()
+        # A moved user arrives with the tap mode they already chose; learning starts on two taps only for new users.
+        saved = read_json(path.parent.parent / 'settings.json', {})
+        if isinstance(saved, dict) and saved.get('review_mode') in ('two_tap', 'one_tap'):
+            state['review_mode'] = saved['review_mode']
+        return state
     if (not isinstance(state, dict) or state.get('version') != 1
             or type(state.get('revision')) is not int or state['revision'] < 0
             or not isinstance(state.get('answers'), dict)
