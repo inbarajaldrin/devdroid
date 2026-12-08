@@ -3020,7 +3020,7 @@
         d.comment = q.note || '';
         if (['choice', 'yesno'].includes(q.kind)) d.choice = q.answer;
         else if (q.kind === 'multiselect') d.selections = q.answer.split('; ').filter(Boolean);
-        else d.answered = q.answer;
+        else if (!(q.kind === 'confirm' && q.answer === 'Confirmed')) d.answered = q.answer;
       }
       S.drafts.set(id, d);
     }

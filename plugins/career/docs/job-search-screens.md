@@ -30,7 +30,8 @@ scrolling stops. Reading a reply acknowledges the server's shared read cursor.
   and holds the application. Failed items retain their drafts; successful items
   leave the local draft set. A saved answer that could not be applied stays in
   its company with the error and can be edited or sent again, including after
-  reopening the app.
+  reopening the app. Failed confirmations still show the proposed text for
+  review and editing.
   Reviewer flags use the same company's marked Send: approving carries the
   exact displayed field receipt, editing uses the existing field edit entrance,
   and a note becomes a field-specific message. Blocked or changed fields still

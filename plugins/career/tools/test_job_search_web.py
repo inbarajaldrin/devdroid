@@ -25,6 +25,10 @@ def test_failed_answers_and_settings_reply_order_keep_person_choices(system, tmp
     _screen_case(system, tmp_path, monkeypatch, regressions=True)
 
 
+def test_failed_confirmation_reopens_with_its_proposed_text(system, tmp_path, monkeypatch):
+    _screen_case(system, tmp_path, monkeypatch, regressions='confirm')
+
+
 def _screen_case(system, tmp_path, monkeypatch, *, regressions=False):
     chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
     if not Path(chrome).is_file():
@@ -69,9 +73,10 @@ def _screen_case(system, tmp_path, monkeypatch, *, regressions=False):
         ids[name] = q['id']
     failed = []
     if regressions:
+        retry_id = ids['draft' if regressions == 'confirm' else 'unmarked']
         original_effect = questions._effect
         def fail_first(paths, question):
-            if question['id'] == ids['unmarked'] and not failed:
+            if question['id'] == retry_id and not failed:
                 failed.append(question['id'])
                 raise questions.AskError('The saved answer could not be applied. Try Send again.')
             return original_effect(paths, question)
@@ -105,17 +110,19 @@ def _screen_case(system, tmp_path, monkeypatch, *, regressions=False):
                     if port.isdigit(): break
                 except (OSError, IndexError): pass
                 time.sleep(.025)
-            driver = 'job_search_regressions.mjs' if regressions else 'job_search_web.mjs'
+            driver = ('job_search_confirm_retry.mjs' if regressions == 'confirm' else
+                      'job_search_regressions.mjs' if regressions else 'job_search_web.mjs')
             result = subprocess.run(['node', str(Path(__file__).parent / 'testing' / driver),
                 'http://127.0.0.1:' + port, f'http://127.0.0.1:{server.server_port}', json.dumps(ids), str(proof)],
                 text=True, capture_output=True, timeout=120)
             (proof / 'ui-driver.log').write_text(result.stdout + result.stderr)
             assert result.returncode == 0, result.stdout + result.stderr
             if regressions:
-                retried = questions.read_q(paths, ids['unmarked'])
-                assert failed == [ids['unmarked']] and retried['answer'] == 'Yes' and retried['applied']
+                retried = questions.read_q(paths, retry_id)
+                assert failed == [retry_id] and retried['answer'] == ('Confirmed' if regressions == 'confirm' else 'Yes') and retried['applied']
                 assert not retried.get('apply_error')
-                assert read_json(system.root / 'settings.json')['daily_target'] == 17
+                if regressions is True:
+                    assert read_json(system.root / 'settings.json')['daily_target'] == 17
                 assert system.browser.clicks == [] and not deliveries
                 return
             assert questions.read_q(paths, ids['choice'])['answer'] == 'Remote'
