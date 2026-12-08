@@ -808,6 +808,23 @@ def _latex_text(root, relative, depth=0):
     return ''.join(out)
 
 
+def _harness_tap_mode(material):
+    """The tap mode the person used in the harness: its daily list was approved with one tap (Q7a).
+
+    A moved user keeps that mode; the two-tap learning start is for new users. Only the harness's own
+    daily-list tool is evidence; without it nothing is proposed."""
+    tool = material / 'tools/daily.py'
+    try:
+        head = tool.read_text(encoding='utf-8', errors='replace')[:2000] if tool.is_file() else ''
+    except OSError:
+        head = ''
+    if 'one tap' not in head.lower():
+        return None
+    return dict(value='one_tap', origin='harness/tools/daily.py',
+                reason='The harness daily list was approved with one tap; a moved user keeps the tap mode they chose. '
+                       'Choose review_mode in the import choices to change it.')
+
+
 def _settings_choices(source, material, harness, files, mappings, records, choices):
     """Settings the import would write, each with where it came from. Nothing here is a hidden default."""
     known = {row['path'] for row in files if row['kind'] == 'file'}
@@ -827,6 +844,9 @@ def _settings_choices(source, material, harness, files, mappings, records, choic
             plan['daily_target'] = dict(value=sum(caps.values()), origin='harness/volume.yml', channels=caps,
                 reason='volume.yml ramps each channel from start by step a day up to max; /jobs keeps one daily target '
                        'with no ramp, so it takes the total the ramp reaches (the sum of every channel\'s max).')
+    mode = _harness_tap_mode(material) if harness and current.get('review_mode') is None else None
+    if mode:
+        plan['review_mode'] = mode
     used = sorted({value for value in (_source_relative(source, (rec.get('materials') or {}).get('resume_source'))
                                        for rec in records) if value})
     if harness and not current.get('resume_pdf') and len(used) == 1 and used[0] in known and used[0].lower().endswith('.pdf'):

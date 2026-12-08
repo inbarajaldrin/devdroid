@@ -38,6 +38,8 @@ def copy_for_review(source, destination, choices=None):
                 layout='harness' if harness else 'career', choices=choices,
                 settings_choices=migration._settings_choices(source, source / 'harness' if harness else source, harness,
                                                              files, mappings, records, choices))
+    # As in the full move, competitions stay in the original folder and never reach Jobs.
+    plan['record_transformations'] = {'competitions_retained': sorted(rec['id'] for rec in records if migration._is_competition(rec))}
     destination.mkdir(parents=True, mode=0o700)
     migration._native(destination, plan, raw)
     # These are retained history, never active review integrations or permissions.

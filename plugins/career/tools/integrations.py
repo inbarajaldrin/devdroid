@@ -40,6 +40,16 @@ def script(env, relative, fallback):
     raise Refused("DEPENDENCY_MISSING", f"Install the dependency and set {env} to its documented script.")
 
 
+def _json_text(raw):
+    """An agent's JSON answer, also when a text-mode CLI wrapped the object in a Markdown code fence
+    (with a note before or after it). Only the first fenced block is read."""
+    text = raw.strip()
+    if text.startswith('{'):
+        return text
+    fence = re.search(r'```(?:json|JSON)?[ \t]*\n(.*?)\n[ \t]*```', text, re.S)
+    return fence.group(1) if fence else text
+
+
 def run(argv, *, input=None, cwd=None, structured_errors=False, env=None, timeout=None):
     try:
         result = subprocess.run(argv, input=input, cwd=cwd, text=True, capture_output=True, env=dict(os.environ, **env) if env else None, timeout=timeout)
@@ -220,11 +230,11 @@ class Agents:
                     raise Refused('AGENT_OUTPUT','The command returned no JSON result file.')
                 raw = output.read_text()
         try:
-            value = json.loads(raw)
+            value = json.loads(_json_text(raw))
             if not isinstance(value, dict):
                 raise ValueError()
             return value
-        except ValueError as error:
+        except (TypeError, ValueError) as error:
             raise Refused("AGENT_OUTPUT", f"The {role} returned invalid JSON; no work was approved.") from error
 
     @staticmethod

@@ -45,6 +45,9 @@ def _screen_case(system, tmp_path, monkeypatch, *, regressions=False):
     record.update(title='Research engineer', location='Remote', posting=dict(role='Research', term='Summer',
         pay='$40 an hour', description='Saved full posting text.', responsibilities=['Build useful tools.'], requirements=['Python.']))
     system.save(record)
+    # Jobs' New for you holds only the run agent's curated batch.
+    write_json(system.root / 'data/batch.json', {'created_at': None, 'note': None,
+        'items': [{'id': 'job-one', 'why': 'Fixture pick'}, {'id': 'job-two', 'why': 'Fixture pick'}]})
     from test_daily import filled
     for pid in ('ready-role', 'sent-role'):
         seed(system, pid)

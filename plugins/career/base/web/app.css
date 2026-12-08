@@ -1131,3 +1131,7 @@ button.set-link[aria-expanded=true] .set-value::after { content: ' ⌄'; }
 .deck-actions { display: flex; gap: 10px; position: sticky; bottom: 90px; padding: 10px 0; background: var(--bg); }
 .deck-actions > .btn { flex: 1; }
 .deck-actions > .btn:not(.primary) { background: var(--card); color: var(--fg); border: 1px solid var(--sep); }
+.home-apply-wrap { padding: 10px 0 4px; border-bottom: 1px solid var(--sep); }
+.home-apply-wrap:last-child { border: 0; }
+.home-apply { width: 100%; }
+.home-card .home-apply-note { margin: 7px 0 0; color: var(--fg2); }
