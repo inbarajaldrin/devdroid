@@ -1300,7 +1300,7 @@
       homeLink('new jobs to approve', S.postings.filter(p => isOpenStatus(p.status)).length, '#/jobs', 'Jobs'),
       ...signins.map(q => h('a', {class: 'home-row', href: '#/settings/signins', onclick: event => {
         const site = signInSite(q); if (site) { event.preventDefault(); openSignIn(site, event.currentTarget); }
-      }}, h('span', {class: 'grow'}, q.title), 'Sign in')));
+      }}, h('span', {class: 'grow'}, q.title), h('span', {class: 'small'}, 'Sign in'))));
     const target = S.context?.settings?.daily_target;
     const submitted = all.filter(p => p.application.sent);
     const localDay = value => new Date(value).toLocaleDateString();
@@ -1380,8 +1380,9 @@
           }}) : null;
         return h('article', {class: 'job-list-row'}, tick, h('a', {class: 'row', href: postingHash(p.id), 'data-id': p.id},
           logoView(logoOf(p), p.company, 38, 10), h('span', {class: 'body'}, h('span', {class: 'title'}, p.title),
-            h('span', {class: 'sub'}, p.company), h('span', {class: 'sub'}, p.location || 'Location not stated'),
-            payOf(p) || p.posting?.pay ? h('span', {class: 'pay-summary small'}, payValue(p)) : null, modRowExtras(p))));
+            h('span', {class: 'sub'}, [p.company, str(p.location)].filter(Boolean).join(' · '),
+              payOf(p) || p.posting?.pay ? [' · ', h('span', {class: 'pay-summary'}, payValue(p))] : null),
+            modRowExtras(p))));
       };
       if (modPresentations().some(mod => mod.grouping)) {
         rows.replaceChildren(...groupByCompany(posts).map(group => {
