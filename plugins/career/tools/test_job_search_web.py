@@ -35,6 +35,11 @@ def _screen_case(system, tmp_path, monkeypatch, *, regressions=False):
         chrome = shutil.which('google-chrome') or shutil.which('chromium')
     if not chrome or not shutil.which('node'):
         pytest.skip('The local screen fixture needs Chrome and Node')
+    example = ('I built a sensor calibration tool for a lab robot. I checked repeatability across several runs, '
+               'documented the error sources, and used those results to improve the test procedure. '
+               'I would bring that same practical approach to this role.')
+    monkeypatch.setattr('test_workflow.MATERIAL', example)
+    (system.root / 'resume.txt').write_text(example)
     seed(system, 'job-two')
     record = system.record('job-two')
     record.update(title='Research engineer', location='Remote', posting=dict(role='Research', term='Summer',
