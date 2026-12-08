@@ -584,6 +584,16 @@
   const daysUntil = (d) => Math.round((dayStart(d) - dayStart(new Date())) / 86400000);
   const shortDay = (d) => (d.getFullYear() === new Date().getFullYear() ? fmtShort : fmtLong).format(d);
   function stamp(iso) { const d = new Date(iso); return isNaN(d) ? String(iso) : fmtStamp.format(d); }
+  const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const zoneCity = zone => String(zone || '').split('/').pop().replace(/_/g, ' ');
+  // A schedule time shown in the schedule's own time zone, naming it when it is not this device's.
+  function zoneStamp(iso, zone) {
+    const d = new Date(iso);
+    if (isNaN(d) || !zone || zone === browserZone()) return stamp(iso);
+    try {
+      return new Intl.DateTimeFormat(undefined, {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: zone}).format(d) + ` ${zoneCity(zone)} time`;
+    } catch { return stamp(iso); }
+  }
   function relative(iso) {
     const d = new Date(iso);
     if (isNaN(d)) return null;
@@ -1309,7 +1319,10 @@
     if (state) return pane.replaceChildren(pageTitle('Job Search'), state);
     const date = new Intl.DateTimeFormat(undefined, {weekday: 'long', month: 'short', day: 'numeric'}).format(new Date());
     const next = S.context?.next_run;
-    const heading = pageTitle('Job Search', `${date} · ${next ? 'next run ' + stamp(next) : 'No run scheduled'}`);
+    const runZone = S.context?.settings?.daily_run?.timezone || S.context?.schedule?.timezone;
+    // A time already passed means the run is starting now, or waits for the computer to be awake.
+    const when = !next ? 'No run scheduled' : new Date(next) <= new Date() ? 'run due now' : 'next run ' + zoneStamp(next, runZone);
+    const heading = pageTitle('Job Search', `${date} · ${when}`);
     // Paste bar (U6): the person's own paste is the permission. The typed link and focus survive data refreshes.
     const input = h('input', {type: 'url', inputmode: 'url', placeholder: 'Paste a job link', 'aria-label': 'Job link',
       autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', value: S.pasteDraft || ''});
@@ -3616,7 +3629,10 @@
   function scheduleName(value, daily) {
     if (!value?.enabled) return 'Off';
     const seconds = value.interval_seconds ?? 86400;
-    if (daily && seconds === 86400) return [clockName(value.at), 'every day'].filter(Boolean).join(', ');
+    if (daily && seconds === 86400) {
+      const zone = value.timezone && value.timezone !== browserZone() ? ` (${zoneCity(value.timezone)} time)` : '';
+      return [clockName(value.at), 'every day' + zone].filter(Boolean).join(', ');
+    }
     return frequencyName(seconds);
   }
   let settingQueue = Promise.resolve();
@@ -3685,7 +3701,9 @@
     return input;
   }
   function scheduleRow(group, key, label, value, daily) {
-    const current = {enabled: false, interval_seconds: 86400, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...(value || {})};
+    // An unsaved zone is the one the scheduler already uses (this computer's), not this browser's.
+    const current = {enabled: false, interval_seconds: 86400, ...(value || {})};
+    current.timezone = current.timezone || S.context?.schedule?.timezone || browserZone();
     const summary = h('span', {class: 'set-value'}, scheduleName(current, daily));
     const editor = h('div', {class: 'set-editor', hidden: true});
     const save = patch => {
@@ -3693,7 +3711,8 @@
       const sent = {enabled: current.enabled, interval_seconds: current.interval_seconds, timezone: current.timezone,
         at: daily && current.interval_seconds === 86400 ? current.at || '07:00' : null};
       if (sent.at) current.at = sent.at;
-      saveSetting(group, 'schedule', {[key]: sent});
+      // Redraw once saved so Next shows the scheduler's new time.
+      saveSetting(group, 'schedule', {[key]: sent}).then(() => { if (editor.isConnected) draw(); });
     };
     const draw = () => {
       const frequency = h('select', {'aria-label': `${label} frequency`}, FREQUENCIES.map(([v, name]) => h('option', {value: v}, name)));
@@ -3702,10 +3721,20 @@
       frequency.addEventListener('change', () => save({interval_seconds: Number(frequency.value), enabled: true}));
       const time = h('input', {type: 'time', value: current.at || '07:00', 'aria-label': `${label} time`});
       time.addEventListener('change', () => { if (time.value) save({at: time.value, enabled: true}); });
+      const zones = (Intl.supportedValuesOf ? Intl.supportedValuesOf('timeZone') : []).filter(zone => zone !== current.timezone);
+      const zone = h('select', {'aria-label': `${label} time zone`},
+        [current.timezone, ...zones].map(name => h('option', {value: name}, name.replace(/_/g, ' '))));
+      zone.value = current.timezone;
+      zone.addEventListener('change', () => save({timezone: zone.value, enabled: true}));
+      const timed = daily && current.interval_seconds === 86400;
+      // The time the scheduler will actually use next, from the last save.
+      const upcoming = S.context?.schedule?.[daily ? 'daily' : 'mail'];
       editor.replaceChildren(
         setRow('On', switchControl(`${label} on`, current.enabled, on => save({enabled: on}))),
         setRow('How often', frequency),
-        daily && current.interval_seconds === 86400 ? setRow('Time', time) : null);
+        timed ? setRow('Time', time) : null,
+        timed ? setRow('Time zone', zone) : null,
+        current.enabled && upcoming ? h('p', {class: 'small muted set-next'}, `Next: ${zoneStamp(upcoming, timed ? current.timezone : null)}`) : null);
     };
     draw();
     const row = h('button', {type: 'button', class: 'set-row set-link', 'aria-expanded': 'false', onclick: () => {
