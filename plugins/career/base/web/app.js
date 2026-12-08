@@ -4363,7 +4363,7 @@
 
   // ---------- boot ----------
   function boot() {
-    for (const [id, name] of [['today', 'home'], ['inbox', 'briefcase'], ['questions', 'question'], ['applied', 'plane'], ['settings', 'user']]) {
+    for (const [id, name] of [['today', 'home'], ['inbox', 'briefcase'], ['questions', 'question'], ['applied', 'plane'], ['settings', 'gear']]) {
       $(`[data-tab="${id}"] .tab-icon`).replaceChildren(icon(name));
     }
     $('#btn-refresh').append(icon('refresh'));

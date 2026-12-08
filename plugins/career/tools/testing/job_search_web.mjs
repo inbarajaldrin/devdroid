@@ -15,7 +15,7 @@ try {
     window.posts=[];const original=window.fetch;window.fetch=(url,opts={})=>{if(opts.method==='POST')window.posts.push({url,body:JSON.parse(opts.body)});return original(url,opts)};`});
   await command('Page.navigate', {url: origin + '/web/#/home'});
   await wait('document.querySelectorAll(".home-card").length===4 && document.querySelectorAll(".home-row b")[1]?.textContent==="5"');
-  assert.deepEqual(await read('[...document.querySelectorAll("nav.tabs a")].map(e=>e.textContent.replace(/[⌂▣?↗♙0-9]/g,"").trim())'), ['Home','Jobs','Questions','Applied','Settings']);
+  assert.deepEqual(await read('[...document.querySelectorAll("nav.tabs a")].map(e=>e.textContent.replace(/[⌂▣?↗♙⚙0-9]/g,"").trim())'), ['Home','Jobs','Questions','Applied','Settings']);
   assert.deepEqual(await read('[...document.querySelectorAll(".home-card h2")].map(e=>e.textContent)'), ['Latest','Needs you','Today','Stats']);
   await shot('home-mobile');
   await route('#/jobs'); await wait('document.querySelectorAll(".job-list-row").length===2');
