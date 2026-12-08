@@ -5,6 +5,12 @@ from current_requests import CurrentRequests, consent_terms, fingerprint
 from runtime import PERSON_BY, Refused, locked, read_json, slug
 
 
+def posting_notes(rec):
+    """The posting's own notes, exactly as daily.holds lists them."""
+    return list(dict.fromkeys(str(value) for value in (rec.get('preview_notes') or []) +
+                              ((rec.get('summary_ai') or {}).get('flags') or [])))
+
+
 def _person(by):
     if by not in PERSON_BY:
         raise Refused('CURRENT_REQUEST_REQUIRED', 'Make this current request in the app or personally in a terminal.')
@@ -109,10 +115,12 @@ def today(workflow, ids, *, by='web', seen=None, dispatcher=None):
                 raise Refused('STATE', 'Use the application preview to submit a filled application.')
         one_tap = shown['mode'] == 'one_tap' and seen is not None
         requests = CurrentRequests(workflow.root)
-        # A proposed plan shown on the tap screen is what the tap covered for that
-        # application: its consent terms and the material it was made from.
-        applications = ([dict(id=item['id'], **({'tapped': dict(material_digest=item['material_digest'],
-                              terms=consent_terms(item['approved_content']))} if item['approved_content'] else {}))
+        # What the tap covered for each application: the posting's own notes shown with it
+        # (pay, deadline, authorization notes), and a proposed plan's consent terms and
+        # material when a plan was shown. All of it is inside the seen token.
+        applications = ([dict(id=item['id'], tapped=dict(notes=posting_notes(item['record']),
+                              material_digest=item['material_digest'] if item['approved_content'] else None,
+                              terms=consent_terms(item['approved_content']) if item['approved_content'] else None))
                          for item in shown['items']] if one_tap else [dict(id=pid) for pid in ids])
         request = requests.issue(workflow, applications, by=by, intent='apply' if one_tap else 'fill')
         try:

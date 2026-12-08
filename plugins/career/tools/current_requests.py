@@ -89,11 +89,15 @@ class CurrentRequests:
                 tapped = expected.get('tapped')
                 expected = {'id':pid, 'url':(rec.get('posting') or {}).get('apply_url') or rec.get('url')}
                 if intent == 'apply' and tapped is not None:
-                    # A proposed plan shown on the tap screen: its consent terms and
-                    # the material it was made from. A difference after the fill holds.
-                    if (not isinstance(tapped, dict) or set(tapped) != {'material_digest', 'terms'}
-                            or not isinstance(tapped['material_digest'], str) or not isinstance(tapped['terms'], list)
-                            or any(not isinstance(text, str) for text in tapped['terms'])):
+                    # What the tap screen showed for this application (tap_actions.today):
+                    # the posting's notes, and a proposed plan's consent terms and material
+                    # when a plan was shown. A difference after the fill holds.
+                    strings = lambda value: isinstance(value, list) and all(isinstance(text, str) for text in value)
+                    if (not isinstance(tapped, dict) or set(tapped) != {'notes', 'material_digest', 'terms'}
+                            or not strings(tapped['notes'])
+                            or (tapped['terms'] is None) != (tapped['material_digest'] is None)
+                            or tapped['terms'] is not None and (not strings(tapped['terms'])
+                                                                or not isinstance(tapped['material_digest'], str))):
                         raise Refused('REQUEST_SELECTION', 'Record what the tap screen showed for each application.')
                     expected['tapped'] = deepcopy(tapped)
             entries[pid] = {'state':'pending', **expected}

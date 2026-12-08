@@ -30,7 +30,9 @@ external browser, agent and notification adapters into the real Workflow.
   ticked a checkbox on its own judgment (a consent the person never gave), a
   proposed plan shown at the tap has different consent terms or older material, or
   `daily.holds` names anything (personal steps such as passwords, codes, CAPTCHAs
-  or sign-in, a chat comment, workflow notices). The tap approves no answer for
+  or sign-in, a chat comment, workflow notices) other than the posting notes the
+  tap screen showed for that application (recorded in the request entry as
+  `tapped.notes`; a note added after the tap still holds). The tap approves no answer for
   the person. Otherwise `CurrentRequests.bind` fixes the request entry, once, to
   the exact fill, review and material digests, the exact fill is approved with
   the tap's person source, and submit runs with the same ID. From the bind on,

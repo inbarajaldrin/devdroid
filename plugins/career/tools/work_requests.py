@@ -72,6 +72,17 @@ def _fill(workflow, pid, receipt):
             receipt['learning_error'] = _error(error.code if isinstance(error, Refused) else 'LEARNING_FAILED')
 
 
+def _holds(workflow, pid, entry):
+    """daily.holds, less the posting notes the person's one tap was shown with this application.
+
+    A one-tap entry records the posting's notes (pay, deadline, authorization notes)
+    from the screen that was tapped; those were covered by the tap. A note added later,
+    and every other hold, still holds."""
+    import daily
+    covered = set((entry.get('tapped') or {}).get('notes') or [])
+    return [reason for reason in daily.holds(workflow, pid) if reason not in covered]
+
+
 def _perform(workflow, application, *, action, current_request_id, cancel_event, directory,
              receipt_path=None, finish_pending=True, assessment_answers=None):
     pid = application['id']
@@ -139,13 +150,12 @@ def _perform(workflow, application, *, action, current_request_id, cancel_event,
                 if any(row.get('type') == 'checkbox' and row.get('value') == 'Yes' and row.get('source') == 'draft'
                        for row in fill.get('rows', [])):
                     raise Refused('WORK_REQUEST_HOLD', 'The agent ticked a box the person has not answered before.')
-                tapped = entry.get('tapped')
-                if tapped and tapped['terms'] != consent_terms(workflow.approval_content(fill)):
+                tapped = entry.get('tapped') or {}
+                if tapped.get('terms') is not None and tapped['terms'] != consent_terms(workflow.approval_content(fill)):
                     raise Refused('WORK_REQUEST_HOLD', 'The consent terms differ from the ones shown at the tap.')
-                if tapped and tapped['material_digest'] != workflow.material_digest(workflow.record(pid)):
+                if tapped.get('material_digest') is not None and tapped['material_digest'] != workflow.material_digest(workflow.record(pid)):
                     raise Refused('WORK_REQUEST_HOLD', 'The profile or resume changed after the plan shown at the tap.')
-                import daily
-                if daily.holds(workflow, pid):
+                if _holds(workflow, pid, entry):
                     raise Refused('WORK_REQUEST_HOLD', 'Resolve the new application questions or review flags.')
                 # Fix the exact filled and reviewed form this tap submits. Any later
                 # change to the answers, the review or the material refuses below,
@@ -164,8 +174,7 @@ def _perform(workflow, application, *, action, current_request_id, cancel_event,
                     workflow.dispatch('resume-approved', pid, fill_digest=entry['fill_digest'],
                                       review_digest=entry['review_digest'])
             requests.validate(workflow, current_request_id, pid)
-            import daily
-            if daily.holds(workflow, pid):
+            if _holds(workflow, pid, entry if action == 'apply' else {}):
                 raise Refused('WORK_REQUEST_HOLD', 'Resolve the application questions or review flags.')
             if cancel_event.is_set():
                 raise Refused('WORK_REQUEST_CANCELLED', 'Execution was cancelled before submission.')
