@@ -159,16 +159,31 @@ Science" taken from "pursuing a degree in Robotics, Computer Science"). The impo
 removes that location, so the app shows none, unless `locations` supplies the real
 one. The old value stays in the record's `career_import.legacy_location`.
 
-`record_transformations.questions` lists open "Approve as written / Change it"
-questions converted to agent drafts: one review box, whose value is the draft the
-question showed. The draft becomes a `confirm` question with the form label as its
-question, the box value as its context and `applies_to.form_question` set, so an
-untouched Send writes that exact text to the application's answers file and an edit
-writes the edit. Originals move to `.private/history/imported-questions/`; the
-reviewer's note stays in `career_import.agent_note` and the question thread.
-Questions that answer several boxes, show a draft that differs from the box, or
-belong to other families ("Leave it empty / Fill it", "Change to: ...") stay as
-they were, as do answered and dismissed ones.
+`record_transformations.questions` counts the old questions by kind. Old questions are
+not carried over as they are (Aldrin, 2026-12-08); `tools/question_recheck.py` runs as
+the last step of the import:
+
+- Answers move. The answers index's submitted and approved texts become
+  `answers/earlier.json` (approved wording). A short answer he gave himself (a question
+  he answered, a review box he approved or edited) becomes an `answers/saved.json` entry
+  with its meaning, scope (employer, or country for work authorization) and provenance,
+  plus its label rule in `answers/labels.json`. Consents, quiz answers, files, wording,
+  answers true only for a time window and conflicting answers are not moved; the receipt
+  lists each with its reason. A harness profile mapping that reproduces the filled value
+  becomes a classifier label rule. `profile.yml` and `answers/screening_rules.yaml` are
+  copied as they are.
+- Every old question moves to `.private/history/imported-questions/<digest>/` with a
+  manifest. Nothing in it is asked again.
+- Each live application (picked or queued, filled, never submitted, not closed) is
+  re-checked: its stored form (the archived harness review boxes) runs through
+  `Workflow._fill_page` on a planning browser, with no site, agent or submit. Questions
+  are made by `Workflow.missing_questions` only for required fields nothing covers; an
+  identical question at one company is asked once and its answer is kept for that company.
+  Drafts need approval only in two-tap mode. Optional fields stay empty; uploads come
+  from the CV step; a bot check or code field is left to him at fill. A job's country is
+  set from its location (or, with none, from posting text naming only US places).
+- The receipt, with the before and after, is `.private/history/question-move.json`.
+  `question_recheck.py --home WS --recheck` re-runs the re-check on a workspace.
 
 Aldrin's choices for the switch-over (the eleven locations are read from each
 posting's saved page header; one tap and mail once a day are his choices, Q7a and

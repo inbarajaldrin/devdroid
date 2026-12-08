@@ -71,7 +71,10 @@ def test_copy_verify_switch_archive_preserves_every_byte_and_nonjobs(move):
     assert not (source / 'applications').stat().st_mode & stat.S_IWUSR
     backup = target / '.private/backups' / Path(result['attempt']).name / 'source'
     assert migration.inventory(backup) == plan['files']
-    assert Workspace(target).inspect()['counts'] == plan['counts']
+    counts = Workspace(target).inspect()['counts']
+    # Old questions retire to private history; Questions starts clean after the move.
+    assert {k: v for k, v in counts.items() if 'questions' not in k} == {k: v for k, v in plan['counts'].items() if 'questions' not in k}
+    assert read_json(target / '.private/history/question-move.json')['retired'] == plan['counts']['questions']
     assert (target / 'resume/legacy/main.pdf').read_bytes() == b'%PDF fixture\x00\xff'
     assert (target / '.private/token').read_bytes() == b'synthetic token'
     assert (backup / 'harness/unknown.dat').read_bytes() == b'unknown\x00\xff'

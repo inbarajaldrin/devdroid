@@ -223,7 +223,7 @@ def preview(source, *, destination=None, require_phone=True, operations=None, ma
                                           'locations':locations,
                                           'competitions_retained':sorted(rec['id'] for rec in records if _is_competition(rec)),
                                           'sites':(plan.get('adapters') or {}).get('site_bindings') or {'bound': {}, 'new_adapters': [], 'rules': []},
-                                          'questions':_question_transformations(source, source, {r['id']:r for r in records},
+                                          'questions':_question_transformations({r['id']:r for r in records},
                                                                                 Workspace(source).records('questions')
                                                                                 if (source / 'harness/data/questions').is_dir() else [])}
     plan['settings_choices'] = _settings_choices(source, material, harness, files, mappings, records, choices)
@@ -920,74 +920,13 @@ def _apply_settings_choices(stage, plan, raw):
     write_json(stage / 'settings.json', settings)
 
 
-APPROVE_OPTIONS = ['Approve as written', 'Change it (say how in the comment)']
-APPROVE_PREFIX = 'Approve this answer? '
-
-
-def _legacy_draft(root, source, question, records):
-    """Convert an open harness "Approve this answer?" choice into the agent draft Questions shows (U17).
-
-    Returns (converted question, None), (None, reason it stays as it was) or (None, None) for other questions.
-    The draft is the harness review box's own value, so approving writes exactly the text it would have.
-    """
-    if question.get('status') != 'open' or question.get('kind') != 'choice' or question.get('options') != APPROVE_OPTIONS:
-        return None, None
-    target = question.get('applies_to') if isinstance(question.get('applies_to'), dict) else {}
-    refs = [target['review_box']] if isinstance(target.get('review_box'), dict) else target.get('review_boxes') or []
-    if not isinstance(refs, list) or not refs:
-        return None, 'it has no review box'
-    if len(refs) != 1 or not isinstance(refs[0], dict):
-        return None, 'one answer goes to several review boxes'
-    ref = refs[0]
-    rec = records.get(ref.get('posting_id'))
-    review = _source_relative(source, ((rec or {}).get('materials') or {}).get('review_json'))
-    value = read_json(root / review, None) if review else None
-    box = next((b for b in value.get('boxes', []) if isinstance(b, dict) and b.get('key') == ref.get('key')), None) \
-        if isinstance(value, dict) and isinstance(value.get('boxes'), list) else None
-    draft, label = (box or {}).get('value'), (box or {}).get('label')
-    if not isinstance(draft, str) or not draft.strip() or not isinstance(label, str) or not label.strip():
-        return None, 'its review box has no draft'
-    context = question.get('context') if isinstance(question.get('context'), str) else ''
-    shown = context.split('\n\n')[0].split('\nwarn:')[0]
-    shown = shown[len('On the form: '):] if shown.startswith('On the form: ') else shown
-    if draft.strip() != shown.strip() and '"' + draft + '"' not in str(question.get('question')):
-        return None, 'the draft it showed differs from its review box'
-    lines = context.split('\n')
-    while lines and (lines[-1].startswith(('Posting: ', 'In the app: ')) or not lines[-1].strip()):
-        lines.pop()
-    note = '\n'.join(lines).strip()[len(context.split('\n\n')[0]):].strip() if context else ''
-    text = str(question.get('question') or '')
-    text = text[len(APPROVE_PREFIX):] if text.startswith(APPROVE_PREFIX) else label
-    applies = dict(target, posting_id=ref['posting_id'], form_question=label)
-    if rec.get('country'):
-        applies['country'] = rec['country']
-    converted = copy.deepcopy(question)
-    converted.update(kind='confirm', question=text, context=draft, options=None, applies_to=applies)
-    thread = converted.get('thread') if isinstance(converted.get('thread'), list) else []
-    thread.append({'role':'ask', 'at':question.get('asked_at'), 'by':question.get('by'), 'text':text, 'kind':'confirm',
-                   'options':None, 'context':draft, 'applies_to':applies, 'n':len(thread) + 1})
-    converted['thread'] = thread
-    converted['career_import'] = {'version':1, 'converted':'approve-draft', 'draft_from':'review box ' + ref['key'],
-                                  **({'agent_note':note} if note else {})}
-    return converted, None
-
-
-def _question_transformations(root, source, records, questions):
-    converted, kept = [], []
-    families = {}
-    for question in questions:
-        new, reason = _legacy_draft(root, source, question, records)
-        if new is not None:
-            converted.append(question['id'])
-        elif reason:
-            kept.append({'id':question['id'], 'reason':reason})
-        elif question.get('status') == 'open' and question.get('kind') == 'choice' and isinstance(question.get('options'), list):
-            options = question['options']
-            family = ('Leave it empty / Fill it' if options[:1] == ['Leave it empty'] else
-                      'Approve as written / Change to' if options[:1] == ['Approve as written'] else None)
-            if family:
-                families[family] = families.get(family, 0) + 1
-    return {'drafts':converted, 'kept':kept, 'other_open_legacy_choices':families}
+def _question_transformations(records, questions):
+    """What the move does to the old questions: every one retires; answers move; live applications are re-checked."""
+    from question_recheck import before
+    # Source records carry the harness status; the move reads it as the legacy status.
+    legacy = {pid: dict(rec, career_import={'legacy_status': rec.get('status')}, status='new') for pid, rec in records.items()}
+    return dict(before(questions, legacy), retire='every question moves to private history; Questions starts clean',
+                recheck='each live application is re-checked and asks only what is still needed (' + 'question_recheck.py)')
 
 
 def _routing_rules(material):
@@ -1164,6 +1103,15 @@ def _import_counts(plan):
     return counts
 
 
+def _counts_match(counts, expected, stage):
+    """Every record arrived; old questions are counted in their private history (the re-check asks anew)."""
+    report = read_json(stage / '.private/history/question-move.json', None)
+    if report is None:
+        return counts == expected
+    rest = lambda value: {key: n for key, n in value.items() if key not in ('questions', 'open_questions')}
+    return rest(counts) == rest(expected) and report.get('retired', 0) == expected.get('questions', 0)
+
+
 def _harness_records(root):
     from workspace import Workspace
     return {rec['id']:rec for rec in Workspace(root).records('postings') if isinstance(rec.get('id'), str)}
@@ -1324,7 +1272,6 @@ def _native(stage, plan, raw):
     from workspace import Workspace
     source = Path(plan['source'])
     intents = _legacy_intents(raw)
-    _convert_legacy_drafts(stage, source, raw)
     _retain_competitions(stage, plan)
     for path in (stage / 'data/postings').glob('*.json'):
         rec = _harness_record(source, read_json(path), intents, (plan.get('choices') or {}).get('locations'))
@@ -1344,35 +1291,10 @@ def _native(stage, plan, raw):
         write_json(path, rec)
     write_json(stage / 'data/chat.json', Workspace(source).listing('chat'))
     write_json(stage / '.private/import.json', {'version': 1, 'layout': 'harness', 'source': str(source)})
+    # Questions start clean: answers move, old questions retire, live applications are re-checked.
+    from question_recheck import move
+    move(stage)
     return observations
-
-
-def _convert_legacy_drafts(stage, source, raw):
-    """Rewrite open approve-this-answer choices as drafts; the original records move to import history."""
-    folder = stage / 'data/questions'
-    if not folder.is_dir():
-        return
-    records = _harness_records(raw)
-    rows = []
-    for path in sorted(folder.glob('*.json')):
-        original = read_json(path)
-        converted, _ = _legacy_draft(raw, source, original, records) if isinstance(original, dict) else (None, None)
-        if converted is not None:
-            rows.append((path, original, converted))
-    if not rows:
-        return
-    fingerprint = digest({path.name:checksum(path) for path, _, _ in rows})
-    history = stage / '.private/history/imported-questions' / fingerprint
-    history.mkdir(parents=True, mode=0o700)
-    manifest = []
-    for path, original, converted in rows:
-        target = history / path.name
-        path.rename(target)
-        converted['career_import']['original'] = target.relative_to(stage).as_posix()
-        write_json(path, converted)
-        manifest.append({'id':original['id'], 'history':target.relative_to(stage).as_posix(), 'sha256':checksum(target)})
-    write_json(history / 'manifest.json', {'version':1, 'authority':'historical only; the active question is the converted draft',
-                                           'files':manifest})
 
 
 def _resume_paths(stage, plan):
@@ -1548,7 +1470,7 @@ def _migrate(plan, source, destination, operations):
         verified = _verify(source, raw, plan['files'])
         mapped = _native(stage, plan, raw)
         from workspace import Workspace
-        if Workspace(stage).inspect()['counts'] != _import_counts(plan):
+        if not _counts_match(Workspace(stage).inspect()['counts'], _import_counts(plan), stage):
             raise Refused('MIGRATION_COUNTS', 'Imported record counts differ from the preview.')
         if 'adapters' in plan:
             material = source / 'harness' if plan['layout'] == 'harness' else source

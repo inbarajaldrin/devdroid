@@ -29,7 +29,10 @@ def test_review_copy_imports_data_without_changing_original_or_active_home(move,
     receipt = review_workspace.copy_for_review(source, target)
     assert receipt['external_effects'] is False and receipt['pointer_changed'] is False
     assert receipt['services_started'] is False and review_workspace.marker(target)
-    assert Workspace(source).inspect()['counts'] == Workspace(target).inspect()['counts']
+    original, copied = Workspace(source).inspect()['counts'], Workspace(target).inspect()['counts']
+    # Old questions retire to private history; Questions starts clean after the move.
+    assert {k: v for k, v in original.items() if 'questions' not in k} == {k: v for k, v in copied.items() if 'questions' not in k}
+    assert read_json(target / '.private/history/question-move.json')['retired'] == original['questions']
     assert snapshot(source) == before and not active.exists() and not calls
     assert not runtime.WORKSPACE_CONFIG.exists()
     assert (target / 'profile.yml').read_bytes() == (source / 'harness/profile.yml').read_bytes()
