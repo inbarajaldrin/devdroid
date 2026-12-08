@@ -56,7 +56,8 @@ it does not prove that drafted claims are correct or confer submission authority
 
 ## Extraction receipt
 
-`extract` accepts UTF-8 text directly. PDF extraction needs a declared Poppler
+`extract` accepts UTF-8 text and Word `.docx` directly (paragraph text read from
+`word/document.xml` with the standard library, tabs kept). PDF extraction needs a declared Poppler
 recipe, and LaTeX extraction needs both a compiler and a PDF extractor. A LaTeX
 source can declare `toolchain.files` as `{safe_relative_name: original_path}` for
 its supplied source closure. Originals are read and hashed, then copied into a
@@ -137,7 +138,10 @@ has exactly one literal `%%CAREER_BODY%%` marker. Formatting belongs to that
 template; the module escapes literal text rather than asking a model to write
 executable TeX. Reading an existing LaTeX source uses its supplied closure instead.
 
-The compiler runs in fresh scratch with shell escape disabled, `openin_any=p`,
+The compiler runs inside its scratch on relative names (`source.tex`,
+`-output-directory=.`): TeX's paranoid file rules refuse absolute paths through a
+hidden folder such as `~/.devdroid/career`. The build evidence records `cwd`.
+It runs in fresh scratch with shell escape disabled, `openin_any=p`,
 `openout_any=p`, private TeX configuration/cache directories and explicitly
 restricted input searches. Automatic format/font generation is disabled; there
 is no package installation or network step. The recorder supplies hashes for
