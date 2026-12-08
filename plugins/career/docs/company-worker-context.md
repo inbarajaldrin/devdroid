@@ -60,8 +60,31 @@ when the session is messaged again. A session started before this change keeps
 the folder it was started in. The `env -u ... CLAUDE_CODE_AUTO_COMPACT_WINDOW=400000`
 prefix on the /ask call stays, in case the variable does reach the session. An
 effort outside the five values above is refused (`ROLE_EFFORT`) for named Claude
-sessions rather than dropped. The coordinator, which is not named this way,
-still starts in the workspace and does not get this folder.
+sessions rather than dropped.
+
+## The coordinator
+
+The coordinator is the only other role /ask starts, and it must keep the
+workspace as its working folder, so it gets no private folder. Its effort goes
+into the workspace's local project settings instead, `.claude/settings.local.json`:
+
+```json
+{"effortLevel": "<chosen effort>"}
+```
+
+Local project settings outrank a level saved in user settings, including a
+per-model `modelSettings` level saved by `/effort`, so a background session there
+runs at the chosen effort. This is the `effortLevel` key, not
+`CLAUDE_CODE_EFFORT_LEVEL` in an `env` block: the variable would also override
+`--effort` for every other Claude started there, while the key leaves `--effort`
+in charge, so the roles career starts with their own flag keep their effort. A
+person who opens Claude in the workspace by hand starts at the coordinator's
+effort unless they pick another. The key takes `low`, `medium`, `high` or
+`xhigh`; `max` cannot be saved in settings, so with `max` career removes the key
+it wrote and Claude uses the model's default. Career changes only the key it wrote
+(recorded in `.private/coordinator-effort.json`) and keeps any other settings in
+that file. The coordinator gets no 400k window setting; only company workers do.
+A coordinator on another host (`host` in the coordinator setting) is unchanged.
 
 Codex workers get no extra cap and no settings folder; /ask passes their model
 and `--effort` to Codex directly.
