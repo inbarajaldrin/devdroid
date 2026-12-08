@@ -26,7 +26,7 @@ try {
   assert.equal(await read('window.posts.filter(p=>p.url.endsWith("/today/apply")).length'), 1);
   await route('#/posting/job-two'); await wait('document.querySelector(".job-facts dd")?.textContent==="Research"');
   assert.deepEqual(await read('[...document.querySelectorAll(".job-facts dt")].map(e=>e.textContent)'), ['Role','Location','Start','Pay']);
-  assert.deepEqual(await read('[...document.querySelectorAll(".posting-links a")].map(e=>e.textContent.trim())'), ['Open link','Full description']);
+  assert.deepEqual(await read('[...document.querySelectorAll(".posting-links a")].map(e=>e.textContent.trim())'), ['Open link ↗','Full description']);
   assert.doesNotMatch(await text(), /Why you|fit note|AI-generated|Company research/);
   await shot('posting-mobile');
   await command('Emulation.setDeviceMetricsOverride', {width: 1280, height: 900, deviceScaleFactor: 1, mobile: false});

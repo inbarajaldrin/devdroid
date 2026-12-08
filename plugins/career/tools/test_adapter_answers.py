@@ -189,6 +189,12 @@ def test_screening_scalar_choices_preserve_zero_and_boolean_answers(system, answ
     assert system.screening_rules() == [{'match': ['years experience'], 'answer': expected, 'confirm': False, 'note': ''}]
 
 
+def test_screening_unquoted_yaml_keywords_read_as_words(system):
+    path = system.root / 'answers/screening_rules.yaml';path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('rules:\n  - { match: [information given, true], answer: check }\n  - { match: [40, hours], answer: "Yes" }\n')
+    assert [rule['match'] for rule in system.screening_rules()] == [['information given', 'true'], ['40', 'hours']]
+
+
 @pytest.mark.parametrize('mode',['compute','known-default','classifier-map','observed-map','unclaimed','explicit','person','malformed','absent-observation'])
 def test_generated_linkedin_helper_receives_observed_step_and_proven_ui_channel(resolver,system,reader,mode):
     rendered=render_answer_bindings(Source(Path(__file__).parent/'fixtures/site-answer-bindings'),'linkedin')

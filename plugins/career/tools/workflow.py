@@ -456,7 +456,7 @@ class Workflow:
         profile = self.profile()
         if resume_source is not None and not isinstance(resume_source,(str,Path)):
             raise Refused('RESUME_TEXT_REQUIRED','Choose an explicit UTF-8 resume material file.')
-        resume = Path(resume_source if resume_source is not None else self.settings.get("resume", "")).expanduser()
+        resume = Path(resume_source if resume_source is not None else (self.settings.get("resume") or "")).expanduser()
         if not resume.is_file():
             raise Refused("RESUME_REQUIRED", "Set the person's resume material path in settings.json.")
         # Setup accepts agent-extracted UTF-8 resume material. Uploaded PDFs are separate profile facts.
@@ -489,6 +489,9 @@ class Workflow:
         result = []
         for rule in rules:
             terms = [rule['match']] if isinstance(rule['match'], str) else rule['match']
+            # YAML reads an unquoted keyword such as true or 40 as a bool or number; the person meant the word.
+            terms = [('true' if term else 'false') if isinstance(term, bool) else
+                     str(term) if isinstance(term, (int, float)) else term for term in terms]
             if any(not isinstance(term, str) for term in terms):
                 raise Refused('SCREENING_RULES', 'Screening rule matches must be strings.')
             keywords = [term.strip().lower() for term in terms if term.strip()]
@@ -931,7 +934,7 @@ class Workflow:
         return rec.get("country") or (rec.get("posting") or {}).get("country")
 
     def material_digest(self, rec=None, *, include_rules=True):
-        path = Path(self.settings.get("resume", "")).expanduser()
+        path = Path((self.settings.get("resume") or "")).expanduser()
         if not path.is_file():
             raise Refused("RESUME_REQUIRED", "Resume material is unavailable.")
         mode = self.settings.get("resume_mode")

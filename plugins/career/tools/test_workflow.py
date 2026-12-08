@@ -606,3 +606,11 @@ def test_the_drafter_reuses_earlier_answers_and_approvals_join_them(system):
     system.dispatch('box','job-one',name='Why this role?',decision='approve')
     entries=read_json(system.answer_path('earlier.json'),{})['entries']
     assert any(e['answer']==long_answer and e['status']=='approved' for e in entries)
+
+
+def test_an_imported_empty_resume_setting_asks_for_a_resume(system):
+    # Imported harness settings can carry "resume": null; that reads as no resume, not a server error.
+    system.settings['resume'] = None
+    with pytest.raises(Refused) as caught:
+        system.material_digest(system.record('job-one'))
+    assert caught.value.code == 'RESUME_REQUIRED'
