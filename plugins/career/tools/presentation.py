@@ -90,12 +90,11 @@ def posting(workflow, rec):
                   'under_review':'Under review', 'interview':'Interview', 'offer':'Offer', 'rejected':'Rejected', 'closed':'Closed'}
         sub = rec.get('submission') or {}
         timeline = [dict(e, text=e.get('text') or e.get('event') or '', kind=e.get('kind') or 'history') for e in reversed(rec.get('history') or [])]
-        from mail import summary as mail_summary
-        messages = sorted([dict(e, kind='email', text=e.get('subject') or 'Email received')
-                    for e in mail_summary(workflow.root)
-                    if e.get('outcome') == 'matched' and e.get('candidates') == [rec['id']]],
-                    key=lambda e: e.get('at') or e.get('date') or '', reverse=True)
+        messages = mail_items(workflow.root, rec)
         timeline = sorted(timeline + messages, key=lambda e: e.get('at') or e.get('date') or '', reverse=True)
+        from mail import NEEDS_YOU
+        # A reply is anything the company wrote beyond a receipt or a "viewed" notice (U14).
+        replies = [e for e in messages if e.get('category') not in ('confirmation', 'viewed')]
         submitted_at = sub.get('confirmed_at') or sub.get('attempted_at') or rec.get('applied_at')
         try:
             submitted_date = datetime.fromisoformat(submitted_at.replace('Z','+00:00'))
@@ -108,11 +107,52 @@ def posting(workflow, rec):
                                   submitted_at=submitted_at, days_since_submitted=days_since,
                                   timeline=timeline, last_event=timeline[0] if timeline else None,
                                   mail=messages, viewed=any(e.get('category') == 'viewed' for e in messages),
-                                  has_reply=any(e.get('category') != 'viewed' for e in messages),
+                                  reply=replies[0] if replies else None,
+                                  needs_you=bool(replies) and replies[0].get('category') in NEEDS_YOU,
+                                  confirmation_received=bool(sub.get('confirmed_at')) or any(e.get('category') == 'confirmation' for e in messages),
+                                  # Active (U18) means a real step forward. A rejection hint changes no status;
+                                  # the person confirms it through its question, which closes the application.
+                                  has_reply=any(e.get('category') not in ('confirmation', 'viewed', 'rejection') for e in messages),
                                   last_activity_at=timeline[0].get('at') if timeline else submitted_at or (rec.get('ruling') or {}).get('submit_approved_at'))
     else:
         rec['application'] = None
     return rec
+
+
+def _gmail_link(account, message_id):
+    """A browser link to one message, only when the mailbox address is known (never guessed)."""
+    from urllib.parse import quote
+    if isinstance(account, str) and re.fullmatch(r'[^\s@/]+@[^\s@/]+\.[^\s@/]+', account) and isinstance(message_id, str) \
+            and re.fullmatch(r'[A-Za-z0-9]+', message_id):
+        return f"https://mail.google.com/mail/?authuser={quote(account)}#all/{message_id}"
+    return None
+
+
+def mail_items(root, rec):
+    """Every recorded email about one application, newest first: observed mail and imported watcher replies."""
+    from mail import summary as mail_summary, status as mail_status, watcher_category
+    from runtime import read_json
+    try:
+        state = mail_status(root)
+    except Refused:
+        state = {}
+    config = read_json(Path(root) / 'settings.json', {}).get('mail') or {}
+    address = config.get('account') or state.get('watcher_account')
+    items = [dict(e, kind='email', text=e.get('subject') or 'Email received', source='mail',
+                  url=e.get('url') or _gmail_link(e.get('account') or address, e.get('message_id')))
+             for e in mail_summary(root)
+             if e.get('outcome') == 'matched' and e.get('candidates') == [rec['id']]]
+    known = {e.get('message_id') for e in items}
+    for reply in rec.get('replies') or []:
+        if not isinstance(reply, dict) or reply.get('class') in ('Noise', 'Unreadable') or reply.get('gmail_id') in known:
+            continue
+        at = reply.get('date') if isinstance(reply.get('date'), str) else None
+        items.append(dict(kind='email', source='watcher', message_id=reply.get('gmail_id'), thread_id=reply.get('thread_id'),
+                          subject=reply.get('subject'), sender=reply.get('from') or reply.get('from_domain'), at=at, date=at,
+                          category=watcher_category(reply), text=reply.get('subject') or 'Email received',
+                          url=_gmail_link(address, reply.get('gmail_id')), untrusted=True))
+        known.add(reply.get('gmail_id'))
+    return sorted(items, key=lambda e: e.get('at') or e.get('date') or '', reverse=True)
 
 
 def preview(workflow, pid):

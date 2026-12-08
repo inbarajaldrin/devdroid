@@ -9,7 +9,12 @@ from runtime import Refused, assert_writable, locked, material_root, now, read_j
 from workflow import digest
 
 
-CATEGORIES = ('interview', 'assessment', 'needs_answer', 'rejection', 'viewed', 'update')
+CATEGORIES = ('interview', 'assessment', 'needs_answer', 'rejection', 'viewed', 'update', 'confirmation')
+# What a reply asks of the person: these lead the summary and Home's Latest (Q20).
+NEEDS_YOU = ('interview', 'assessment', 'needs_answer')
+# The mail watcher's own classes, carried on imported records as replies[].class.
+WATCHER_CLASSES = {'Interview': 'interview', 'Assessment': 'assessment', 'Offer': 'needs_answer',
+                   'Rejected': 'rejection', 'Confirmation': 'confirmation'}
 
 
 def category(subject):
@@ -20,10 +25,17 @@ def category(subject):
         ('assessment', r'\b(assessment|coding (?:test|challenge)|take.home|online test)\b'),
         ('needs_answer', r'\b(action required|response (?:needed|required)|please (?:reply|respond|confirm|provide|send)|questions?|(?:can|could) you|(?:job )?offer|need(?:s)? (?:an? |your )?(?:answer|response))\b'),
         ('viewed', r'\b(viewed|application (?:was )?(?:seen|reviewed))\b'),
+        ('confirmation', r'\b(application (?:was |has been )?(?:sent|received|submitted)|thank you for (?:applying|your application)|we (?:have )?received your application)\b'),
     ):
         if re.search(pattern, subject, re.I):
             return name
     return 'update'
+
+
+def watcher_category(reply):
+    """Category of one imported watcher reply; an unknown or 'Update' class falls back to its subject."""
+    selected = WATCHER_CLASSES.get(reply.get('class'))
+    return selected or category(str(reply.get('subject') or ''))
 
 
 def _path(root):
