@@ -886,6 +886,9 @@ button.home-row { width: 100%; text-align: left; background: none; border: 0; bo
 .question-label { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 7px; font-size: 13px; }
 .question-label .btn { flex: none; }
 .question-value { padding: 8px 10px; background: var(--card); border-radius: 8px; white-space: pre-wrap; font-size: 13px; }
+.clamped { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; }
+.long-text .show-all { margin-top: 2px; }
+.question-item.waiting-item { background: none; border: 1px dashed var(--sep); }
 .question-item .options { display: flex; flex-wrap: wrap; gap: 6px; }
 .question-item .opt { font-size: 12px; padding: 7px 10px; border: 1px solid var(--sep); background: var(--card); border-radius: 8px; }
 .question-item .opt[aria-pressed=true], .question-item button[aria-pressed=true] { color: var(--accent); background: #e5f1ff; border-color: var(--accent); }

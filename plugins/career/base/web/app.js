@@ -1284,7 +1284,7 @@
     const all = S.postings.filter(p => p.application);
     const ready = S.context?.settings?.review_mode === 'one_tap' ? [] : S.postings.filter(readyToSend);
     const questions = pendingQuestions();
-    const signins = questions.filter(q => q.topic === 'site' || /sign.in|log.in/i.test(q.applies_to?.human_step || ''));
+    const signins = questions.filter(isSignIn);
     const latest = h('section', {class: 'home-card'}, h('h2', null, 'Latest'));
     const run = S.context?.run;
     if (run?.at) latest.append(h('button', {type: 'button', class: 'home-row', onclick: () => showRun(run)}, h('span', {class: 'grow'},
@@ -2839,7 +2839,7 @@
 
   function companyOfQuestion(q) {
     const p = S.byId.get(q.posting_id || q.applies_to?.posting_id);
-    return p?.company || (q.topic === 'site' ? 'Sign-ins' : 'Your search');
+    return p?.company || (isSignIn(q) ? 'Sign-ins' : 'Your search');
   }
   function pendingQuestions() {
     const rows = visibleQuestions().filter(q => (q.status === 'open' || q.status === 'answered' && q.apply_error && !q.applied) && !submitTarget(q));
@@ -2877,7 +2877,23 @@
     if (d.answered !== undefined) return d.answered.trim() || null;
     return proposedAnswer(q) ? (q.kind === 'confirm' ? 'Confirmed' : proposedAnswer(q)) : null;
   }
-  function companyQuestionCard(company, rows) {
+  // Long agent text stays short by default (U9); Show all opens it in place.
+  function longText(text, cls) {
+    const body = h('div', {class: cls}, text);
+    if (String(text).length <= 280 && String(text).split('\n').length <= 5) return body;
+    body.classList.add('clamped');
+    const more = h('button', {type: 'button', class: 'btn link small show-all', 'aria-expanded': 'false', onclick: () => {
+      const open = body.classList.toggle('clamped') === false;
+      more.textContent = open ? 'Show less' : 'Show all'; more.setAttribute('aria-expanded', String(open));
+    }}, 'Show all');
+    return h('div', {class: 'long-text'}, body, more);
+  }
+  function awaitingAgent(q) {
+    if (q.status !== 'answered' || q.needs_reading !== true) return false;
+    const last = conversation(q).turns.at(-1);
+    return !last || last.role === 'user';
+  }
+  function companyQuestionCard(company, rows, waiting = []) {
     rows = [...rows].sort((a, b) => cmp(a.posting_id || a.applies_to?.posting_id || '', b.posting_id || b.applies_to?.posting_id || ''));
     const body = h('div', {class: 'company-questions'});
     const count = h('span', {class: 'small muted'}), status = h('p', {class: 'small', role: 'status'});
@@ -2905,7 +2921,7 @@
           }}, 'Approve'));
       }
       const human = !!q.applies_to?.human_step;
-      if (questionContext(q) && !proposed && !human) item.append(h('p', {class: 'small pre'}, questionContext(q)));
+      if (questionContext(q) && !proposed && !human) item.append(longText(questionContext(q), 'small pre'));
       if (human) {
         item.append(h('p', {class: 'small muted'}, q.context || 'Complete this step on the website, then mark it done here.'),
           ...(q.command ? [commandBlock(q.command)] : []),
@@ -2933,7 +2949,7 @@
           label.querySelector('button')?.remove();
           if (proposed && !d.editing) {
             if (!q.review_field || q.review_field.editable) label.append(h('button', {type: 'button', class: 'btn link small', onclick: () => { d.editing = true; d.editStart = d.answered ?? proposed; draw(); field.querySelector('textarea')?.focus(); }}, 'Edit'));
-            field.replaceChildren(h('div', {class: 'question-value'}, d.rewrite ? 'Rewrite requested. Send to ask your agent.' : d.answered ?? proposed));
+            field.replaceChildren(longText(d.rewrite ? 'Rewrite requested. Send to ask your agent.' : d.answered ?? proposed, 'question-value'));
           } else {
             const input = h('textarea', {rows: proposed ? 4 : 2, placeholder: 'Type your answer', 'aria-label': q.question || q.title});
             input.value = d.answered ?? proposed ?? '';
@@ -2986,7 +3002,12 @@
       else toast('Sent');
       refreshAll({quiet: true});
     });
+    // Notes sent as questions wait under their company until the agent answers.
+    for (const q of waiting) body.append(h('section', {class: 'question-item waiting-item'},
+      h('div', {class: 'question-label'}, h('span', null, q.question || q.title)),
+      h('p', {class: 'small muted'}, 'Waiting for the agent’s reply'), h('a', {class: 'small', href: questionHash(q.id)}, 'View conversation')));
     update();
+    if (!rows.length) return h('section', {class: 'company-card'}, h('header', {class: 'hstack'}, h('h3', {class: 'grow'}, company)), body);
     return h('section', {class: 'company-card'}, h('header', {class: 'hstack'}, h('h3', {class: 'grow'}, company), count), body, status, send);
   }
   function renderCompanyQuestions(pane, onlyCompany = null) {
@@ -3015,12 +3036,17 @@
       button.addEventListener('click', () => { review(); preview.querySelector('button')?.click(); });
       readySection.append(button, preview);
     } else readySection.append(h('p', {class: 'muted small'}, 'Applications ready for your final review appear here.'));
-    const waiting = visibleQuestions().filter(q => q.needs_reading === true && (!onlyCompany || companyOfQuestion(q) === onlyCompany));
+    const waiting = new Map();
+    for (const q of visibleQuestions().filter(awaitingAgent)) {
+      const company = companyOfQuestion(q);
+      if (onlyCompany && onlyCompany !== company) continue;
+      if (!groups.has(company)) groups.set(company, []);
+      if (!waiting.has(company)) waiting.set(company, []);
+      waiting.get(company).push(q);
+    }
     pane.replaceChildren(pageTitle('Questions'), ...(!onlyCompany ? [readySection] : []), h('h2', {class: 'section-heading'}, 'Waiting on you'),
-      ...[...groups].map(([company, rows]) => companyQuestionCard(company, rows)),
-      ...waiting.map(q => h('section', {class: 'company-card'}, h('h3', null, companyOfQuestion(q)), h('p', null, q.title),
-        h('p', {class: 'small muted'}, 'Waiting for the agent’s reply'), h('a', {href: questionHash(q.id)}, 'View conversation'))),
-      ...(!groups.size && !waiting.length ? [h('p', {class: 'empty'}, 'Nothing is waiting on you.')] : []));
+      ...[...groups].map(([company, rows]) => companyQuestionCard(company, rows, waiting.get(company))),
+      ...(!groups.size ? [h('p', {class: 'empty'}, 'Nothing is waiting on you.')] : []));
   }
 
   function questionRow(q, closedRow) {
@@ -3497,7 +3523,7 @@
     if (page === 'signins') {
       shell.append(h('section', {class: 'settings-card'}, h('h2', null, settings.account || 'Jobs login'),
         h('p', {class: 'small muted'}, 'Sign in and grant fill permission in your jobs browser. Passwords and verification codes stay on the website.')));
-      const rows = visibleQuestions().filter(q => q.topic === 'site' || /SIGN_IN|ACCOUNT/.test(q.applies_to?.human_step || ''));
+      const rows = visibleQuestions().filter(isSignIn);
       if (!rows.length) shell.append(h('p', {class: 'muted'}, 'No sign-ins are waiting on you.'));
       for (const q of rows) shell.append(h('a', {class: 'settings-link', href: questionHash(q.id)}, h('span', {class: 'grow'}, q.title), 'Sign in'));
       const inventory = h('div', {class: 'stack'}); shell.append(inventory); renderSignIns(inventory);
@@ -3530,6 +3556,12 @@
   }
 
   const signInSite = q => str(q.applies_to?.human_scope?.site || q.applies_to?.job_site || q.applies_to?.site);
+  // A sign-in item asks the person to sign in or make an account. The 'site' topic alone also covers website
+  // questions (portfolio and the like), so it does not make an item a sign-in.
+  function isSignIn(q) {
+    return /SIGN_IN|ACCOUNT|sign.in|log.in/i.test(q.applies_to?.human_step || '') || !!signInSite(q) ||
+      /^(sign|log) in\b/i.test(str(q.title) || '');
+  }
   async function openSignIn(site, button) {
     if (button.dataset.opening) return;
     button.dataset.opening = 'true'; button.setAttribute('aria-busy', 'true');
