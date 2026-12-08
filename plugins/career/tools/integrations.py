@@ -160,6 +160,9 @@ console.log(JSON.stringify({owners:actual.owners,noticeChat:actual.noticeChat,ow
         return receipt
 
 
+CLAUDE_EFFORTS = ('low', 'medium', 'high', 'xhigh', 'max')
+
+
 class Agents:
     """Fresh workers use stock CLIs; messages to the coordinator use /ask."""
     def __init__(self, settings, root=None, *, message_runner=None):
@@ -267,6 +270,36 @@ class Agents:
             return self._message(root, message, role=role, identity=identity,
                                  context_env=context_env, journal=journal)
 
+    def _claude_launch_folder(self, root, identity, saved, session, selected, context_env):
+        """Return the working folder and its saved relative path for a named Claude session.
+
+        /ask starts Claude sessions with `claude --bg`. Those run under Claude Code's
+        background supervisor, which passes only a few shell variables through, so an
+        exported CLAUDE_CODE_AUTO_COMPACT_WINDOW is not documented to reach them. A
+        background session does read the project settings of the folder it runs in,
+        including their `env` block. Each new named session therefore starts in its
+        own private folder whose .claude/settings.json carries the role's chosen effort
+        and, for company workers, the 400k auto-compact window. The variables take
+        precedence over the person's own saved per-model window and effort. A session
+        started before this folder existed keeps the folder it was started in.
+        """
+        if session:
+            home = saved.get('home')
+            return (root, None) if home is None else (self._private_path(root, home), home)
+        effort = selected['reasoning_effort']
+        if effort not in CLAUDE_EFFORTS:
+            raise Refused('ROLE_EFFORT', 'Claude background sessions take low, medium, high, xhigh or max effort; '
+                                         'choose one of these for this role.')
+        home = identity['state_path'] + '.home'
+        folder = self._private_path(root, home)
+        launch = {'env': {**context_env, 'CLAUDE_CODE_EFFORT_LEVEL': effort},
+                  'permissions': {'additionalDirectories': [str(root.resolve())]}}
+        if context_env:
+            launch['autoCompactWindow'] = int(context_env['CLAUDE_CODE_AUTO_COMPACT_WINDOW'])
+        (folder / '.claude').mkdir(parents=True, exist_ok=True, mode=0o700)
+        write_json(folder / '.claude/settings.json', launch)
+        return folder, home
+
     def _message(self, root, message, *, role='coordinator', identity=None, context_env=None, journal=None):
         from roles import RoleCatalog
         settings = read_json(root / 'settings.json', self.settings)
@@ -329,8 +362,11 @@ class Agents:
                     raise Refused('AGENT_CONFIG', 'Configure a supported agent app.')
                 ask = script('ASK_SCRIPT', 'skills/ask/scripts/ask.py', '.devdroid/ask/location.json')
                 outcome, metadata = Path(temporary) / 'outcome.json', Path(temporary) / 'metadata.json'
+                folder, home = root, None
+                if named and provider == 'claude':
+                    folder, home = self._claude_launch_folder(root, identity, saved, session, selected, context_env)
                 argv = ['python3', ask, '--prompt-file', str(prompt), '--no-wait', '--raw',
-                        '--cwd', str(root), '--model', selected['model'], '--effort', selected['reasoning_effort'],
+                        '--cwd', str(folder), '--model', selected['model'], '--effort', selected['reasoning_effort'],
                         '--outcome', str(outcome), '--metadata', str(metadata)]
                 if provider == 'codex':
                     argv += ['--codex']
@@ -372,7 +408,7 @@ class Agents:
                     if isinstance(identifier, str) and identifier:
                         if named and session and identifier != session:
                             raise Refused('AGENT_IDENTITY_STALE', 'The transport returned a different session; inspect without replaying.')
-                        write_json(state_path, {**choices, 'session': identifier} if named else
+                        write_json(state_path, {**choices, 'session': identifier, **({'home': home} if home else {})} if named else
                                    {'app': provider, 'session': identifier, 'name': name,
                                     'model': selected['model'], 'reasoning_effort': selected['reasoning_effort']})
                         if named and journal:

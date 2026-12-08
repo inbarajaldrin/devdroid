@@ -47,6 +47,16 @@ fields: `dispatch_id`, `current_request_id`, `application_id`, `action`,
 scopes cannot launch guarded work. `receipt(dispatch_id)` reads saved evidence
 without sending input or replaying callbacks, including after a process restart.
 
+Each assignment message also carries the site's OpenCLI adapter as read for that
+application: its folder under `~/.opencli/clis/<site>/`, layer versions, command
+names with their help text, and the notes of the platform, company and application
+layers (capped at 24,000 characters). `CompanyWork.dispatch` reads it with
+`SiteAdapters.describe` and passes it as `dispatch(..., adapter=...)`. This is how
+notes and commands an earlier assignment published reach the next one, including
+on a later day. A missing or unreadable adapter is reported by its code
+(`ADAPTER_MISSING` and so on) so the agent can create or repair it. Assessments
+get no adapter briefing.
+
 The agent receives this argument list, with the opaque dispatch ID as **one**
 final argument:
 
@@ -174,7 +184,10 @@ its two-key receipt. Company names use the user's chosen role name as a base,
 with a stable company suffix to prevent ambiguous addresses.
 
 Named transport uses stock `/ask` with explicit model/effort and separate
-metadata/outcome files. Existing identities use exact session addressing. A
+metadata/outcome files. A new named Claude session starts in its own private
+folder whose project settings carry the chosen effort and the 400k window, because
+`claude --bg` sessions do not reliably see exported variables and /ask passes
+`--effort` only to Codex; see [context and effort](company-worker-context.md). Existing identities use exact session addressing. A
 known session is persisted before post-call errors, and journal callbacks receive
 `session-known`, `acceptance` or `unknown`, and `error` events. Custom message
 command templates cannot supply stock acceptance evidence and are refused for
@@ -188,8 +201,8 @@ The default uses the existing dependency wrapper around `subprocess.run`. Task
 transport and custom message templates keep their existing runner. Fixtures can
 inject this boundary while exercising real CompanyWorkers and Agents code.
 
-[Q21a context evidence](company-worker-context.md) documents the verified native
-Claude setting. `context_configuration(selected_role)` is the public pure
+[Q21a context evidence](company-worker-context.md) documents the Claude settings
+used and what was and was not checked. `context_configuration(selected_role)` is the public pure
 configuration validator. Parent explicit role configuration should call it
 before saving a candidate. Optional `model_context_tokens` records provider
 capacity evidence: known capacity below 400000 raises `ROLE_CONTEXT_CAPACITY`;
@@ -203,7 +216,8 @@ observed a live session's effective setting. A known capacity reports supported
 capacity, not observed runtime enforcement. Active sessions cannot gain a new
 context policy just by receiving a message: changed context fingerprints hold.
 Codex gets no extra cap; named launches remove inherited Claude context overrides
-before applying the whitelisted Claude window. Output token limits are never
+before applying the whitelisted Claude window, and new Claude sessions also get it
+from their launch folder's settings. Output token limits are never
 used as context limits.
 
 ## Fixture proof

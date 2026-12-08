@@ -26,7 +26,8 @@ class Orchestrator:
         role = RoleCatalog(self.root, self.settings).get(name)
         if not role['enabled']:
             return {'state': 'disabled', 'role': name, 'results': []}
-        # Worker count sizes the application queue; each application has one worker.
+        # Worker count is how many companies the queue works on at once; each company's
+        # applications go to its one persistent agent (CompanyWorkers), not through here.
         count = 1 if name == 'worker' else role['count']
         return {'state': 'completed', 'role': name,
                 'results': [self.agents.task(name, context) for _ in range(count)]}

@@ -17,6 +17,9 @@ from runtime import Refused, RegularReader, locked, now, read_json, write_json
 from worker_queue import reserve_company, close_company, company_reservations
 from work_request_store import WorkRequestStore
 
+# Adapter notes are meant to be short; this caps what one assignment message carries.
+NOTES_LIMIT = 24000
+
 
 class CompanyWork:
     def __init__(self, root, *, agents=None, workflow_factory=None, journal=None):
@@ -77,7 +80,36 @@ class CompanyWork:
                 raise Refused('COMPANY_SCOPE_STALE','Company ownership changed before dispatch.')
             if self.requests.kind(current_request_id) == 'assessment':
                 self.requests.selection(current_request_id, application['id'], intent=action)
-            return self.workers.dispatch(application,current_request_id=current_request_id,action=action)
+                adapter = None
+            else:
+                adapter = self.adapter_briefing(application['id'], owned['site'])
+            return self.workers.dispatch(application,current_request_id=current_request_id,action=action,adapter=adapter)
+
+    def adapter_briefing(self, pid, site):
+        """Read the site's OpenCLI adapter for this application: folder, command help and notes.
+
+        This is how what earlier assignments learned reaches the next one. A missing
+        or unreadable adapter is reported by code so the agent can create or repair it.
+        """
+        from site_adapters import SiteAdapters, identifier
+        adapters = SiteAdapters()
+        try:
+            from workspace import Workspace, company
+            site = identifier(site)
+            rec = read_json(Workspace(self.root).data / 'postings' / (pid + '.json'), {})
+            knowledge = adapters.describe(site, company=company(self.root, rec).get('adapter_company'),
+                                          application=rec.get('adapter_application'))
+        except Refused as error:
+            return dict(site=site, folder=str(adapters.root / str(site)), state=error.code)
+        notes, room = [], NOTES_LIMIT
+        for note in knowledge['notes']:
+            text = note['text'] if len(note['text']) <= room else note['text'][:room] + '\n[cut here; read the file for the rest]'
+            room = max(0, room - len(note['text']))
+            notes.append(dict(layer=note['layer'], path=note['path'], text=text))
+        return dict(site=site, folder=str(adapters.root / site), state='ready', layers=knowledge['layers'],
+                    commands={operation: {key: command[key] for key in ('name', 'help') if key in command}
+                              for operation, command in knowledge['commands'].items()},
+                    notes=notes)
 
     def _attempt(self, dispatch_id, nonce):
         try:

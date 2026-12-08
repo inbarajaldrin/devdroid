@@ -1,45 +1,82 @@
-# Company worker context configuration
+# Company worker context and effort
 
-Verified on 2026-12-05 against installed Claude Code **2.1.337** using
-`claude --version` and `claude --help`. Help advertises
-`--autocompact <auto|tokens>` (at least 100k tokens), `--model` and `--effort`.
+Checked on 2026-12-08 against installed Claude Code **2.1.339** (`claude --help`)
+and the official docs:
+
+- [Model configuration: set the auto-compact window](https://code.claude.com/docs/en/model-config.md#set-the-auto-compact-window)
+- [Environment variables](https://code.claude.com/docs/en/env-vars.md)
+- [Agent view and background sessions](https://code.claude.com/docs/en/agent-view.md)
+
 No agent was launched for this check.
 
-Official sources fetched over HTTPS:
+## What Claude Code offers
 
-- [Model configuration](https://code.claude.com/docs/en/model-config.md#set-the-auto-compact-window)
-- [Environment variables](https://code.claude.com/docs/en/env-vars.md)
-- [CLI reference](https://code.claude.com/docs/en/cli-reference.md)
+There is no option that sets a recognized model's context window to an exact
+size. The closest real setting is the auto-compact window: how full the context
+may get before Claude Code compacts the conversation. It can be set four ways;
+the strongest wins:
 
-The supported scripted setting is `CLAUDE_CODE_AUTO_COMPACT_WINDOW=400000`.
-The environment variable takes precedence over the CLI flag and saved settings.
-Claude Code caps the configured auto-compact window at the model's context
-capacity. A 200k model cannot gain 400k context from this setting. Current docs
-say compaction for the 400k window occurs near 367k tokens; the window reserves
-room for operation. Idle compaction can occur sooner. This is a compaction
-configuration, not a guarantee that the provider exposes an exactly 400k context
-window or that every request stays under 400k tokens.
+1. `CLAUDE_CODE_AUTO_COMPACT_WINDOW` (a token count such as `400000`; a bare
+   `400` means 400 tokens),
+2. the `--autocompact 400k` flag,
+3. a top-level `autoCompactWindow` setting in a higher settings scope, which beats
+   a per-model `modelSettings` window saved in user settings,
+4. `/autocompact`, saved per model in user settings.
 
-`CLAUDE_CODE_MAX_OUTPUT_TOKENS` limits generated output and is unrelated to
-context capacity. `CLAUDE_CODE_MAX_CONTEXT_TOKENS` corrects capacity assumptions
-for gateway/custom model IDs; for recognized model IDs it requires disabling
-compaction, so it is not a substitute for the requested bounded compaction
-window. No output-token variable, invented CLI context flag, or disabled
-compaction is used by company workers.
+Claude Code caps the window at the model's own context window, so 400k needs a
+model with a 1M window (Opus 4.7 and later, Sonnet 5 and later, Haiku 5.5 and the
+Fable models by default; Opus 4.6 and Sonnet 4.6 only as their `[1m]` variant).
+On those models `auto` is already 400k and compacts near 367k tokens.
+`CLAUDE_CODE_MAX_CONTEXT_TOKENS` only corrects gateway or custom model IDs and,
+for recognized IDs, needs compaction switched off, so it is not used.
+`CLAUDE_CODE_MAX_OUTPUT_TOKENS` limits output only.
 
-The parent calls `context_configuration(selected_role)` during explicit role
-configuration. Known selected capacity below 400k raises `ROLE_CONTEXT_CAPACITY`
-and needs an explicit provider/model decision. Unknown custom-model capacity
-stays typed `availability='unknown'`; the user's model choice remains unchanged.
-Requested launch configuration and unobserved effective runtime availability are
-recorded separately. No hard provider limit is claimed. A callable named Claude
-session must receive this environment at startup and preserve it when reopened.
-Passing environment to an already running process alone does not reconfigure
-that process; stale context choices hold pending an explicit transition.
+Effort: `CLAUDE_CODE_EFFORT_LEVEL` (`low`, `medium`, `high`, `xhigh`, `max`)
+takes precedence over `--effort`, `/effort` and saved `effortLevel`/`modelSettings`.
 
-Codex company workers receive no additional context cap. Neither model names
-nor effort levels are chosen by this module.
+## How a worker is launched
 
-These are documentation and installed-help checks, not an authenticated provider
-capacity check or a live worker test. The fixture suite uses no accounts,
-network, browser, recruiter actions, or live agent launches.
+/ask starts a named Claude worker with `claude --bg`. A background session runs
+under Claude Code's supervisor. The docs list the few shell variables that reach
+it (`PATH`, the provider choice, `ANTHROPIC_DEFAULT_*_MODEL`,
+`CLAUDE_CODE_EXTRA_BODY`); an exported `CLAUDE_CODE_AUTO_COMPACT_WINDOW` is not
+among them. /ask also passes `--effort` only to Codex, not to Claude. A person's
+own saved per-model windows (for example `autoCompactWindow: 1000000` written by
+`/autocompact 1M`) would otherwise apply.
+
+The docs do say a background session reads the project settings of the folder it
+runs in, including their `env` block. So `Agents` starts each new named Claude
+session in its own private folder, `<identity state path>.home/`, holding
+`.claude/settings.json`:
+
+```json
+{"env": {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "400000", "CLAUDE_CODE_EFFORT_LEVEL": "<chosen effort>"},
+ "autoCompactWindow": 400000,
+ "permissions": {"additionalDirectories": ["<workspace>"]}}
+```
+
+The folder is saved with the session (`home` in its identity file) and reused
+when the session is messaged again. A session started before this change keeps
+the folder it was started in. The `env -u ... CLAUDE_CODE_AUTO_COMPACT_WINDOW=400000`
+prefix on the /ask call stays, in case the variable does reach the session. An
+effort outside the five values above is refused (`ROLE_EFFORT`) for named Claude
+sessions rather than dropped. The coordinator, which is not named this way,
+still starts in the workspace and does not get this folder.
+
+Codex workers get no extra cap and no settings folder; /ask passes their model
+and `--effort` to Codex directly.
+
+## Configuration checks
+
+`roles.context_configuration(selected_role)` validates the choice at configuration
+time. Known `model_context_tokens` below 400000 raises `ROLE_CONTEXT_CAPACITY` and
+needs an explicit model decision. Unknown capacity keeps the user's model choice
+and reports `availability='unknown'`. The requested window is recorded; the
+effective window of a live session is reported as `unobserved`, because career
+never reads a running session's setting. A changed context choice holds an active
+company session for an explicit transition; messaging a running process cannot
+change its settings.
+
+What was not checked: no Claude session was started, so the effective window was
+not read back with `/autocompact` inside a real worker. To check one by hand,
+`claude attach <session>` and run `/autocompact` with no value.

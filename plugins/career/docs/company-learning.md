@@ -45,6 +45,11 @@ the current owned HTTPS origin's hostname. Runtime grants remain checked by the
 existing writers and final engine when a browser operation is actually used.
 `registration_needs` is proposed metadata, including after successful publication.
 
+Published notes and commands are read back automatically: the next assignment
+for any application using that adapter carries the adapter's folder, command
+help and layer notes in its message ([company workers](company-workers.md)),
+and the engine reads the same layers through `SiteAdapters.describe`.
+
 ## Native observation
 
 `Workflow.observe(pid)` factors the same active application identity check used
