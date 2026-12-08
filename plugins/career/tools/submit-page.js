@@ -48,8 +48,22 @@
       if (raw.human_only && !(['checkbox','radio'].includes(raw.type) && page.fields.some(f=>same(locator(f),locator(raw)) && f.human_completed && f.type===raw.type)))return refuse();
     }
     const authenticationAction=/\b(?:password|passphrase|passcode|captcha|authenticator|otp|totp|2fa|mfa|two factor|one time|security question)\b|\b(?:verification|authentication|confirmation|security|login|access|email|sms|sign in|\d+ digit)\s+(?:code|token)\b|\bverification number\b|\bcode\b.{0,80}\b(?:sent|emailed|texted)\b|\bcode\s+from\s+your\b|^(?:code|pin)$/i;
+    // The opener of a country dial-code list labelled only "Code" (Meta's phone prefix) is the reader's own
+    // dial-code choice field, never a code prompt (field_policy.dial_code_choice, form-page.js).
+    const dialCode=/^\+\d{1,4}(?:[ -]\d{1,4})?(?:\s+\S.*)?$|^\S.*\(\+\d{1,4}(?:[ -]\d{1,4})?\)$/;
+    const dialCodeChoice=field=>{
+      if(!['combobox','select'].includes(field.type) || field.human_only)return false;
+      const options=(field.options || []).filter(option=>typeof option==='string').map(option=>option.trim())
+        .filter(option=>!/^(?:select|choose|please (?:select|choose))\b.*$|^[\s\-–—]*$/i.test(option));
+      if(options.length)return options.every(option=>dialCode.test(option));
+      return dialCode.test(String(field.value || '').trim().replace(/^code\s+/i,''));
+    };
+    const dialOpener=c=>page.fields.some(f=>(same(f.selector,c.selector) || same(locator(f),c.selector)) && dialCodeChoice(f));
     if ((page.safety_controls || []).some(c=>c.tag!=='a' && (c.in_form || c.blocking) && (c.human_only ||
-        [c.name,c.visible_name,c.accessible_name].some(value=>authenticationAction.test(String(value || '').replace(/[_-]/g,' ').trim())))))return refuse();
+        [c.name,c.visible_name,c.accessible_name].some(value=>{
+          const plain=String(value || '').replace(/[_-]/g,' ').trim();
+          return authenticationAction.test(plain) && !(/^code$/i.test(plain) && dialOpener(c));
+        }))))return refuse();
     const activeForm=formOf(initialControl);
     const invalid=activeForm ? dom.all('input:invalid,select:invalid,textarea:invalid').filter(el=>formOf(el)===activeForm && !
       page.fields.some(f=>f.type==='multiselect' && f.value && Object.values(f.option_selectors).some(s=>dom.resolve(s)===el))) : [];

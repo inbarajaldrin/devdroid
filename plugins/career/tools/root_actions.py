@@ -65,9 +65,14 @@ _ACTION = r'''async (dom, request) => {
     }
     if (el.tagName === 'SELECT') terms.push(...Array.from(el.options).map(text));
     const evidence = terms.filter(Boolean).join(' ').replace(/[_-]/g,' ');
+    // A select of country dial codes named only "Code" is picked, never typed (field_policy.dial_code_choice).
+    const listed = el.tagName === 'SELECT' ? Array.from(el.options).map(text)
+      .filter(value => value && !/^(?:select|choose|please (?:select|choose))\b.*$/i.test(value)) : [];
+    const dialCodes = listed.length > 0 && listed.every(value =>
+      /^\+\d{1,4}(?:[ -]\d{1,4})?(?:\s+\S.*)?$|^\S.*\(\+\d{1,4}(?:[ -]\d{1,4})?\)$/.test(value));
     return el.type === 'password' || /\b(?:password|passphrase|passcode|captcha|authenticator|otp|totp|2fa|mfa|two factor|one time)\b/i.test(evidence) ||
       /\b(?:verification|authentication|confirmation|security|login|access|email|sms|sign in|\d+ digit)\s+(?:code|token)\b|\bverification number\b|\bcode\b.{0,80}\b(?:sent|emailed|texted)\b|\bcode\s+from\s+your\b|\bsecurity question\b/i.test(evidence) ||
-      [...names(el),el.id,el.name].filter(Boolean).some(value => /^(?:code|pin)$/i.test(value.trim()));
+      [...names(el),el.id,el.name].filter(Boolean).some(value => /^pin$/i.test(value.trim()) || /^code$/i.test(value.trim()) && !dialCodes);
   };
   const typeOf = el => el.tagName === 'TEXTAREA' ? 'textarea' : el.tagName === 'SELECT' ? 'select' : el.type;
   const target = dom.resolve(request.locator);

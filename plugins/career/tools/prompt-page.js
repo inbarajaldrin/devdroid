@@ -5,6 +5,19 @@
   const named=el=>String(label(el) || '').trim();
   const human=/\b(?:password|passphrase|passcode|captcha|authenticator|otp|totp|2fa|mfa|two factor|one time|security question)\b|\b(?:verification|authentication|confirmation|security|login|access|email|sms|sign in|\d+ digit)\s+(?:code|token)\b|\bverification number\b|\bcode\b.{0,80}\b(?:sent|emailed|texted)\b|\bcode\s+from\s+your\b|^(?:code|pin)$/i;
   const authenticationText=value=>human.test(String(value || '').replace(/[_-]/g,' ').replace(/\s+/g,' ').replace(/^[\s*?!.:]+|[\s*?!.:]+$/g,''));
+  // A list of country dial codes labelled only "Code" (Meta's phone prefix) is picked, never typed.
+  // Same rule as field_policy.dial_code_choice: a combobox or select whose known options, or else
+  // whose chosen value, are dial codes. A text box named "Code" stays a human step.
+  const dialCode=/^\+\d{1,4}(?:[ -]\d{1,4})?(?:\s+\S.*)?$|^\S.*\(\+\d{1,4}(?:[ -]\d{1,4})?\)$/;
+  const plainLabel=value=>String(value || '').replace(/[_-]/g,' ').replace(/\s+/g,' ').replace(/^[\s*?!.:]+|[\s*?!.:]+$/g,'');
+  const dialCodeChoice=field=>{
+    if(!['combobox','select'].includes(field.type))return false;
+    const options=(field.options || []).filter(option=>typeof option==='string').map(option=>option.trim())
+      .filter(option=>!/^(?:select|choose|please (?:select|choose))\b.*$|^[\s\-–—]*$/i.test(option));
+    if(options.length)return options.every(option=>dialCode.test(option));
+    return dialCode.test(String(field.value || '').trim().replace(/^code\s+/i,''));
+  };
+  const authenticationFor=(field,values)=>values.some(value=>authenticationText(value) && !(/^code$/i.test(plainLabel(value)) && dialCodeChoice(field)));
   const unknown=[],handled=[];
   const refuse=reason=>({field:null,handled:[],unknown:[{selector:root?selector(root):null,reason}]});
   const identity=item=>({key:item.key ?? null,label:item.label});
@@ -48,7 +61,8 @@
   const busy=[root,popup].filter(Boolean).some(el=>el.getAttribute('aria-busy')==='true' || Array.from(el.querySelectorAll('[aria-busy=true],[role=progressbar]')).some(visible));
   const no_results=!!(noResults && popup?.contains(noResults) && visible(noResults));
   const stopped=humanOnly(root) || humanOnly(search) || search.disabled || search.readOnly || /password|one-time-code/.test(search.autocomplete) ||
-    [name,context,...path.map(p=>p.label),...selected.map(c=>c.label)].some(authenticationText) || live.some(o=>o.human_only) || chips.some(c=>humanOnly(c.element));
+    authenticationFor({type:'combobox',options:live.filter(o=>o.kind==='leaf').map(o=>o.label),value:selected.map(c=>c.label).join('; ')},
+      [name,context,...path.map(p=>p.label),...selected.map(c=>c.label)]) || live.some(o=>o.human_only) || chips.some(c=>humanOnly(c.element));
   // Chip nodes are selections, not live options, even if they carry role=option.
   handled.push(root,search,...chips.map(c=>c.element));
   if(popup)handled.push(popup,...options.map(o=>o.element));
