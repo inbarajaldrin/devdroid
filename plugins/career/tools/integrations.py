@@ -907,7 +907,7 @@ class OpenCLIBrowser:
                 return self.read(transition=bool(self.state.get('guest_probe')),**({} if inspect_choices else {'inspect_choices':False}))
             meaningful = bool(page.get('fields') or page.get('controls') or str(page.get('text') or '').strip())
             signature = json.dumps({key:page.get(key) for key in
-                ('url','heading','step','fields','controls','unreadable','errors','blocked','submission_terms')}, sort_keys=True)
+                ('url','heading','step','fields','controls','unreadable','errors','blocked','submission_terms','progress')}, sort_keys=True)
             current = time.monotonic()
             if page.get('ready', True) and not page.get('busy') and meaningful:
                 if signature != previous:

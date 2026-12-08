@@ -285,11 +285,16 @@
         .map(id=>id && ref(el,id)).filter(node=>node && visible(node)).map(text).filter(Boolean).join(' ') || text(el) || 'Invalid field: '+name(el)),
     ...dom.all('[role=alert],[aria-live=assertive]').filter(el=>belongs(el) && visible(el) && formOf(el)===activeForm).map(text)
   ].filter(Boolean))];
-  const blockingSurfaces=dom.all('dialog,[aria-modal=true],[role=alertdialog]').filter(visible).filter(modal=>!activeForm || !dom.contains(modal,activeForm));
+  // Without one form element, a dialog that holds every visible application control (LinkedIn Easy Apply)
+  // is the application surface itself; any other open dialog still blocks.
+  const applicationControls=dom.all('input,select,textarea,[role=combobox],[role=radiogroup],[contenteditable=true]').filter(el=>el.type!=='hidden' && belongs(el) && visible(el));
+  const holdsApplication=modal=>activeForm ? dom.contains(modal,activeForm) :
+    applicationControls.length>0 && applicationControls.every(el=>dom.contains(modal,el));
+  const blockingSurfaces=dom.all('dialog,[aria-modal=true],[role=alertdialog]').filter(visible).filter(modal=>!holdsApplication(modal));
   const blockingModal=blockingSurfaces.length>0;
   const candidates=controls.filter(c=>c.tag!=='a');
   const namedFinal=candidates.filter(c=>/^(?:submit|send)(?: (?:my|your|this))? application$/i.test(c.name));
-  return {url:location.href,text:body,fields,controls,errors,repeaters:structured.repeaters,confirmation:null,ready:document.readyState==='complete',busy:Array.from(dom.all('[aria-busy=true],[role=progressbar]')).some(visible),blocked:blockingModal,blocking_surfaces:blockingSurfaces.map(selector),heading,submission_terms,
+  return {url:location.href,text:body,fields,controls,errors,repeaters:structured.repeaters,confirmation:null,ready:document.readyState==='complete',busy:dom.all('[aria-busy=true],[role=progressbar]').some(el=>visible(el) && (el.getAttribute('role')!=='progressbar' || !el.hasAttribute('aria-valuenow'))),progress:dom.all('[role=progressbar][aria-valuenow]').filter(visible).map(el=>el.getAttribute('aria-valuenow')),blocked:blockingModal,blocking_surfaces:blockingSurfaces.map(selector),heading,submission_terms,
     unreadable:forms.length>1?unreadable.concat('Choose the application form explicitly'):unreadable,unknown,
     account_creation:Array.from(dom.all('h1,h2,form legend')).some(el=>visible(el) && !dom.closest(el,'footer,nav') && /create (?:your |an? )?(?:candidate |careers? )?(?:account|profile)|\bsign\s*up\b|\bregister(?: to apply)?\b/i.test(text(el))),
     challenge:responseChallenge || /verify (?:that )?you are human|security (?:challenge|check)|device check|solve (?:the |this )?captcha/i.test(body) || Array.from(dom.all('iframe')).some(el=>visible(el) && /captcha|challenge|verification|(?:device|security) check/i.test(el.title+' '+el.getAttribute('aria-label')+' '+el.getAttribute('src'))),
