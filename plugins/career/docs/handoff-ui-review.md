@@ -1,0 +1,83 @@
+# Handoff: Job Search UI review (2026-12-08)
+
+The Codex agent `career-update` paused while it was halfway through the U1 to
+U23 fixes. A Claude session picked the work up on the `career-update-path` branch,
+committed the work the agent had left uncommitted, fixed the remaining
+differences from the spec against Aldrin's imported data, and set up an inert
+review instance. The switch-over checklist can carry on from here.
+
+## Commits (after 30b8b93)
+
+The Codex agent's uncommitted work, split into commits:
+
+| Commit | What |
+| --- | --- |
+| 30442ba | The fifth tab is called Settings (web routes `#/settings`, with `#/you` and `careerapp://you` kept as aliases) |
+| 752994f | One notice at a time in the top bar; a repeat of the same notice is ignored |
+| 55f24a2 | Review shows agent text as plain text; Edit opens a box in place with Done, Undo and Rewrite (U17) |
+| 7311d33 | No fit badges on job rows; waiting status coloured amber |
+| 3e07f2a | Unsaved settings survive an unrelated refresh |
+| 2335ac7 | Screen fixture sample answer without a repeated sentence |
+| bf77909 | `review_workspace.py` and `serve.py --review-copy`: an inert review copy |
+
+Fixes from the review against the real data:
+
+| Commit | What |
+| --- | --- |
+| 080784a | Mod wording hooks restored on the rebuilt Jobs screen (`listings.search`, `listings.review`, `listings.empty`) |
+| 27ad94f | Screen tests use the browser named by `CAREER_TEST_CHROME` |
+| b4d0cf0 | Imported settings: a null `resume` means no resume (it used to raise a TypeError), and unquoted YAML keywords in screening rules (`true`, `40`) count as words. Both broke `/today` and Apply to N on Aldrin's data |
+| b3a6539 | Questions: one card per company, with notes waiting for the agent inside it; dismissed items no longer show as waiting; long agent text shows five lines with Show all; only real sign-in items go under Sign-ins (the `site` topic also holds portfolio questions) |
+| 0f83178 | Posting page: one plain status line (`Sent 4 Dec · confirmation received`, `Waiting on you: 2 questions` with Answer), Skip and Apply only while a posting is new, Skip outlined, `Open link ↗`, one line when duties were not parsed, back link on full-page screens |
+| 5491ca5 | What was sent: no "Read before you submit" warnings and only one comment button |
+| f3943a7 | Applied rows show only company events, not importer or agent log lines |
+| de93edc | Home Sign in action styled as a link; a Jobs row shows company, location and pay on one line |
+| f018e3c | Refresh button scrolls with the page instead of floating over content |
+| 7748182 | Settings show Saved once, beside the form |
+
+## Tests
+
+These suites passed together (239 tests) using Playwright's Chromium:
+`test_job_search_web test_web_client test_client_parity test_client_views
+test_base_web test_serve_web test_screens test_app_state test_daily_web
+test_onboarding_web test_role_settings_web test_today_proposals_web
+test_mods_web test_chat_read_web test_build_app test_phone_native
+test_review_workspace test_workflow test_adapter_answers test_migration`.
+Run them with `CAREER_TEST_CHROME` set to a Chromium inside the worktree (the
+isolated test home refuses paths under `~/Library`), for example a clone at
+`.scratchpad/claude-review/chromium/`.
+
+## Review instance (not in git)
+
+- Data: `~/.local/share/career-review/`, with `source/` (a copy of
+  `~/Documents/Career`'s harness, applications, base and _templates) and
+  `workspace/` (that copy imported by `review_workspace.py`). The live folder
+  was never written to.
+- Two edits apply to the copy only. Absolute paths in seven postings were
+  pointed at the copy so the importer would accept them, and `settings.json`
+  `resume` points at the copied `resume/legacy/_SEED-current-full-CV.tex` so
+  Apply to N can be tried.
+- Start with `~/.local/share/career-review/start.sh`. Stop with `stop.sh`,
+  which also removes the tailnet mapping. `pair-code.sh` prints a one-use
+  pairing link.
+- Address: `http://127.0.0.1:7495/web/`. On the tailnet it is
+  `https://aldrin-macbook-pro.tailbf40ef.ts.net:8495/web/`, served with
+  `tailscale serve --https=8495`. The 8443 Funnel and other mappings are unchanged.
+
+## Found during the review, not fixed
+
+- The harness has no `settings.json`, so the import leaves `resume` and
+  `daily_target` empty. On switch-over day, setup's CV step must run before
+  Apply works, and the daily target has to be set again.
+- Imported harness questions that ask "Approve this answer?" are choice
+  questions with options such as "Approve as written". They show as options,
+  not as the U17 draft with Edit. Changing that means converting the
+  question data in `migration.py`.
+- Some imported postings have wrong locations (for example "Robotics,
+  Computer Science"). That is a data fix in the records.
+- `renderToday`, `todayRow`, `summaryCard` and `companyCard` in `app.js` can
+  no longer be reached. They are the last places that could show fit text.
+- An iPhone review build was not made. It would need a separate bundle ID
+  so it installs beside the paired app, a pairing route the review server
+  allows (it refuses `/phone*`), and a phone deploy. Safari on the iPhone,
+  over the tailnet address, already shows the same screens.
