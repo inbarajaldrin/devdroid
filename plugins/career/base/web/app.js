@@ -3734,11 +3734,7 @@
       signins: settings.account || 'jobs'};
     const more = settingsGroup('More', Object.entries(titles).map(([id, title]) =>
       h('a', {href: '#/settings/' + id, class: 'set-row set-link'}, h('span', {class: 'set-label'}, title), h('span', {class: 'set-value set-chev'}, str(values[id]) || 'Not set'))));
-    const notificationBody = h('div');
-    const notifications = h('details', {class: 'small notification-settings', ontoggle: event => {
-      if (event.currentTarget.open && !notificationBody.childNodes.length) renderNotificationSettings(notificationBody);
-    }}, h('summary', null, 'WhatsApp connection'), notificationBody);
-    return [pairing, applying, schedule, more, h('div', {class: 'set-foot small'}, notifications, h('a', {href: '#/setup'}, 'Continue setup'))];
+    return [pairing, applying, schedule, more];
   }
   const signInSite = q => str(q.applies_to?.human_scope?.site || q.applies_to?.job_site || q.applies_to?.site);
   // A sign-in item asks the person to sign in or make an account. The 'site' topic alone also covers website
@@ -3929,17 +3925,7 @@
     }catch(e){box.textContent=e.message;}
   }
 
-  async function renderNotificationSettings(box) {
-    try {
-      const status=await api('/notifications');
-      box.replaceChildren(h('h2',null,'WhatsApp updates'),h('p',null,status.choice==null?'Would you like WhatsApp updates for this search?':status.enabled?'On: '+(status.group?.name || 'destination setup needs attention'):'Off: everything stays in the app.'),
-        ...(status.issues.length ? [h('p',{class:'small muted'}, 'WhatsApp needs attention. Ask your agent in chat to finish connecting it.'),
-          h('details',null,h('summary',null,'Connection details'),...status.issues.map(issue=>h('p',{class:'small muted'},issue)))] : []),
-        ...[[true,'Yes'],[false,'No']].map(([enabled,label])=>h('button',{type:'button',class:'btn',onclick:async()=>{
-          try{await api('/notifications',{method:'POST',body:{enabled}});await renderNotificationSettings(box);}catch(e){toast(e.message,'error');}
-        }},label)));
-    }catch(e){box.textContent=e.message;}
-  }
+
 
   // ---------- keyboard ----------
   function moveRow(delta) {

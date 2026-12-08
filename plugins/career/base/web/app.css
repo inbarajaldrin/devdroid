@@ -1089,8 +1089,6 @@ button.set-link[aria-expanded=true] .set-value::after { content: ' ⌄'; }
 .settings-page .pairing-card h2 { font-size: 14px; margin: 0 0 4px; }
 .settings-page .pairing-card ol { margin: 4px 0 10px 18px; padding: 0; font-size: 13px; }
 .settings-page .pairing-card.paired { background: var(--card); padding: 0; }
-.set-foot { display: flex; gap: 18px; align-items: baseline; margin: 16px 14px 0; color: var(--fg2); }
-.set-foot details { flex: 1; }
 @media (prefers-color-scheme: dark) {
   body[data-screen=settings] { background: var(--bg); }
   .set-row, button.set-row, .set-editor { border-color: var(--sep); }
