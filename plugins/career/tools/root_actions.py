@@ -66,7 +66,7 @@ _ACTION = r'''async (dom, request) => {
     if (el.tagName === 'SELECT') terms.push(...Array.from(el.options).map(text));
     const evidence = terms.filter(Boolean).join(' ').replace(/[_-]/g,' ');
     return el.type === 'password' || /\b(?:password|passphrase|passcode|captcha|authenticator|otp|totp|2fa|mfa|two factor|one time)\b/i.test(evidence) ||
-      /\b(?:verification|authentication|confirmation|security|login|access|email|sms|sign in|\d+ digit)\s+(?:code|token)\b|\bverification number\b|\bcode\b.*\b(?:sent|emailed|texted)\b|\bcode\s+from\s+your\b|\bsecurity question\b/i.test(evidence) ||
+      /\b(?:verification|authentication|confirmation|security|login|access|email|sms|sign in|\d+ digit)\s+(?:code|token)\b|\bverification number\b|\bcode\b.{0,80}\b(?:sent|emailed|texted)\b|\bcode\s+from\s+your\b|\bsecurity question\b/i.test(evidence) ||
       [...names(el),el.id,el.name].filter(Boolean).some(value => /^(?:code|pin)$/i.test(value.trim()));
   };
   const typeOf = el => el.tagName === 'TEXTAREA' ? 'textarea' : el.tagName === 'SELECT' ? 'select' : el.type;

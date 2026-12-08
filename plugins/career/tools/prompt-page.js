@@ -1,9 +1,9 @@
-({root, search, popup=null, chips, options, path, commit=null, noResults=null,
+({root, search, popup=null, chips, options, path, commit=null, searchTrigger=null, noResults=null,
   ownershipEvidence='', visible, selector, label, humanOnly=()=>false, context=''}) => {
   // The caller supplies observed DOM relationships, never a hostname recipe.
   const text=el=>(el?.innerText || el?.textContent || '').replace(/\s+/g,' ').trim();
   const named=el=>String(label(el) || '').trim();
-  const human=/\b(?:password|passphrase|passcode|captcha|authenticator|otp|totp|2fa|mfa|two factor|one time|security question)\b|\b(?:verification|authentication|confirmation|security|login|access|email|sms|sign in|\d+ digit)\s+(?:code|token)\b|\bverification number\b|\bcode\b.*\b(?:sent|emailed|texted)\b|\bcode\s+from\s+your\b|^(?:code|pin)$/i;
+  const human=/\b(?:password|passphrase|passcode|captcha|authenticator|otp|totp|2fa|mfa|two factor|one time|security question)\b|\b(?:verification|authentication|confirmation|security|login|access|email|sms|sign in|\d+ digit)\s+(?:code|token)\b|\bverification number\b|\bcode\b.{0,80}\b(?:sent|emailed|texted)\b|\bcode\s+from\s+your\b|^(?:code|pin)$/i;
   const authenticationText=value=>human.test(String(value || '').replace(/[_-]/g,' ').replace(/\s+/g,' ').replace(/^[\s*?!.:]+|[\s*?!.:]+$/g,''));
   const unknown=[],handled=[];
   const refuse=reason=>({field:null,handled:[],unknown:[{selector:root?selector(root):null,reason}]});
@@ -60,6 +60,6 @@
       search:search.value || '',expanded:!!popup && visible(popup),live,loading:busy,
       ready:!!popup && visible(popup) && !busy,inspected:true,
       prompt:{root_selector:selector(root),page_url:root.ownerDocument.location.href,popup_selector:popup?selector(popup):null,path:path.map(identity),chips:selected,
-        ownership_evidence:ownership,no_results,commit:commit?{...commit}:null}}};
+        ownership_evidence:ownership,no_results,commit:commit?{...commit}:null,search_trigger:searchTrigger?{...searchTrigger}:null}}};
   return {field,handled:[...new Set(handled)],unknown};
 }

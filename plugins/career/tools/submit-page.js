@@ -47,7 +47,7 @@
     for (const raw of page.safety_fields || []) {
       if (raw.human_only && !(['checkbox','radio'].includes(raw.type) && page.fields.some(f=>same(locator(f),locator(raw)) && f.human_completed && f.type===raw.type)))return refuse();
     }
-    const authenticationAction=/\b(?:password|passphrase|passcode|captcha|authenticator|otp|totp|2fa|mfa|two factor|one time|security question)\b|\b(?:verification|authentication|confirmation|security|login|access|email|sms|sign in|\d+ digit)\s+(?:code|token)\b|\bverification number\b|\bcode\b.*\b(?:sent|emailed|texted)\b|\bcode\s+from\s+your\b|^(?:code|pin)$/i;
+    const authenticationAction=/\b(?:password|passphrase|passcode|captcha|authenticator|otp|totp|2fa|mfa|two factor|one time|security question)\b|\b(?:verification|authentication|confirmation|security|login|access|email|sms|sign in|\d+ digit)\s+(?:code|token)\b|\bverification number\b|\bcode\b.{0,80}\b(?:sent|emailed|texted)\b|\bcode\s+from\s+your\b|^(?:code|pin)$/i;
     if ((page.safety_controls || []).some(c=>c.tag!=='a' && (c.in_form || c.blocking) && (c.human_only ||
         [c.name,c.visible_name,c.accessible_name].some(value=>authenticationAction.test(String(value || '').replace(/[_-]/g,' ').trim())))))return refuse();
     const activeForm=formOf(initialControl);

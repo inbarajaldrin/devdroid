@@ -11,7 +11,7 @@
     return r.right+scrollX>0 && r.bottom+scrollY>0 && r.left+scrollX<Math.max(document.documentElement.scrollWidth,innerWidth);
   };
   const text=el=>(el?.innerText || el?.textContent || '').replace(/\s+/g,' ').trim();
-  const humanAction=/\b(?:password|passphrase|passcode|captcha|authenticator|otp|totp|2fa|mfa|two factor|one time|security question)\b|\b(?:verification|authentication|confirmation|security|login|access|email|sms|sign in|\d+ digit)\s+(?:code|token)\b|\bverification number\b|\bcode\b.*\b(?:sent|emailed|texted)\b|\bcode\s+from\s+your\b|^(?:code|pin)$/i;
+  const humanAction=/\b(?:password|passphrase|passcode|captcha|authenticator|otp|totp|2fa|mfa|two factor|one time|security question)\b|\b(?:verification|authentication|confirmation|security|login|access|email|sms|sign in|\d+ digit)\s+(?:code|token)\b|\bverification number\b|\bcode\b.{0,80}\b(?:sent|emailed|texted)\b|\bcode\s+from\s+your\b|^(?:code|pin)$/i;
   const authenticationText=value=>humanAction.test(String(value || '').replace(/[_-]/g,' ').replace(/\s+/g,' ').replace(/^[\s*?!.:]+|[\s*?!.:]+$/g,''));
   const labelText=el=>{
     const read=node=>{
@@ -160,6 +160,77 @@
   }))fields.push(field);
   let responseChallenge=false;
   const unread=(el,reason)=>{unreadable.push(reason);unknown.push({selector:selector(el),reason});};
+  // A popup select: a button or non-input combobox that opens a list of role=option items (Workday's "Select One"
+  // buttons, Indeed's single-select whose popup is a dialog with a filter box). Its popup is the one element it
+  // names in aria-controls. Without that, a visible listbox that no control names and that holds no field of its own
+  // belongs to the one opener that says it is expanded, or (with no expanded state at all) the focused opener.
+  const popupSelects=[],popupOwned=new Set(),popupInputs=new Set();
+  {
+    const placeholder=/^[\s\-–—]*(?:select|select one|select an? (?:option|answer)|choose(?: one| an? option)?|please (?:select|choose)(?: one| an? option)?|none selected)?[\s\-–—.]*$/i;
+    const controlled=el=>{const ids=(el.getAttribute('aria-controls') || '').trim().split(/\s+/).filter(Boolean);return ids.length===1?ref(el,ids[0]):null;};
+    const named=new Set(dom.all('[aria-controls]').flatMap(el=>(el.getAttribute('aria-controls') || '').trim().split(/\s+/).filter(Boolean).map(id=>ref(el,id))).filter(Boolean));
+    const openers=dom.all('button[aria-haspopup=listbox],[role=combobox][aria-haspopup=listbox],[role=combobox][aria-controls]').filter(el=>!el.matches('input,select,textarea') && belongs(el) && visible(el) && !el.querySelector('input,select,textarea') && !dom.closest(dom.parent(el),'[role=listbox],[role=option]'));
+    const loose=dom.all('[role=listbox]').filter(list=>{
+      if(!visible(list) || named.has(list))return false;
+      for(let node=dom.parent(list);node && node!==document.body && node!==document.documentElement;node=dom.parent(node)){
+        if(named.has(node) || dom.all('input,select,textarea,button,[role=combobox]',node).some(control=>!dom.contains(list,control)))return false;
+      }
+      return true;
+    });
+    const focused=el=>dom.root(el).activeElement===el;
+    const claimants=openers.filter(el=>!controlled(el) && (el.getAttribute('aria-expanded')==='true' || !el.hasAttribute('aria-expanded') && focused(el)));
+    const openerName=el=>{
+      const by=(el.getAttribute('aria-labelledby') || '').split(/\s+/).filter(id=>id && id!==el.id).map(id=>labelText(ref(el,id))).filter(Boolean).join(' ');
+      const forLabel=el.id?dom.all('label').filter(label=>dom.root(label)===dom.root(el) && label.htmlFor===el.id && visible(label)).map(labelText).filter(Boolean).join(' '):'';
+      return (by || forLabel || el.getAttribute('aria-label') || '').replace(/\s+/g,' ').trim();
+    };
+    for(const el of openers){
+      const popup=controlled(el);
+      let list=null,problem='';
+      if(popup){
+        list=popup.getAttribute('role')==='listbox'?popup:null;
+        if(!list){const lists=dom.all('[role=listbox]',popup);list=lists.length===1?lists[0]:null;if(lists.length>1)problem='Ambiguous popup list: ';}
+        if(!list && !problem && popup.getAttribute('role')!=='dialog')problem='Unowned popup list: ';
+      }else if(claimants.includes(el) && loose.length){
+        if(claimants.length===1 && loose.length===1)list=loose[0];
+        else problem='Ambiguous popup list owner: ';
+      }
+      const raw=openerName(el),stripped=raw.replace(/\s*\*\s*required$/i,' *').trim(),name=stripped;
+      if(!name)problem ||= 'Unnamed popup select: ';
+      const open=!!list && visible(list);
+      const searches=popup && popup!==list?dom.all('input',popup).filter(input=>input.type!=='hidden'):[];
+      searches.forEach(input=>popupInputs.add(input));
+      const search=searches.length===1 && searches[0].matches('input[type=text],input[type=search],input:not([type])')?searches[0]:null;
+      if(searches.length && !search)problem ||= 'Unread popup search: ';
+      [el,popup,list].filter(Boolean).forEach(node=>{popupOwned.add(node);ownedMenus.add(node);});
+      if(list)dom.all('[role=listbox]',list).forEach(node=>{popupOwned.add(node);ownedMenus.add(node);});
+      // Option clicks are stock OpenCLI clicks, which take document selectors only.
+      if(!problem && dom.root(el)!==document)problem='Popup select inside a shadow root: ';
+      if(problem){unreadable.push(problem+(name || text(el)));unknown.push({selector:selector(el),reason:problem+(name || text(el))});continue;}
+      const live=open?dom.all('[role=option]',list).filter(option=>visible(option) && option.getAttribute('aria-disabled')!=='true').map(option=>({label:text(option),selector:selector(option),key:''})):[];
+      if(live.some(option=>!option.label) || new Set(live.map(option=>option.label)).size!==live.length){unread(el,'Ambiguous dropdown options: '+name);continue;}
+      const key=selector(el),cached=choiceCatalog[key];
+      const inspected=!!(cached?.label===name && Array.isArray(cached.options) && cached.options.length);
+      const catalog=inspected?cached.options:live;
+      const shown=text(el),empty=placeholder.test(shown);
+      const marked=open?dom.all('[role=option][aria-selected=true]',list).filter(visible).map(text):[];
+      const value=empty?'':shown;
+      const known=!(marked.length>1 || marked.length===1 && marked[0]!==value || inspected && value && !catalog.some(option=>option.label===value));
+      if(!known)unread(el,'Unread selected dropdown identity: '+name);
+      const loading=[el,popup,list].some(node=>node && visible(node) && (node.getAttribute('aria-busy')==='true' || dom.all('[aria-busy=true],[role=progressbar]',node).some(visible)));
+      const legend=dom.closest(el,'fieldset')?.querySelector('legend');
+      const field={name,visible_name:name,id:el.id || '',aid:el.getAttribute('data-automation-id') || '',selector:key,form:formKey(el),type:'combobox',
+        required:el.getAttribute('aria-required')==='true' || /[✱*]\s*$/.test(name) || stripped!==raw,value,section:text(legend),
+        context:[text(legend),precedingContext(el)].filter(Boolean).join(' '),human_only:userStopped(el),native_name:'',field_path:'',
+        options:catalog.map(option=>option.label),write:{command:'inspect-choice'},compare:{mode:'exact'},
+        choice:{label:name,open_selector:key,search_selector:search?selector(search):null,clear_selector:null,requires_search:false,
+          search:open && search?search.value || '':'',query:'',expanded:open,live,loading,ready:open && !loading,inspected,selected_key:'',selection_known:known,
+          popup:popup && popup!==list?'dialog':'listbox',close:popup && popup!==list?'toggle':'escape'}};
+      const authentication=[field.name,field.context,...field.options].some(authenticationText);
+      field.human_only ||= authentication || humanStops.includes(field.name);
+      popupSelects.push(field);
+    }
+  }
   // The invisible reCAPTCHA badge asks nothing of anyone; a challenge it raises is a separate frame outside it.
   const passiveBadge=el=>{
     if(el.tagName!=='IFRAME' || !dom.closest(el,'.grecaptcha-badge'))return false;
@@ -197,7 +268,7 @@
       if(!captchaStorage(el)){unread(el,'Unread CAPTCHA response control: '+name(el));responseChallenge ||= visible(el);}
       continue;
     }
-    if(widgetHelper(el) || ['hidden','submit','button','reset','image'].includes(el.type))continue;
+    if(widgetHelper(el) || popupInputs.has(el) || ['hidden','submit','button','reset','image'].includes(el.type))continue;
     const multi=checkboxGroup(el),answer=buttonAnswers.get(el);
     if(!visible(el) && !nativeUpload(el) && !answer && !((multi || el.type==='radio') && choiceVisible(el)) && !drawnBox(el)){
       if(!dom.closest(dom.parent(el),'[hidden],[aria-hidden=true]') || dom.closest(el,'details:not([open])'))unread(el,'Unread native field: '+name(el));
@@ -288,6 +359,7 @@
         field.write.command==='fill')field.text_limit=dom.textLimit(el);
     fields.push(field);
   }
+  fields.push(...popupSelects);
   for(const el of dom.all('[role=combobox],[role=listbox],[role=checkbox],[role=switch],[role=textbox],[role=searchbox],[role=radio],[role=slider],[role=spinbutton],[contenteditable],[aria-required=true],iframe')){
     if(belongs(el) && visible(el) && !ownedMenus.has(el) && !passiveBadge(el) && !el.matches('input,select,textarea') && !el.querySelector('input,select,textarea') && (el.tagName==='IFRAME' || el.isContentEditable || !el.hasAttribute('contenteditable')))unread(el,'Unread widget: '+name(el));
   }

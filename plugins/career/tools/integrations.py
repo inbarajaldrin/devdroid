@@ -1180,6 +1180,21 @@ class OpenCLIBrowser:
             raise Refused('FIELD_CONTRACT', 'Choose an observed, non-personal searchable field.')
         selector = field['selector']
         self._command('fill', choice['search_selector'], query)
+        chips_before = deepcopy(field.get('choice_identity'))
+        trigger = (choice.get('prompt') or {}).get('search_trigger') if isinstance(choice.get('prompt'), dict) else None
+        if trigger is not None:
+            # A prompt that searches on Enter (Workday) declares that key with its own non-submission evidence.
+            if (not isinstance(trigger, dict) or (field.get('write') or {}).get('command') != 'inspect-prompt' or
+                    trigger.get('command') != 'keys' or trigger.get('key') != 'Enter' or
+                    trigger.get('search_selector') != choice.get('search_selector') or trigger.get('non_submitting') is not True or
+                    not isinstance(trigger.get('evidence'), str) or not trigger['evidence'].strip()):
+                raise Refused('PROMPT_CONTRACT', 'A prompt search key needs its exact search box and non-submission evidence.')
+            from prompt_fields import _guard
+            typed = next((f for f in self._raw_read().get('fields', []) if f.get('selector') == selector), None)
+            if not typed or typed['name'] != name or typed.get('choice', {}).get('search') != query:
+                raise Refused('FORM_CHANGED', 'The search field or its buffer changed.')
+            _guard(self, typed)
+            self._command('keys', 'Enter')
         deadline = time.monotonic() + self.timing('choice_seconds')
         previous, quiet_since = None, None
         while True:
@@ -1188,6 +1203,12 @@ class OpenCLIBrowser:
                 raise Refused('IDENTITY_OR_PAGE', 'The page moved while searching its choices.')
             self._choice_page_safe(page, selector)
             current = next((f for f in page.get('fields', []) if f.get('selector') == selector), None)
+            if (trigger is not None and current and current['name'] == name and not current.get('choice', {}).get('search') and
+                    isinstance(chips_before, list) and isinstance(current.get('choice_identity'), list) and
+                    current['choice_identity'][:len(chips_before)] == chips_before and len(current['choice_identity']) == len(chips_before) + 1):
+                # The site picked the single match itself (Workday, harness 2026-10-20). Report the chip; it counts
+                # only if it is the wanted answer, which the caller checks before filling.
+                return {'state': 'auto-chip', 'field': name, 'query': query, 'chip': current['choice_identity'][-1], 'selected': True}
             if not current or current['name'] != name or current.get('choice', {}).get('search') != query:
                 raise Refused('FORM_CHANGED', 'The search field or its buffer changed.')
             state = current['choice']
@@ -1277,7 +1298,10 @@ class OpenCLIBrowser:
                     if previous != len(options):
                         previous = len(options)
                         stable = time.monotonic()
-                        self._command('keys','End')  # Exposes the next page in an async list without selecting anything.
+                        # Exposes the next page in an async list without selecting anything. A popup select renders its
+                        # whole list on open, and keys in its listbox can move the selection, so it gets none.
+                        if field['choice'].get('popup') is None:
+                            self._command('keys','End')
                     elif stable is None:
                         stable = time.monotonic()
                     elif stable is not None and time.monotonic()-stable >= self.timing('choice_stable_seconds'):
@@ -1296,7 +1320,7 @@ class OpenCLIBrowser:
                     raise Refused('OPTION_MISMATCH','Choose an exact dropdown option: '+field['name'])
                 self._command('click',options[choose]['selector'])
             else:
-                self._command('keys','Escape')
+                self._close_choice(field)
             actual = next(f for f in self._raw_read()['fields'] if f['selector'] == selector)
             # The selected identity must resolve to one exact inspected entry.
             expected = choose if choose is not None else next((o['label'] for o in options.values() if o.get('key') and o['key']==field['choice'].get('selected_key')),before)
@@ -1313,7 +1337,17 @@ class OpenCLIBrowser:
             except Refused:
                 safe = False
             if safe and current and current.get('choice',{}).get('expanded'):
-                self._command('keys','Escape')
+                self._close_choice(current)
+
+    def _close_choice(self, field):
+        """Close an open list without choosing. A popup that is a dialog (Indeed's single-select with its filter box)
+        closes by clicking its own opener again, as the harness learned live; Escape there can commit the highlighted
+        option. Other lists close with Escape, which ARIA reserves for closing without a change."""
+        choice = field.get('choice') or {}
+        if choice.get('close') == 'toggle' and isinstance(choice.get('open_selector'), str):
+            self._command('click', choice['open_selector'])
+        else:
+            self._command('keys', 'Escape')
 
     def _inspect_button_menu(self, field, *, choose=None):
         """Validate and invoke one non-final menu action in the same page task."""

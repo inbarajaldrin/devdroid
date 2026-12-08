@@ -29,7 +29,7 @@ def action_text(text, *, context=False, choice=False):
         return True
     if re.search(r'\b(?:verification|authentication|confirmation|security|login|access|email|sms|sign[- ]?in|\d+[- ]digit)\s+code\b', text):
         return True
-    if re.search(r'\bcode\b.*\b(?:sent|emailed|texted)\b|\bcode\s+from\s+your\b', text):
+    if re.search(r'\bcode\b.{0,80}\b(?:sent|emailed|texted)\b|\bcode\s+from\s+your\b', text):
         return True
     if text in ('pin','code'):
         return True
