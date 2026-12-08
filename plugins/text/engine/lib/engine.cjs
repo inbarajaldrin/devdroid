@@ -1,7 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID, createHash } = require('node:crypto');
-const { validate, match, help, stamp, parseStamp, legacyRoute,indexedRoute, targetOK, isOwner, bare, ownerOnly, headerOK } = require('./rules.cjs');
+const { validate, match, help, stamp, parseStamp, legacyRoute,indexedRoute, targetOK, isOwner, bare, ownerOnly, headerOK, agentTags } = require('./rules.cjs');
 const { insist, Refusal } = require('./errors.cjs');
 const { read, write } = require('./store.cjs');
 const { quotedStub, quotedBlock, quoteBody } = require('./quoted.cjs');
@@ -30,6 +30,7 @@ function describeRuleChanges(changes,permissions,names,speakers={}){
   const lines=[];
   for(const {before,after} of changes){
     const name=(after||before).label||'This chat',rule=after||before;
+    if(!before&&!speaks(rule)){lines.push(`Connect ${name}: nothing there reaches an agent; it only runs ${Object.keys(rule.schedules||{}).join(', ')||'nothing'} as you.`);continue;}
     if(!before){lines.push(`Connect ${name}: ${wake(rule)} goes to ${agent(rule.target)}${rule.answerMode?`, in ${rule.answerMode} mode`:''}${rule.aiName?`; the AI there is called "${rule.aiName}"`:''}.`);
       if(rule.helpIntro)lines.push(`${name}: /help starts with "${rule.helpIntro.trim()}".`);
       for(const [word,target] of Object.entries(rule.named||{}))lines.push(`@${word} in ${name} goes to ${agent(target)}.`);
@@ -69,7 +70,8 @@ function describeRuleChanges(changes,permissions,names,speakers={}){
 const fullAccess = target => target?.permissions?.sandbox === 'danger-full-access' || target?.permissions?.permissionMode === 'bypassPermissions';
 // A script whose command says image "first-line" prints an image path, then its caption.
 function scriptReply(command, output) {
-  if (command.image !== 'first-line') return [output];
+  // The newline that ends a printed line is not part of the message.
+  if (command.image !== 'first-line') return [String(output ?? '').replace(/\s+$/, '')];
   const [first, ...rest] = String(output || '').split('\n');
   const file = first.trim();
   insist(path.isAbsolute(file) && /\.(png|jpe?g|webp)$/i.test(file) && fs.existsSync(file), 'SCRIPT_IMAGE', 'The script did not print an existing image path on its first line');
@@ -79,6 +81,9 @@ const terminal = value => !value.pending?.length && ['sent','accepted','discarde
 const requestRefusal=e=>e instanceof Refusal && (/^(INVALID_|UNKNOWN_)/.test(e.code) || ['CONFIRM_REQUIRED','CONTEXT_ONLY','EXTERNAL_MEDIA_DISABLED','ALREADY_RESPONDED','DRAFT_REQUIRED','RESEND_ALREADY_RELEASED','RESEND_REQUIRED','ACCEPTANCE_UNKNOWN','RULE_CHANGED','RULE_EXPIRED','ALIASES_UNRESOLVED','CHAT_UNRESOLVED','MESSAGE_REQUIRED','TARGET_REQUIRED','HOME_CAPACITY','INSPECTION_REQUIRED','HELD_MESSAGE_EXISTS','ACCOUNT_CONFLICT','AMBIGUOUS_DELIVERY','NOT_YOUR_DELIVERY'].includes(e.code));
 const postKey=op=>digest([op.args[0],op.args[1],op.args[2] || null,op.args[3] ? {...op.args[3],source:undefined} : null,op.args[4]]);
 // What wakes which agent does not change where an answer may go, so editing it keeps work in flight.
+// An agent speaks in a chat when something there can wake it or run its commands, or when a schedule posts with a header or
+// through an agent. A rule that wakes nothing and only posts the user's header-less schedule words has no agent voice.
+const speaks=r=>{const t=r.triggers||{};return !!(t.keywords?.length||t.mention||t.every||t.ownerEvery)||Object.keys(r.named||{}).length>0||Object.keys(r.commands||{}).length>0||Object.values(r.schedules||{}).some(s=>s.type!=='script'||s.header!=='none');};
 const answerRule=rule=>rule?digest({...rule,named:undefined,triggers:undefined,commands:undefined,schedules:undefined}):digest(rule);
 // Binding a saved return address preserves the caller's identity for held-request deduplication.
 const savedRequestKey=Symbol('saved request identity');
@@ -346,7 +351,10 @@ class Engine {
         const p = await this.#relay.open(req.envelope);
         if (p.kind === 'inbound') {
           insist(p.from === this.config.linkedVia, 'UNTRUSTED_RELAY', 'Only the configured linked sender may forward input');
-          return this.receive(p.data, true,p.data.replay===true);
+          return new Promise((resolve,reject)=>{
+            // Intake and delivery errors still finish through receive's durable failure paths.
+            this.receive(p.data,true,p.data.replay===true,false,resolve).then(resolve,reject);
+          });
         }
         if (p.kind === 'publish') {
           insist((this.config.proxyReceivers || []).includes(p.from), 'UNTRUSTED_RELAY', 'Peer is not an authorized receiver');
@@ -481,8 +489,8 @@ class Engine {
         const existing=Object.values(this.state.proposals).find(p=>p.type==='rules'&&p.status==='held'&&digest(p.data.bundle)===digest(bundle));if(existing)return {ok:true,held:true,proposalId:existing.id};
         const chats = [...new Set([...before.rules, ...bundle.rules].map(r => r.chat))];
         const changes = chats.map(chat => ({ chat, before: before.rules.find(r => r.chat === chat) || null, after: bundle.rules.find(r => r.chat === chat) || null })).filter(change => digest(change.before) !== digest(change.after));
-        // Setup asks what the AI is called in every chat with other people; a rule saved without it would show the general prefix there.
-        const unnamed=changes.find(c=>c.after && !c.before && c.chat!==this.config.ownerChat && c.chat!==this.config.noticeChat && !c.after.private && !c.after.aiName);
+        // Setup asks what the AI is called in every chat with other people where an agent can speak; a rule saved without it would show the general prefix there.
+        const unnamed=changes.find(c=>c.after && !c.before && c.chat!==this.config.ownerChat && c.chat!==this.config.noticeChat && !c.after.private && !c.after.aiName && speaks(c.after));
         insist(!unnamed,'AI_NAME_REQUIRED','Ask the user what the AI is called in '+(unnamed?.after.label||'this chat')+' and save it as aiName');
         const risk=changes.filter(c=>c.after && c.chat!==this.config.ownerChat && !c.after.private).map(c=>{
           const t=c.after.target,name=c.after.label||'This chat',level=ACCESS[t.permissions?.sandbox||t.permissions?.permissionMode];
@@ -984,6 +992,7 @@ class Engine {
     return { ok: true, draftId: id, held: true, asking: where };
   }
   async control(m) {
+    if (isOwner(m,this.config) && (m.quotedId || m.quotedOwn) && agentTags(m).length) return null;
     const timer = await this.timerControl(m);
     if (timer) return timer;
     const group = await this.groupControl(m);
@@ -1180,32 +1189,53 @@ class Engine {
     const list=await agents.roster(this.agentHosts(),this.config.host,this.agentExecute,this.ask?.script,{agentAsleepHours:this.config.agentAsleepHours,now:this.now(),recent});
     this.agentCache={at:this.now(),list};return list;
   }
-  // The chat trigger calls its target and tags also call their agents, once per agent. Configured names
-  // keep the rule's access checks; only the user may call arbitrary roster names. Swipes and commands win.
+  // Tags add their agents once each to the routes selected by the chat rule. Configured names
+  // keep the rule's access checks; only the user may call arbitrary roster names. Commands win.
   async addressed(m, decision, trustedRelay) {
     // With two numbers in one chat, both engines see the message; only the main number's engine answers @name.
     if((this.config.account || 'main')!=='main' && !trustedRelay)return null;
     if(!isOwner(m,this.config))return null;
     const callTags=['none','deliver'].includes(decision.kind) && decision.trigger!=='swipe-reply';
     const rule=this.rules().rules.find(r=>r.chat===m.chat);
-    let unknownTags=[],unknownTagReasons=[];
+    let unknownTags=[],unknownTagNotices=[];
     let targets=trustedRelay && Array.isArray(m.ownerAddresses) && m.ownerAddresses.every(targetOK) ? m.ownerAddresses : trustedRelay && targetOK(m.ownerAddress) ? [m.ownerAddress] : null;
     if(!targets){
-      const words=agents.tags(m.text);
+      const words=agentTags(m);
       if(!words.length)return null;
       const {agents:roster}=await this.agentList();
-      targets=callTags?[...new Set(words.map(word=>agents.resolve(roster,word)).filter(Boolean))].map(a=>({kind:'live',agent:a.agent,host:a.host,id:a.sessionId,name:a.name})):[];
-      // Saved names and wake words already have routes; unmatched tags must be visible to the user.
-      const known=new Set([...words.filter(word=>agents.resolve(roster,word)),...Object.keys(rule?.named || {}).map(n=>n.toLowerCase()),
-        ...(rule?.triggers?.keywords || []).flatMap(agents.tags)]);
-      unknownTags=[...new Set(words.filter(w=>!known.has(w)))];
-      unknownTagReasons=unknownTags.map(word=>agents.resolveReason(roster,word)).filter(Boolean);
+      const liveTarget=a=>({kind:'live',agent:a.agent,host:a.host,id:a.sessionId,name:a.name});
+      const names=[...roster.map(a=>({name:a.handle,target:liveTarget(a),callable:agents.resolve(roster,a.handle)===a})),
+        ...Object.entries(rule?.named || {}).map(([name,target])=>({name:name.toLowerCase(),target,callable:true})),
+        ...(rule?.triggers?.keywords || []).flatMap(keyword=>agents.tags(keyword).map(name=>({name,target:rule.target,callable:true})))];
+      targets=[];
+      for(const word of new Set(words)){
+        const exact=names.filter(n=>n.name===word),resolved=agents.resolve(roster,word);
+        const reason=agents.resolveReason(roster,word);
+        // Exact configured and roster names win together; only then try a whole path segment.
+        const candidates=exact.length?exact:resolved?[{name:word,target:liveTarget(resolved),callable:true}]:reason?[]:names.filter(n=>n.name.startsWith(word+'/'));
+        const distinct=candidates.filter((n,i)=>candidates.findIndex(other=>sameTarget(other.target,n.target))===i);
+        // Existing exact routes can intentionally call more than one configured/roster agent.
+        if(exact.some(n=>n.callable)){
+          if(callTags && resolved)targets.push(liveTarget(resolved));
+          continue;
+        }
+        if(!exact.length && distinct.length===1 && candidates.some(n=>n.callable)){
+          if(callTags)targets.push(distinct[0].target);
+          continue;
+        }
+        unknownTags.push(word);
+        const nearby=candidates.length?candidates:names.filter(n=>n.name.split('/')[0]===word.split('/')[0] || n.name.startsWith(word) || word.startsWith(n.name));
+        const allNames=[...new Set(nearby.map(n=>n.name))],listed=allNames.slice(0,8).map(name=>'@'+name).join(', ')+(allNames.length>8?', …':'');
+        unknownTagNotices.push(distinct.length>1
+          ? '@'+word+' matches several agents: '+listed+'. Tag one of them.'
+          : '@'+word+': No agent has that name.'+(listed?' Closest names: '+listed+'. Tag one of them.':'')+(reason?' '+reason:''));
+      }
       m.ownerAddresses=targets;
     }
-    if(!callTags || !targets.length)return unknownTags.length?{...decision,unknownTags,unknownTagReasons}:null;
-    if(decision.kind==='deliver' && decision.trigger!=='owner-context')return {...decision,unknownTags,unknownTagReasons,targets:[...(decision.targets || [decision.target]),...targets]};
+    if(!callTags || !targets.length)return unknownTags.length?{...decision,unknownTags,unknownTagNotices}:null;
+    if(decision.kind==='deliver' && decision.trigger!=='owner-context')return {...decision,unknownTags,unknownTagNotices,targets:[...(decision.targets || [decision.target]),...targets]};
     const target=targets[0];
-    return {kind:'deliver',target,targets,unknownTags,unknownTagReasons,rule,host:target.host,trigger:'@'+(target.name || target.id),own:true,mode:rule?.answerMode || 'answer',style:rule?.style || 'stamped'};
+    return {kind:'deliver',target,targets,unknownTags,unknownTagNotices,rule,host:target.host,trigger:'@'+(target.name || target.id),own:true,mode:rule?.answerMode || 'answer',style:rule?.style || 'stamped'};
   }
   // The user sees that an agent picked up their message. From another number, read ticks show it. When the user
   // and the agent share one account, their own messages can never show read ticks, so the message gets a ✅ instead.
@@ -1435,7 +1465,7 @@ class Engine {
     const chat=this.canonical(m.chat,m.chatAliases);
     return !this.rules().rules.some(r=>r.chat===chat) && !this.state.sent[m.quotedId];
   }
-  async receive(m, trustedRelay = false, replay = false, noticeReply = false) {
+  async receive(m, trustedRelay = false, replay = false, noticeReply = false, accepted) {
     if (!m?.id || !m.chat) return {ok:true,ignored:'non-content'};
     m.receivedAt ??= this.now();
     if (!m.unreadable && !String(m.text || '').trim() && !m.media) {
@@ -1452,7 +1482,7 @@ class Engine {
     try{
       // Active intake is durable disk work, not a held-failure capacity charge.
       require('./intake.cjs').retain(this.intakeDirectory,saved,trustedRelay,noticeReply);
-      const result=await this.inputContext.run(inputKey,()=>this.receiveInput(m,trustedRelay,replay,noticeReply));retained=!(result.duplicate&&result.status==='dispatching');return result;
+      const result=await this.inputContext.run(inputKey,()=>this.receiveInput(m,trustedRelay,replay,noticeReply,accepted));retained=!(result.duplicate&&result.status==='dispatching');return result;
     }catch(e){
       if(!e.held && !inputRefusal(e) && !Object.values(this.state.deliveries).some(d=>d.inputKey===inputKey && d.prompt) && !Object.values(this.state.sent).some(s=>s.inputKey===inputKey)){
         e.notDelivered=true;for(const d of Object.values(this.state.deliveries))if(d.inputKey===inputKey && !d.prompt)d.status='discarded';
@@ -1468,7 +1498,7 @@ class Engine {
   isEcho(m) {
     return this.state.sent[m.id] || m.fromMe && (messageIds.ours(m.id) || /^D3D0[A-F0-9]{28}A?$/.test(m.id) || parseStamp(m.text) || m.text?.startsWith(this.config.aiPrefix) || m.text?.startsWith(this.config.agentTag || '[agent]'));
   }
-  async receiveInput(m, trustedRelay = false, replay = false, noticeReply = false) {
+  async receiveInput(m, trustedRelay = false, replay = false, noticeReply = false, accepted) {
     // Only the in-process WhatsApp adapter and verified peer envelopes call this.
     if (!m?.id || !m.chat || (!m.unreadable && !String(m.text || '').trim() && !m.media)) return { ok: true, ignored: 'non-content' };
     m.chat = this.canonical(m.chat, m.chatAliases);
@@ -1525,20 +1555,28 @@ class Engine {
       if(trustedRelay && calls.some(call=>call.host===this.config.host))calls=calls.filter(call=>call.host===this.config.host);
       const forwarded = new Set(), results = [], errors = [];
       calls=calls.filter(call=>{if(!call.host || call.host===this.config.host)return true;if(forwarded.has(call.host))return false;forwarded.add(call.host);return true;});
-      if(calls.length===1 && !decision.unknownTags?.length)return await this.routeInput(m,calls[0],key,replay);
-      const operations=calls.map(call=>this.routeInput(m,call,key,replay));
-      if(decision.unknownTags?.length)operations.push(this.post(m.chat===this.config.ownerChat?m.chat:this.noticeChat(m.chat),this.config.aiPrefix+'Unknown agent tag: '+decision.unknownTags.map(t=>'@'+t).join(', ')+'. Use /list to find an agent.'+(decision.unknownTagReasons?.length?' '+decision.unknownTagReasons.join(' '):'')).then(()=>null));
+      if(calls.length===1 && !decision.unknownTags?.length)return await this.routeInput(m,calls[0],key,replay,accepted);
+      const pending=[];
+      const operations=calls.map(call=>accepted?new Promise((resolve,reject)=>{
+        const work=this.routeInput(m,call,key,replay,resolve);pending.push(work);work.then(resolve,reject);
+      }):this.routeInput(m,call,key,replay));
+      if(decision.unknownTags?.length)operations.push(this.post(m.chat===this.config.ownerChat?m.chat:this.noticeChat(m.chat),this.config.aiPrefix+decision.unknownTagNotices.join('\n')).then(()=>null));
       const outcomes=await Promise.allSettled(operations);
       for(const outcome of outcomes)if(outcome.status==='fulfilled'){if(outcome.value)results.push(outcome.value);}else errors.push(outcome.reason);
       if(errors.length)throw errors[0];
       const result=results.find(r=>!r.ignored) || results[0];
+      const receipt=results.length>1?{...result,deliveryIds:results.flatMap(r=>r.deliveryIds || (r.deliveryId?[r.deliveryId]:[]))}:result;
+      // All local calls must be retained before this envelope transfers responsibility.
+      accepted?.(receipt);
+      const completed=await Promise.allSettled(pending),failed=completed.find(outcome=>outcome.status==='rejected');
+      if(failed)throw failed.reason;
       this.state.inbound[key].status=result.ignored?'ignored':result.status==='forwarded'?'forwarded':'accepted';this.save();
-      return results.length>1?{...result,deliveryIds:results.flatMap(r=>r.deliveryIds || (r.deliveryId?[r.deliveryId]:[]))}:result;
+      return receipt;
     } catch(e) {
       this.state.inbound[key].status='failed';this.state.inbound[key].error={code:e.code || 'DELIVERY_FAILED',message:e.message};this.save();throw e;
     }
   }
-  async routeInput(m, decision, key, replay) {
+  async routeInput(m, decision, key, replay, accepted) {
     const sent = this.state.sent[m.quotedId];
     try {
       if (decision.host && decision.host !== this.config.host) {
@@ -1563,7 +1601,7 @@ class Engine {
         return { ok: true, ignored: 'foreign-host' };
       }
       if (decision.kind === 'none') {
-        if (decision.own && decision.reason === 'no-match' && (this.state.sent[m.quotedId] || m.quotedOwn) && m.quotedText?.trimStart().startsWith(String.fromCharCode(96)) && this.now() - (this.state.hints.last || 0) > 60000) {
+        if (decision.own && decision.reason === 'no-match' && !decision.unknownTags?.length && (this.state.sent[m.quotedId] || m.quotedOwn) && m.quotedText?.trimStart().startsWith(String.fromCharCode(96)) && this.now() - (this.state.hints.last || 0) > 60000) {
           this.state.hints.last = this.now(); this.save();
           // Only this engine's own frames earn a hint. A chat holding just the user gets it in place.
           const here=this.rules().rules.find(r=>r.chat===m.chat)?.private;
@@ -1612,25 +1650,33 @@ class Engine {
           mediaNote = '\n[' + m.media.kind + ' attached: ' + file + '. ' + (['voice note','audio'].includes(m.media.kind) ? 'Transcribe locally before interpreting this message.' : 'Open the file to inspect it.') + ']';
         } catch (e) {const error=new Refusal('MEDIA_INTAKE_FAILED',m.media.kind+' could not be downloaded: '+e.message);error.notDelivered=true;throw error;}
       }
+      const hit = sent?.chat === m.chat ? sent : null;
+      const text = command?.type === 'instruction' ? 'Arguments: '+decision.args : m.text;
+      const content=info=>{
+        const quote=quotedBlock({hit,quotedText:m.quotedText,quotedType:m.quotedType,fromAgent:m.quotedOwn,inContext:hit?info.quoteInContext:false});
+        return String(text || '').slice(0,20000)+(quote?'\n'+quote:'')+mediaNote;
+      };
+      d.messageKey=m.key;
+      d.content={sender:m.senderLabel,body:content({}),marker:randomUUID().replaceAll('-','')};
+      const context=this.failureContext.getStore();
+      if(accepted){
+        // Retain the full quote until inspection can prove it is already visible.
+        d.prompt=this.deliveryPrompt(d);this.save();
+        if(context){write(context.file,{kind:'delivery',id:d.id,delivery:d,inputKey:d.inputKey});context.deliveryId=d.id;d.failureId=context.id;this.save();}
+        accepted({ok:true,status:'accepted',deliveryId:d.id});
+      }
       let info = {};
       if(command?.type !== 'script') d.target = await this.currentAgent(d.target, info);
-      const hit = sent?.chat === m.chat ? sent : null;
       const body = quoteBody({hit, quotedText:m.quotedText});
       const probe = hit && body.complete && sameTarget(hit.target,d.target) ? {messageId:hit.id, ...(hit.deliveryId?{deliveryId:hit.deliveryId}:{}), text:body.text} : undefined;
       // Every delivery checks compaction; only a complete quote requests a context scan.
       if (command?.type !== 'script' && this.ask.inspect) try { info = await this.pool.run(() => this.ask.inspect(d.target, probe, this.briefingAnchor(d.target))); } catch { /* Unknown history needs the full quote and briefing. */ }
       if(command?.type !== 'script') d.target = await this.currentAgent(d.target, info);
-      const quote = quotedBlock({ hit, quotedText: m.quotedText, quotedType: m.quotedType, fromAgent: m.quotedOwn,
-        inContext: hit ? info.quoteInContext : false });
-      const text = command?.type === 'instruction' ? 'Arguments: '+decision.args : m.text;
-      d.messageKey=m.key;
-      d.content={sender:m.senderLabel,body:String(text || '').slice(0,20000)+(quote ? '\n'+quote : '')+mediaNote,
-        marker:randomUUID().replaceAll('-','')};
+      d.content.body=content(info);
       // Continuity from quote inspection is consumed at dispatch; retained deliveries inspect again.
       (this.deliveryContinuity ||= new WeakMap()).set(d,info);
       d.prompt=this.deliveryPrompt(d);
       this.save();
-      const context=this.failureContext.getStore();
       if(context){write(context.file,{kind:'delivery',id:d.id,delivery:d,inputKey:d.inputKey});context.deliveryId=d.id;d.failureId=context.id;this.save();}
       if (command?.type === 'script') {
         await this.scriptDelivery(d);
@@ -1848,9 +1894,12 @@ class Engine {
       const result=await this.post(this.noticeChat(d.chat),this.config.aiPrefix+'Private answer from '+this.label(d.chat)+':\n'+message,null,media,d.target,{kind:'owner-only-chat',body:message,deliveryId:d.id});d.responseReceipt=result;this.save();return result;
     }
     if (d.revisingDraftId) return this.request({ cmd: 'draft-revise', draftId: d.revisingDraftId, message, media });
-    const confirmWords = this.confirmWords(d.chat, message, header);
+    // Words a schedule listed were approved with its rule; any other output still waits for the user's "send this?".
+    const listed = d.schedule && d.command?.words?.some(w => w.trim() === String(message || '').trim());
+    const confirmWords = !listed && this.confirmWords(d.chat, message, header);
     if (d.chat!==this.config.ownerChat && (d.mode==='draft' || d.rule?.answerMode==='draft' || confirmWords)) return this.hold({ ...d, deliveryId: d.id, header, confirmWords }, message, media);
-    const result = await this.post(d.chat, formatted, d.replyTo, media, d.target,
+    // A script's output is not an agent's words, so a swipe-reply to it reaches no agent.
+    const result = await this.post(d.chat, formatted, d.replyTo, media, d.command?.type === 'script' ? null : d.target,
       { kind: d.own ? 'owner-request' : 'confirmed-answer-rule', revision: digest(d.rule), deliveryId:d.id, body:message });
     d.responseReceipt = result; this.save(); return result;
   }

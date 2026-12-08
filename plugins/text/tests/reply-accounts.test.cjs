@@ -3,6 +3,7 @@ const {test}=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),net=require('node:net');
 const {promisify}=require('node:util'),{execFile}=require('node:child_process');
 const {Engine}=require('../engine/lib/engine.cjs'),{write}=require('../engine/lib/store.cjs');
+const {inputCompletion}=require('./helpers/engine-fixtures.cjs');
 async function fixture(t,{distinct=false,agent='claude',mode='answer',linked=false}={}){
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'reply-accounts-')),engines={},options={},prompts=[],sends=[],servers=[];
   t.after(async()=>{await Promise.all(servers.map(s=>new Promise(r=>s.close(r))));fs.rmSync(root,{recursive:true,force:true});});
@@ -203,8 +204,10 @@ for(const agent of ['claude','codex'])test(`${agent}: signed inbound and retaine
     forward:async(_host,req)=>f.engines.main.request(req)};
   write(options.rulesFile,{version:1,rules:[{chat:'room@g.us',target:a,answerMode:'answer',triggers:{every:true}}]});
   let linked=new Engine(options);f.engines.main.forward=async(_host,req)=>linked.request(req);
+  const complete=inputCompletion(linked);
   for(const retained of [false,true]){
     const {deliveryId}=await f.engines.main.relay('link','inbound',{id:'linked-'+retained,chat:'room@g.us',senders:['owner@lid'],text:'hello'});
+    await complete();
     if(retained){delete linked.state.deliveries[deliveryId].assignment;linked.save();linked=new Engine(options);}
     const before=JSON.stringify(linked.state),cmd='respond-none';
     await assert.rejects(linked.request({cmd,deliveryId,reason:'The old route cannot close.',receipt:{[agent==='claude'?'sessionId':'threadId']:a.id}}),{code:'NOT_YOUR_DELIVERY'});

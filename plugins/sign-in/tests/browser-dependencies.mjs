@@ -1,4 +1,5 @@
 // Shared test-only dependency discovery. No installed sign-in runtime or browser profile is read.
+import { realpathSync } from 'node:fs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -50,7 +51,7 @@ export function discoverOpencli(root,override){
 }
 
 // Career's pytest fixture uses the same resolver, with its own temporary install home.
-if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
+if(process.argv[1]&&realpathSync(path.resolve(process.argv[1]))===realpathSync(fileURLToPath(import.meta.url))){
   const [root,chromeVariable,opencliVariable]=process.argv.slice(2);
   if(!root||!chromeVariable||!opencliVariable)throw Error('Expected a disposable install directory and two override variable names');
   const browser=discoverChrome(process.env[chromeVariable]);

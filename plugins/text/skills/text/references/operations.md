@@ -103,12 +103,15 @@ the notice stays durable and retries with its original message ID. It never fall
 back to the user's number. Both account engines must run on the same machine for
 this route. On-screen approval and one-number sending keep their existing paths.
 
-Tags call agents in addition to the chat's own trigger: `@ai @helper` calls the rule
-target and helper, once each. Swipe-replies, commands and /help keep precedence.
+In chats that wake an agent on every message, tags call only the tagged agents.
+The chat target receives the message only when tagged by name or a configured keyword
+such as `@ai`; untagged messages keep waking it. In keyword-only chats, `@ai @helper`
+calls the rule target and helper, once each. Swipe-replies, commands and /help keep precedence.
 Arbitrary roster names remain available only to the user; configured names follow the chat's allow
 list. Each delivery keeps the saved answer mode and permissions.
 Unmatched tags from the user produce a short note naming the tag, while matched agents still
-receive the message. Notes stay in the user's own chat or private group; shared chats
+receive the message. If no tag matches, nobody receives it; the chat target is not
+a fallback. Notes stay in the user's own chat or private group; shared chats
 send them to `noticeChat` (else `ownerChat`). Configured names and wake words are known tags.
 
 Approval windows check lock and two-minute idle on macOS. Linux with a display uses
@@ -335,12 +338,20 @@ must be chosen for that agent rather than inferred from inbound text. Changing a
 refuses until they are applied to that agent or a new homeKey is chosen through a
 confirmed rule change; the old powers are never silently reused. Home IDs are
 saved after readiness/completion or an actual response, not just process creation.
-Claude UUIDs follow moved/forked sessions. Swipe-replies include the complete quoted
-body and saved attachment path unless the receiving agent's current conversation proves
+Claude UUIDs follow moved/forked sessions. The user's swipe-reply with agent tags
+reaches only those tagged agents; tag the replied-to agent too to include it.
+For example, swipe-reply to plan47's message with `@plan29 what do you think?`:
+only plan29 receives it, with plan47's message attached as quoted context. If no tag
+matches, nobody receives it and the user gets the unmatched-tag notice. An untagged
+swipe reaches only the replied-to agent; swipe controls (`send`, `confirm`, `discard`,
+`renew`, `resend`, `allow`, `ask`, `deny`) and `/rename` keep their usual behavior.
+Other people's swipe-replies keep their existing routing and access checks.
+Swipe-replies include the complete quoted body and saved attachment path unless
+the receiving agent's current conversation proves
 the complete message is already visible. Missing, ambiguous, unreadable or over-budget
 history includes the quote. If a legacy record lacks the full message, the delivery asks
 for it; obtain the missing text before relying on it. Quotes are never shortened to
-snippets, and reply-to routing stays the same for both harnesses.
+snippets. These routing and context rules apply to both harnesses.
 
 Codex uses `/ask --mid-turn --exact` for full thread UUIDs. Active turns are steered
 without interrupting; idle turns start normally. A typed turn-ended rejection allows
@@ -386,6 +397,41 @@ than deleting the input. State files are not a security boundary against a local
 
 # Setup and service plans
 
+Setup = onboarding's second-number question, QR scan(s), check (agent texts you
+from the second number or in Message yourself; you reply once).
+
+When run standalone, ask:
+
+"Do you have a second WhatsApp number your agents can use to message you?"
+
+- Yes: "You'll scan two QR codes to link your own number and the second number. Your agents will message you from the second number, with notifications."
+- No: "You'll scan one QR code to link your own number. Your agents will message you inside your account, with their names but no notifications."
+
+Use onboarding's saved answer rather than asking again. No notice group, no name
+or documents question in setup; notices stay in the chat where they happened,
+else your chat (`ownerChat`). Keep existing users' saved `noticeChat` working unchanged.
+Optional anytime: personal agent, commands on any chat, notice group, chat rules, machines.
+
+## Tour
+
+1. reply to my message (+ any file; GIF answer)
+2. @name, offer to add /list here
+3. "Swipe-reply to my message with `/rename <a name you like>`" (teaches swipe-reply and /rename; works for any agent)
+4. "/text me when this is done"
+5. offer /usage here (one sign-in per account; no = skip)
+
+Recap: in this chat /list and /usage if added; `/rename <name>` in a swipe-reply renames that agent; @name in any chat; swipe-reply and attach any file anywhere.
+
+Menu:
+
+1. personal agent (group for you and me or another agent; tell it whatever it should know, like where your documents are or what you're working on; never ask to drag files in; then prepare, email, remind)
+2. project group
+3. assistant for a friend/family
+4. reminders group (Google or Apple calendar)
+5. your own command e.g. /battery
+
+## Configuration
+
 A minimal valid `config.json` for one machine is:
 
 ~~~json
@@ -421,10 +467,15 @@ abandoned empty lock directory. Separately, config `machines` names the chosen
 `linkedVia` home and its `proxyReceivers`. Input enters at the home that owns the
 WhatsApp link, which delivers locally or forwards to its proxy receivers. The
 receiver's inbound check accepts only its configured home; discovery grants no
-reverse inbound authority. Adding a host to the shared inventory never adds it
+reverse inbound authority. A receiver acknowledges forwarded input once its message
+and attachment are durably retained, then continues inspection and agent hand-off;
+it holds and reports any later delivery failure itself. The 30-second peer timeout
+covers transfer and saving; outbound publish and reply relays still wait for
+WhatsApp's send acceptance.
+Adding a host to the shared inventory never adds it
 to WhatsApp discovery, rule replication or
 relay trust. `ownerChat` is the user's DM, and `owners` lists the
-user's resolved identities. `noticeChat`, a private group, receives the engine's notices, drafts and approvals instead of `ownerChat`. The agent that answers `noticeChat` also hears of every held message, with its id and reason, and fixes it without being asked. A notice about one of the user's own private chats (`private:true`) stays in that chat; going to the user separately is for chats with other people. Linked machines take the same `noticeChat`; approvals typed there count like the user’s chat. `{"cmd":"group-create","subject":NAME}` makes a group that already contains the account the user reads (`ownerChat`); the sending account is the creator, so with two accounts the agent's number sends and the user's own number receives. `{"cmd":"group-add","chat":GROUP,"participant":OWNER_ID}` adds another of the user's own accounts, so two accounts can share one notice group; it refuses anyone else. `aiPrefix` labels plain messages, `devdroid — ` unless the user chooses other visible text. Optional `userChat` is
+user's resolved identities. Optional `noticeChat`, a private group, receives the engine's notices, drafts and approvals instead of `ownerChat`. The agent that answers `noticeChat` also hears of every held message, with its id and reason, and fixes it without being asked. A notice about one of the user's own private chats (`private:true`) stays in that chat; going to the user separately is for chats with other people. Linked machines take the same `noticeChat`; approvals typed there count like the user’s chat. `{"cmd":"group-create","subject":NAME}` makes a group that already contains the account the user reads (`ownerChat`); the sending account is the creator, so with two accounts the agent's number sends and the user's own number receives. `{"cmd":"group-add","chat":GROUP,"participant":OWNER_ID}` adds another of the user's own accounts, so two accounts can share one notice group; it refuses anyone else. `aiPrefix` labels plain messages, `devdroid — ` unless the user chooses other visible text. Optional `userChat` is
 the notification destination; `mode:"single"` and `agentTag` select one-number marking.
 `account` defaults to main. `linkedVia` and `proxyReceivers` select SSH delegation;
 `pairCodeVia` selects a linked sender for pairing-code notifications only to the user.
@@ -468,8 +519,7 @@ It waits for each stopped engine before replacing its code, then restarts and
 checks it. SIGTERM closes the receiver and drains outstanding work for up to
 15 seconds; remaining inputs stay journaled for recovery.
 
-Keep notices in the devdroid group by default; the user may choose a separate
-notice-only group as `noticeChat`. Project group creation leaves that choice alone.
+Optional anytime: notice group. Project group creation leaves a saved `noticeChat` alone.
 `group-create` proposes a name through the existing approval path before creating
 anything. The user can swipe-reply `confirm`, `confirm NAME` to change the name,
 or `direct` (also `discard`) to keep using their direct chat. At the screen, Change
@@ -542,6 +592,14 @@ resolves literal dependencies without executing user code, and stages dependency
 separately. Healthy dependency patches and custom service settings are preserved; macOS
 plists without ProcessType gain Interactive, and the matching installed job is reloaded.
 
+Successful installs prune only direct account-local directories named
+`runtime-backup-<digits>`, keeping the three newest numeric timestamps and always
+protecting the backup just created (so an unusual clock can leave four).
+Setup returns `pruned.count` and `pruned.bytes` (regular file bytes; links are not
+followed), plus any cleanup errors. Failed staging or service reloads do not prune.
+Core updates defer pruning until all health checks and update publication succeed;
+their separate rollback copies remain untouched. Each account is pruned separately.
+
 Installing the sole secondary account records its name as `othersAccount` in the
 main config on that machine. Installing main after secondary does the same. An
 explicit saved choice is preserved; with several secondary accounts and no choice,
@@ -574,7 +632,7 @@ use the send transport's longer default wait for these reads.
 
 `setup convert` imports an earlier configuration into this format.
 
-Offer /usage and /list during setup. They are ordinary script commands: the chat’s command settings choose where they run and who may invoke them. For example:
+Optional anytime: commands on any chat, including /list and /usage. They are ordinary script commands: the chat’s command settings choose where they run and who may invoke them. For example:
 
 ~~~json
 "commands": {
@@ -721,8 +779,7 @@ Account data follows declaration order. No login paths, labels, tokens or author
 codes appear in this JSON.
 
 The one shipped renderer, `grouped`, draws Claude and Codex headings and one slim card per
-account, with full email and plan. Accounts closest to any limit come first within their
-provider; unreadable accounts come last.
+account, with full email and plan. Fixed account order (order added), never re-sorted by usage.
 When slots share an email within one provider, their organization appears small beside
 the plan. If the name is unavailable, the card says organization unknown and gives its slot.
 The normal command prints just the image path for `image: "first-line"`, with **no caption

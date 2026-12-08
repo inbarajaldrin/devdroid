@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { realpathSync } from 'node:fs';
 import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
@@ -12,6 +13,7 @@ import { browserCDP, ensureExtension, extensionContext, devtoolsPipe, personWind
 import { binary, pins } from './settings.mjs';
 import { desktop as currentDesktop, raiseWindow, presentWindow, macRaise, WINDOW_CLASS } from './desktop.mjs';
 import {bridgeWork,lifecycleFile} from '../lib/bridge-lifecycle.mjs';
+import {assertExtensionMigration} from '../lib/legacy-control.mjs';
 import * as guard from '../lib/cookie-guard.mjs';
 import {startCDP,socketPath,recoverPrivateSocket,listenPrivate} from './private-cdp.mjs';
 
@@ -47,7 +49,7 @@ async function until(work, deadline = 30000) {
 // its own unfocused window behind theirs.
 // On KDE Plasma and GNOME a window class of their own lets the desktop keep login windows from taking focus.
 export function launchArgs(b, { ownClass = false } = {}) {
-  const headless = b.disposable || (b.headless ?? (process.platform==='linux'&&!process.env.DISPLAY&&!process.env.WAYLAND_DISPLAY));
+  const headless = !!b.disposable;
   return [`--user-data-dir=${b.profileDir}`,
     '--remote-debugging-pipe', '--enable-unsafe-extension-debugging',
     '--no-first-run', '--no-default-browser-check', '--host-resolver-rules=MAP localhost 127.0.0.1',
@@ -126,7 +128,8 @@ function layer() {
   };
 }
 export async function verifyBridge(b, dependencies = {}) {
-  const d = { pid: profilePid, execute: run, cdp: browserCDP, layer: layer(), ...dependencies };
+  const d = { root:HOME, pid: profilePid, execute: run, cdp: browserCDP, layer: layer(), ...dependencies };
+  assertExtensionMigration(b.profileDir,d.root);
   const pid = await d.pid(b.profileDir, d.execute, b.port);
   insist(pid, 'BRIDGE_NOT_RUNNING', 'The configured profile is not running; no browser was opened');
   const extension = fs.realpathSync(d.layer.extension);
@@ -145,6 +148,7 @@ export async function up(name, b, dependencies = {}) {
     probe: async port => {
       return browserCDP(port,async send=>(await send('Browser.getVersion')).product);
     }, ...dependencies };
+  assertExtensionMigration(b.profileDir,d.root);
   let pid = await d.pid(b.profileDir, d.execute, b.port);
   const launched = !pid;
   let pipe = null, carried = null, snap = null, logFrom = 0, startedAt = 0;
@@ -287,7 +291,7 @@ export function serve(accountsFile, endpoint = socketPath('control')) {
   listenPrivate(server,endpoint).then(()=>server.emit('private-ready')).catch(e=>server.emit('error',e));
   return server;
 }
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && realpathSync(path.resolve(process.argv[1]))===realpathSync(fileURLToPath(import.meta.url))) {
   const args = process.argv.slice(2);
   let file;
   if (args[0] === '--accounts') { args.shift(); file = args.shift(); }

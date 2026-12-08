@@ -1,5 +1,6 @@
 // Chrome's pipe has one reader. This process shares it through an owner-only Unix socket,
 // keeping request ids, attached sessions and replies separate for concurrent agent operations.
+import { realpathSync } from 'node:fs';
 import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
@@ -194,6 +195,6 @@ export async function serveCDP(endpoint,pid,start,out,extension) {
   process.once('SIGTERM',stop);process.once('SIGINT',stop);
   process.send?.({ready:true});
 }
-if(process.argv[2]==='serve'&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
+if(process.argv[2]==='serve'&&realpathSync(path.resolve(process.argv[1]))===realpathSync(fileURLToPath(import.meta.url))) {
   serveCDP(process.argv[3],Number(process.argv[4]),process.argv[5],process.argv[6],process.argv[7]).catch(e=>{console.error(e.message);process.exitCode=1;});
 }

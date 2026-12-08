@@ -6,6 +6,7 @@ const {Engine} = require('../engine/lib/engine.cjs');
 const {proxy} = require('../engine/lib/proxy.cjs');
 const {write} = require('../engine/lib/store.cjs');
 const {machines} = require('../engine/lib/machines.cjs');
+const {inputCompletion}=require('./helpers/engine-fixtures.cjs');
 
 const ids={home:'11111111-1111-4111-8111-111111111111',receiver:'22222222-2222-4222-8222-222222222222',replica:'33333333-3333-4333-8333-333333333333','move-only':'44444444-4444-4444-8444-444444444444'};
 function fixture(t) {
@@ -37,6 +38,7 @@ function fixture(t) {
 
 test('every agent advertised by either linked engine is delivered through the real signed intake',async t=>{
   const f=fixture(t);
+  const complete=inputCompletion(f.engines.receiver);
   for(const host of ['home','receiver']){
     const list=await f.engines[host].request({cmd:'agents'});
     assert.deepEqual(list.agents.map(a=>a.host).sort(),['home','receiver']);
@@ -44,6 +46,7 @@ test('every agent advertised by either linked engine is delivered through the re
       const before=f.deliveries.length;
       const result=await f.engines.home.receive({id:host+'-'+agent.host,chat:'owner@lid',senders:['owner@lid'],text:'@'+agent.handle+' status'});
       assert.equal(result.ok,true);
+      await complete();
       assert.equal(f.deliveries.length,before+1);
       assert.equal(f.deliveries.at(-1).host,agent.host);
       assert.equal(f.deliveries.at(-1).target.id,agent.sessionId);
@@ -57,10 +60,10 @@ test('every agent advertised by either linked engine is delivered through the re
   assert.ok(JSON.parse(fs.readFileSync(path.join(f.root,'.devdroid/machines.json'))).hosts.includes('move-only'));
 });
 
-test('replication-only and registry-only tags get the existing unknown-agent note without contact',async t=>{
+test('replication-only and registry-only tags get an unmatched-agent notice without contact',async t=>{
   const f=fixture(t);
   await f.engines.home.receive({id:'unknown',chat:'owner@lid',senders:['owner@lid'],text:'@replica-worker @move-only-worker status'});
-  assert.ok(f.posts.some(p=>p.text.includes('Unknown agent tag: @replica-worker, @move-only-worker')));
+  assert.ok(f.posts.some(p=>p.text==='AI: @replica-worker: No agent has that name.\n@move-only-worker: No agent has that name.'));
   assert.equal(f.deliveries.length,0);
   assert.ok(!f.probes.includes('replica')&&!f.probes.includes('move-only'));
   assert.ok(f.contacts.every(c=>['home','receiver'].includes(c.host)));

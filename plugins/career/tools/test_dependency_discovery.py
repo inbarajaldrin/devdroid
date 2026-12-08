@@ -50,7 +50,7 @@ def test_installer_consumes_manifest_in_selected_host_and_stops_on_refusal(tmp_p
     monkeypatch.setattr(dependencies.shutil,'which',lambda name:'/synthetic/'+name)
     calls=[]
     installed=install(marketplace='local-test', host=host, runner=lambda argv:calls.append(argv))
-    assert len(installed)==3 and [c[3] for c in calls] == ['sign-in@local-test','session-tools@devdroid','docs@devdroid']
+    assert len(installed)==3 and [c[3] for c in calls] == ['sign-in@local-test','session-tools@devdroid','apple-docs@devdroid']
     assert all(c[:3]==[expected,'plugin','add' if expected=='codex' else 'install'] for c in calls)
     calls.clear()
     def refuse(argv):

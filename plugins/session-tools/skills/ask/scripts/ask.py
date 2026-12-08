@@ -43,6 +43,7 @@ from contextlib import redirect_stdout
 SKILL_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SKILL_DIR / "scripts"))
 from assignment import record as record_assignment
+from codex import subprocess_env as codex_subprocess_env
 from context_history import inspect_history
 from session_registry import read_machines, moved_destination, moved_id, RegistryError
 OUTCOME = {}
@@ -284,7 +285,9 @@ def one_per_session(rows):
 
 def native_self_identity():
     """The enclosing Claude session's NAME (the address peers message), from
-    CLAUDE_CODE_SESSION_ID + the roster. None outside a session."""
+    CLAUDE_CODE_SESSION_ID + the roster. None in Codex or outside a Claude session."""
+    if os.environ.get('CODEX_THREAD_ID'):
+        return None
     sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
     if not sid:
         return None
@@ -292,6 +295,26 @@ def native_self_identity():
         if row.get("sessionId") == sid:
             return row.get("name") or sid
     return None
+
+
+def sender_identity():
+    thread_id = os.environ.get('CODEX_THREAD_ID')
+    if thread_id:
+        from codex.turn_watch import saved_name
+        return saved_name(thread_id)
+    return native_self_identity()
+
+
+def notification_target(args):
+    if getattr(args, 'notify_target', None):
+        return json.loads(args.notify_target)
+    thread_id = os.environ.get('CODEX_THREAD_ID')
+    if thread_id:
+        from codex.turn_watch import saved_name
+        if not args.from_id or args.from_id in (thread_id, saved_name(thread_id)):
+            return {'session': thread_id, 'codex': True}
+    sender = args.from_id or (None if thread_id else os.environ.get('CLAUDE_CODE_SESSION_ID'))
+    return {'session': sender, 'codex': False} if sender else None
 
 
 def native_match(session_arg, host=None):
@@ -616,7 +639,8 @@ def native_relay_send(target, message, host=None, timeout=180):
         cmd = ["claude", "-p", "--model", RELAY_MODEL, "--allowedTools", "SendMessage,ListAgents",
                "--output-format", "stream-json", "--verbose"]
     try:
-        proc = subprocess.run(cmd, input=prompt, capture_output=True, text=True, timeout=timeout)
+        proc = subprocess.run(cmd, input=prompt, capture_output=True, text=True, timeout=timeout,
+                              env={k: v for k, v in os.environ.items() if k not in SESSION_MARKERS})
     except (subprocess.TimeoutExpired, OSError) as error:
         return False, f"relay failed to run: {error}"
     return relay_outcome(proc.returncode, proc.stdout or "", proc.stderr or "")
@@ -648,6 +672,12 @@ def relay_outcome(code, stdout, stderr):
 def native_envelope(text, sender_name):
     """Reply-routing header for native sends: the receiver sees the ephemeral
     relay as the socket-level sender, so the real sender rides in the body."""
+    thread_id = os.environ.get('CODEX_THREAD_ID')
+    if thread_id:
+        from codex.turn_watch import saved_name
+        if sender_name in (thread_id, saved_name(thread_id)):
+            return (f"[inter-agent message from '{sender_name}' — reply with /ask --codex "
+                    f"--session {thread_id} --exact]\n\n{text}")
     return (
         f"[inter-agent message from '{sender_name}' — reply with SendMessage "
         f"to that name, not to the relay that delivered this]\n\n{text}"
@@ -728,7 +758,7 @@ def ensure_codex_daemon() -> None:
           file=sys.stderr)
     try:
         subprocess.run(["codex", "app-server", "daemon", "start"], capture_output=True,
-                       text=True, timeout=90)
+                       text=True, timeout=90, env=codex_subprocess_env())
     except (OSError, subprocess.TimeoutExpired) as error:
         sys.exit(f"ERROR: could not start the Codex app-server daemon: {error}")
     for _ in range(30):
@@ -759,7 +789,8 @@ def run_codex_backend(args, body):
     for enabled, flag in ((args.list, "--list"), (args.start, "--start"), (args.steer, "--steer"), (args.auto, "--auto"),
                           (args.mid_turn, "--mid-turn"), (args.exact, "--exact"),
                           (args.queue, "--queue"), (getattr(args, "json", False), "--json"),
-                          (args.no_wait, "--no-wait"), (args.inspect, "--inspect"), (args.raw, "--raw")):
+                          (args.no_wait, "--no-wait"), (args.no_notify, '--no-notify'), (args.await_turn, '--await'),
+                          (args.inspect, "--inspect"), (args.raw, "--raw")):
         if enabled:
             cmd.append(flag)
     if args.find:
@@ -777,10 +808,14 @@ def run_codex_backend(args, body):
     for directory in args.add_dir:
         cmd.extend(("--add-dir", directory))
     cmd.extend(("--timeout", str(0 if args.timeout is None else args.timeout)))
-    # Where the Codex side should send callbacks: this Claude session's native name.
-    sender = args.from_id or (None if args.raw or args.list or args.find else native_self_identity())
+    # Display names sign input; callbacks keep the caller's harness and address.
+    sender = args.from_id or (None if args.raw or args.list or args.find else sender_identity())
     if sender:
         cmd.extend(("--from-session", sender))
+    if args.no_wait and not args.no_notify:
+        caller = notification_target(args)
+        if caller:
+            cmd.extend(('--notify-target', json.dumps(caller)))
     submitting()
     if args.outcome:
         # A helper crash must never resurrect a previous call's acceptance.
@@ -858,9 +893,16 @@ def remote_ask(args, body):
         else:
             forwarded.append(argv[i]); i += 1
     if not args.from_id and not (args.raw or args.list or args.find or args.whoami):
-        sender = native_self_identity() or os.environ.get("CODEX_THREAD_ID")
+        sender = sender_identity()
         if sender:
             forwarded.extend(("--from", sender))
+    if args.codex and args.no_wait and not args.no_notify and not args.notify_target:
+        caller = notification_target(args)
+        if caller:
+            caller['host'] = read_machines().get('localHost')
+            if not caller['host']:
+                sys.exit("ERROR: completion notices from another machine need localHost in the user's machine registry; use --no-notify for a silent send")
+            forwarded.extend(('--notify-target', json.dumps(caller)))
     command = "python3 -c " + shlex.quote(REMOTE_BOOTSTRAP)
     submitting()
     result = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", args.host,
@@ -910,7 +952,7 @@ def persistent_claude_worker(args, body):
         Path(args.metadata).write_text(json.dumps(record))
     # Launch carries no task input: failure before the inbox write proves non-delivery.
     outcome("not-delivered", "SESSION_START_FAILED", **record)
-    fresh = {k:v for k,v in os.environ.items() if k not in SESSION_MARKERS and k!="ASK_ASSIGNMENT_FILE"}
+    fresh = {k:v for k,v in os.environ.items() if k not in SESSION_MARKERS}
     try:
         launched = subprocess.run(cmd, cwd=str(folder), stdin=subprocess.DEVNULL,
                                   capture_output=True, text=True, timeout=REOPEN_SECONDS, env=fresh)
@@ -940,7 +982,7 @@ def persistent_claude_worker(args, body):
     if not opened:
         outcome("not-delivered", "INBOX_MISSING", **record)
         sys.exit(f"ERROR: Claude agent {sid} did not open its inbox in time")
-    sender = None if args.raw else args.from_id or native_self_identity() or os.environ.get("CODEX_THREAD_ID") or "an external process"
+    sender = None if args.raw else args.from_id or sender_identity() or "an external process"
     text = body if args.raw else native_envelope(body, sender)
     record_assignment("claude", sid)
     submitting()
@@ -981,7 +1023,7 @@ def claude_worker(args, body):
             request.seek(0)
             proc = subprocess.Popen([sys.executable, str(Path(__file__).with_name("observe_worker.py"))],
                                     stdin=request, stdout=subprocess.DEVNULL,
-                                    stderr=subprocess.DEVNULL, start_new_session=True, env={k:v for k,v in os.environ.items() if k!="ASK_ASSIGNMENT_FILE"})
+                                    stderr=subprocess.DEVNULL, start_new_session=True, env={k:v for k,v in os.environ.items() if k not in SESSION_MARKERS})
         import time
         deadline = time.monotonic() + 2
         while not Path(args.worker_receipt).exists():
@@ -1001,7 +1043,7 @@ def claude_worker(args, body):
         with tempfile.TemporaryFile(mode="w+") as prompt, open(args.output, "w") as out:
             prompt.write(body); prompt.seek(0)
             proc = subprocess.Popen(cmd, stdin=prompt, stdout=out, stderr=out,
-                                    cwd=args.cwd, start_new_session=True, env={k:v for k,v in os.environ.items() if k!="ASK_ASSIGNMENT_FILE"})
+                                    cwd=args.cwd, start_new_session=True, env={k:v for k,v in os.environ.items() if k not in SESSION_MARKERS})
         record = {"sessionId": sid, "pid": proc.pid, "status": "spawned"}
         outcome("started", "PROCESS_STARTED", **record)
         window = getattr(args, "startup_timeout", 0)
@@ -1026,7 +1068,7 @@ def claude_worker(args, body):
                 outcome("accepted", "SESSION_READY", **record)
     else:
         submitting()
-        result = subprocess.run(cmd, input=body, text=True, cwd=args.cwd, env={k:v for k,v in os.environ.items() if k!="ASK_ASSIGNMENT_FILE"})
+        result = subprocess.run(cmd, input=body, text=True, cwd=args.cwd, env={k:v for k,v in os.environ.items() if k not in SESSION_MARKERS})
         if result.returncode:
             sys.exit(f"ERROR: Claude worker exited {result.returncode}")
         record = {"sessionId": sid, "status": "completed"}
@@ -1085,7 +1127,7 @@ def _main():
     p.add_argument("--prompt-file", help="Read the message text from a UTF-8 file "
                                          "(use for long or quote-heavy messages)")
     p.add_argument("--whoami", action="store_true",
-                   help="Print this Claude session's name (the address peers message)")
+                   help="Print this agent's name (the address peers message)")
     p.add_argument("--list", action="store_true", help="List reachable sessions (or Codex threads)")
     p.add_argument("--json", action="store_true", help="With --codex --list, print the threads as JSON")
     p.add_argument("--host", default=None,
@@ -1098,6 +1140,9 @@ def _main():
                    help="Target your own session (implies --raw)")
     p.add_argument("--no-wait", action="store_true",
                    help="Accepted for compatibility; Claude delivery never waits. Passed to Codex.")
+    p.add_argument('--no-notify', action='store_true', help='Disable Codex completion notices')
+    p.add_argument('--notify-target', help=argparse.SUPPRESS)
+    p.add_argument('--await', dest='await_turn', action='store_true', help='With --codex --session, wait for the current turn without sending')
     p.add_argument("--timeout", type=int, default=None,
                    help="Seconds to wait: the Claude relay defaults to 180; a Codex turn defaults to 0, "
                         "waiting until it finishes")
@@ -1138,6 +1183,8 @@ def _main():
     p.add_argument("--permission-mode", choices=("default", "acceptEdits", "plan", "dontAsk", "bypassPermissions"), help="Permission mode for a newly started Claude worker")
     p.add_argument("--allowed-tools", action="append", default=[], help="Allowed tool for a newly started Claude worker; repeatable")
     args = p.parse_args()
+    if args.await_turn:
+        args.codex = True
     OUTCOME["file"] = args.outcome
     if args.name is not None:
         args.name = args.name.strip()
@@ -1212,10 +1259,9 @@ def _main():
         sys.exit("ERROR: --find is only for --codex; use --list to see Claude sessions")
 
     if args.whoami:
-        name = native_self_identity()
+        name = sender_identity()
         if not name:
-            sys.exit("ERROR: not inside a Claude Code session (CLAUDE_CODE_SESSION_ID unset "
-                     "or not in `claude agents --json`)")
+            sys.exit("ERROR: not inside a reachable Claude session or Codex thread")
         print(name)
         return
 
@@ -1332,14 +1378,14 @@ def _main():
                           **inspected_context(args, selected["sessionId"])}))
         return
 
-    self_name = native_self_identity()
+    self_name = sender_identity()
     if args.raw:
         text = body
     else:
         text = native_envelope(body, args.from_id or self_name or "an external process")
 
     if not args.host:
-        env_sock = os.environ.get("CLAUDE_CODE_MESSAGING_SOCKET")
+        env_sock = None if os.environ.get('CODEX_THREAD_ID') else os.environ.get("CLAUDE_CODE_MESSAGING_SOCKET")
         if env_sock and self_name and target == self_name and (not exact or args.session == os.environ.get("CLAUDE_CODE_SESSION_ID")):
             record_assignment("claude", selected["sessionId"])
             submitting()

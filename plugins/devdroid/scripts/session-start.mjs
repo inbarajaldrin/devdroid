@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs';
 import path from 'node:path';
 import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
@@ -16,7 +17,7 @@ export function savedNotice({env=process.env,installed=installedVersion(),config
   return `devdroid v${saved.result.latest} is available (you have v${installed}). Run ${command}`;
 }
 
-if(process.argv[1]&&fileURLToPath(import.meta.url)===path.resolve(process.argv[1])){
+if(process.argv[1]&&realpathSync(fileURLToPath(import.meta.url))===realpathSync(path.resolve(process.argv[1]))){
 try {
   const notice=savedNotice();
   if(notice)console.log(JSON.stringify({systemMessage:notice}));

@@ -20,11 +20,11 @@ test('crash singleton symlinks recover only same-host dead owners; live/foreign/
   fs.symlinkSync(os.hostname()+'-1',lock);await assert.rejects(recoverChromeLock(dir,{alive:()=>true}),{code:'PROFILE_LOCKED'});assert.ok(fs.lstatSync(lock));fs.unlinkSync(lock);
   fs.symlinkSync('another-host-99999999',lock);await assert.rejects(recoverChromeLock(dir,{alive:()=>false}),{code:'PROFILE_LOCKED'});assert.ok(fs.lstatSync(lock));
 });
-test('windows are never moved: show only restores, launch never places them off-screen; headless args are supported without a display',async()=>{
+test('windows are never moved: show only restores, launch never places them off-screen; disposable probes support headless mode',async()=>{
   const bounds=[];const cdp=async(port,work)=>work(async(method,p)=>method==='Target.getTargets'?{targetInfos:[{type:'page',targetId:'tab'}]}:method==='Browser.getWindowForTarget'?{windowId:1}:(bounds.push(p.bounds),{}));
   await show(1,cdp);assert.deepEqual(bounds,[{windowState:'normal'}]);
   const legacy=launchArgs({profileDir:'/tmp/demo',port:19340,offscreen:true});assert.ok(!legacy.some(v=>v.startsWith('--window-position')||v.startsWith('--window-size')),'an old offscreen record opens on screen');
-  const args=launchArgs({profileDir:'/tmp/demo',port:19340,headless:true},'/extension');assert.ok(args.includes('--headless=new'));assert.ok(!args.some(a=>a.startsWith('--remote-debugging-port')||a.startsWith('--remote-debugging-address')));
+  const args=launchArgs({profileDir:'/tmp/demo',port:19340,disposable:true},'/extension');assert.ok(args.includes('--headless=new'));assert.ok(!args.some(a=>a.startsWith('--remote-debugging-port')||a.startsWith('--remote-debugging-address')));
   assert.ok(!args.some(v=>v.startsWith('--load-extension')),'Chrome 137+ ignores --load-extension');assert.ok(args.includes('--remote-debugging-pipe')&&args.includes('--enable-unsafe-extension-debugging'));
 });
 test('wake opens only a blank background window when empty, never taking focus',async()=>{

@@ -41,12 +41,30 @@ An already-running login with TCP debugging refuses adoption with
 legacy login or installation daemon is running. Use `bridge-down LOGIN`, then
 `runtime-stop`, then setup again. Shutdown requires positive process ownership;
 leased or unowned browsers must be finished or closed on their screen.
-For a stopped legacy profile, setup uses a temporary headless browser to retire
+For a stopped legacy profile, setup uses a temporary browser with a window to retire
 only sign-in's old extension and its cached worker. A rejecting proxy held for
 that browser's lifetime blocks network traffic, including loopback; Chrome's
 [proxy rules](https://chromium.googlesource.com/chromium/src/+/main/net/docs/proxy.md#implicit-bypass-rules)
 apply to HTTP and WebSocket traffic. Website storage stays in the profile and the
 cookie-loss guard protects saved sign-ins during this maintenance.
+Migration runs on a private copy of the closed profile and publishes it only
+after Chrome exits and the cookie-loss guard passes. Extension cleanup has a
+60-second command budget to allow cold key-store initialization. After the
+transport upgrade, setup retries pending copies up to twice in the same run,
+sharing two minutes across retries within the updater's ten-minute setup budget
+and reserving a minute for completion. If migration still cannot finish,
+setup and updates complete with `extensionMigrations` (`signInMigrations` in an
+update report): the login, failed step and retry instructions. The original
+profile stays unchanged, and controlled launch and verification refuse with
+`EXTENSION_MIGRATION_PENDING` so a cached legacy worker cannot run. Close that
+login's Chrome, unlock the desktop key store and make it available to Chrome,
+check Chrome's extension policy if uninstall was refused, then rerun setup.
+Setup retries pending copies even after the transport has been upgraded and
+clears the block only after successful migration. Do not reset the profile or
+sign out to resolve a migration failure.
+An update can retain a typed pending-login setup refusal only when a fresh
+doctor confirms the runtime is healthy and lists that same login as pending.
+Installation, transport and runtime health failures still fail the update.
 Private socket ownership records allow recovery after a crash only when the
 recorded process is dead, the socket inode still matches, and nothing answers
 there. Live or ambiguous endpoints refuse recovery.
@@ -67,7 +85,8 @@ Setup finds the installed Chrome (it never downloads one) and verifies
 downloads, pinned dependency integrity and runtime checksums before
 installation. An identical installed extension is reused; changed bytes
 refuse replacement. Runtime upgrades keep the previous runtime folder and preserve
-accounts and profiles. Setup never starts a browser or daemon. On KDE Plasma,
+accounts and profiles. Fresh setup starts no browser or daemon; extension
+migration opens only private profile copies. On KDE Plasma,
 setup offers one KWin window rule (in the approval window) so login windows never
 take focus; it keeps a copy of the rules file and changes nothing else. On GNOME,
 setup offers a small GNOME Shell extension (`devdroid-signin-focus@devdroid.org`,
@@ -581,3 +600,96 @@ with `runtime-check.mjs`.
 Local downloaders cannot read a login's cookies on macOS with Chrome 158 or newer: the profile's cookies are
 stored in a format (v11) that tools such as yt-dlp's `--cookies-from-browser` cannot decrypt. A sign-in login
 therefore cannot feed such a tool by its profile alone.
+
+### Saved sign-in protection and displays
+
+Linux setup records one machine-bound choice in `saved-sign-ins.json` under
+`SIGN_IN_HOME`. It reports the battery/chassis, the filesystem holding that
+folder, its block-device ancestry and directory encryption attributes, and the
+display-manager unit used to decide. The default is `--password-store=basic`.
+A laptop with an unencrypted disk asks once, with this wording:
+
+> Should your computer password protect your saved sign-ins?
+> This laptop's disk isn't encrypted, so someone who takes it could read its files without logging in.
+> - A. Yes: your saved sign-ins are locked with your computer password, so nobody can use them without it, even by reading the disk. After a restart, your agents can't use those websites until you log in on this computer's own login screen. Connecting from another computer, like over ssh, doesn't count.
+> - B. No: your agents can always use the websites you've signed in to, even right after a restart. But someone who takes this laptop could read your saved sign-ins straight off its disk and get into your accounts, without your password.
+
+A machine with no login screen asks nothing and says once:
+
+> This computer has no login screen, so your saved sign-ins are kept unlocked, in a folder only your account can open.
+
+Unknown laptop encryption or login-screen facts refuse with
+`PROTECTION_FACTS_UNKNOWN` (check `systemctl get-default` and the reported
+display-manager properties); missing machine setup refuses with
+`PROTECTION_SETUP_REQUIRED`. Setup reuses its recorded decision. Do not delete
+or edit the choice to get past a blocked login.
+
+A records an explicit unlocked backend (`gnome-libsecret`, `kwallet5` or
+`kwallet6`). Every persistent Chrome launch, including plain sign-in, carry and
+extension migration, uses that backend and the local graphical session's bus.
+An ssh/tty session does not count as a desktop login. `LINUX_SIGN_IN_REQUIRED`
+means log in on this computer's own login screen; `LINUX_KEYRING_LOCKED` means
+unlock its desktop key store. Neither switches to the fixed key. B uses the
+fixed key on every launch regardless of its caller's environment. macOS keeps
+using the login Keychain through its GUI session.
+
+A different or unproven keyring profile refuses with `SIGN_INS_PROTECTED`
+before Chrome opens it. Finish its active work, close any plain Chrome, and use `carry LOGIN` after logging in
+on this computer's own login screen and unlocking the previous desktop key
+store. Carry reads private copies, including separate copies for a mixed-key
+profile, and writes a private destination with the recorded machine choice.
+Every unexpired cookie must carry and reopen successfully before publication. The entire
+original remains at the returned `sourceBackup`; unregistered page storage is
+preserved. A failed conversion leaves the original unchanged and the login
+blocked. A profile marked with another computer’s keyring must instead be
+carried from that original computer with `carry LOGIN --to SSH_ALIAS`; a local
+carry refuses and cannot restamp it. A receiving login that is already blocked
+is replaced only after the incoming state reopens successfully in a private
+copy; its entire previous profile remains in `sourceBackup`. If the original
+keyring no longer exists, keep this protected profile intact and create a
+separately named login to sign in again. `CARRY_INCOMPLETE` also blocks
+publication when a source database cannot be serialized (for example, a stored
+WebCrypto key) or destination storage cannot be restored. The sending login
+and original receiving profile stay intact; continue using the source login,
+or create a separately named login and sign in there. Do not bypass the
+refusal or reset either profile. Then rerun `setup` to retry extension migration. No reset, sign-out or
+profile deletion is part of recovery.
+
+Persistent Chrome uses a usable local display when one exists, otherwise a
+private Xvfb with X authentication and TCP disabled. On Linux install `xvfb`
+and `xdpyinfo` (Debian/Ubuntu: package `x11-utils` supplies xdpyinfo).
+Sign-in owns the virtual server and reaps it after its last Chrome exits.
+A missing or unusable display refuses with `CHROME_NO_DISPLAY` before a task
+can partly fill a form. macOS launches include switches that keep Chrome drawing
+while hidden or the screen sleeps. Disposable probes retain headless mode,
+mock Keychain and the basic password store with the real OS HOME; they never
+adopt the persistent login's key store. Persistent launches currently refuse
+when a window cannot be provided; headless is reserved for disposable probes.
+
+`display LOGIN --site SITE` is a read-only diagnostic entrance on the browser
+holder. It opens nothing and confers no site grant or signed-in claim. Its
+success envelope is the usual `{ok:true,data:...}`:
+
+```json
+{
+  "account": "work",
+  "site": "portal",
+  "holdingMachine": "STABLE_MACHINE_ID",
+  "status": "display-diagnostic",
+  "contextId": "EXACT_VERIFIED_CONTEXT_ID",
+  "display": {"mode": "owned-virtual-display", "pid": 1234, "name": ":2"}
+}
+```
+
+`display.mode` is `real-display`, `owned-virtual-display`,
+`headless-fallback` or `no-display`. The first two require a launch receipt
+matching the configured profile's current PID/start identity and live browser
+context; a virtual display also requires its owned server to be alive. Linux
+checks display access on the holder. `headless-fallback` carries
+`display.code: "CHROME_HEADLESS_FALLBACK"`; `no-display` carries
+`display.code: "CHROME_NO_DISPLAY"` and a reason (`browser-not-running`,
+`launch-receipt-unavailable`, `owned-display-stopped`, or `display-unavailable`).
+A stopped browser has `contextId:null`. A caller with a browser-context proof
+must match `account`, `site`, `holdingMachine` and `contextId` before attaching
+the diagnostic. It must use the holder's receipt, never the client's DISPLAY.
+Unverified browser ownership remains a typed refusal, not a display receipt.

@@ -58,7 +58,7 @@ export function extensionRefusal(browser, why) {
 
 // work(send, on, {closed}): send(method, params, sessionId) answers one command; on(method, listener) hears events,
 // each with its params and the session it came from.
-export async function browserCDP(port, work, { timeout = 5000 } = {}) {
+export async function browserCDP(port, work, { timeout = 5000, deadline = Infinity } = {}) {
   const ws = net.connect(typeof port==='string'?port:socketPath(port));
   const pending = new Map(), listeners = new Map();
   let id = 0, markClosed;
@@ -82,11 +82,12 @@ export async function browserCDP(port, work, { timeout = 5000 } = {}) {
     };
     ws.on('data',chunk=>{input+=decoder.write(chunk);let at;while((at=input.indexOf('\n'))>=0){const line=input.slice(0,at);input=input.slice(at+1);receive(JSON.parse(line));}});
     return await work((method, params = {}, sessionId) => new Promise((resolve, reject) => {
+      if(Date.now()>=deadline){reject(new Error('CDP maintenance deadline exceeded'));return;}
       const requestId = ++id;
       const timer = setTimeout(() => {
         pending.delete(requestId);
         reject(new Error(`CDP ${method} timed out`));
-      }, timeout);
+      }, Math.min(timeout,deadline-Date.now()));
       pending.set(requestId, { resolve, reject, timer });
       ws.write(JSON.stringify({ id: requestId, method, params, ...(sessionId ? { sessionId } : {}) })+'\n');
     }), (method, listener) => { listeners.set(method, [...(listeners.get(method) || []), listener]); }, {closed});

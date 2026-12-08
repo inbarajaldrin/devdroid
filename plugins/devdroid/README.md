@@ -58,6 +58,11 @@ from their recorded directory. Managed installs can be refused by host policy.
 Disabled plugins stay disabled; Codex's add command re-enables its target, so
 the updater restores that plugin's disabled flag in its user config.
 
+An installed `docs` plugin becomes `apple-docs` on macOS, `windows-docs` on
+Windows, or both on Linux. The preview notes the migration. Replacements keep
+the original scope and disabled setting; `docs` is removed only after the
+replacements are verified.
+
 Text upgrades use `setup.cjs install --upgrade` once per account, retaining
 configuration, rules, live message state and credentials. Sign-in uses its
 `setup` upgrade, keeping login profiles. The updater quiesces owned runtimes,

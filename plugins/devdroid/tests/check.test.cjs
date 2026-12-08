@@ -57,6 +57,7 @@ test('session start shows the saved notice only for this installed version and s
   const save=(installed,update_available)=>fs.writeFileSync(path.join(cache,'update.json'),JSON.stringify({key:JSON.stringify([repo,'prerelease','',installed]),checkedAt:1,result:{installed,latest:'1.0.0',update_available}}));
   save('0.0.0-test.0',true);
   assert.equal(savedNotice({env,installed:'0.0.0-test.0',config,cache}),'devdroid v1.0.0 is available (you have v0.0.0-test.0). Run /devdroid:update');
+  assert.equal(savedNotice({env:{CODEX_THREAD_ID:'fixture'},installed:'0.0.0-test.0',config,cache}),'devdroid v1.0.0 is available (you have v0.0.0-test.0). Run $devdroid:update');
   assert.equal(savedNotice({env,installed:'1.0.0',config,cache}),null);
   save('0.0.0-test.0',false);assert.equal(savedNotice({env,installed:'0.0.0-test.0',config,cache}),null);
   save('0.0.0-test.0',true);assert.equal(savedNotice({env:{DEVDROID_NO_UPDATE_CHECK:'1'},installed:'0.0.0-test.0',config,cache}),null);

@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -23,7 +24,7 @@ export async function checkUpdate({installed=installedVersion(),repo,cache=locat
   } catch {return null;}
   finally {if(owned)try{fs.rmdirSync(lock);}catch{/* cache cleanup must stay silent */}}
 }
-if(process.argv[1]&&fileURLToPath(import.meta.url)===path.resolve(process.argv[1])){
+if(process.argv[1]&&realpathSync(fileURLToPath(import.meta.url))===realpathSync(path.resolve(process.argv[1]))){
   const result=await checkUpdate();
   if(process.argv.includes('--notice')&&result?.update_available){
     const command=process.env.PLUGIN_ROOT||process.env.CODEX_THREAD_ID?'$devdroid:update':'/devdroid:update';

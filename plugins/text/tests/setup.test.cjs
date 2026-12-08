@@ -287,3 +287,37 @@ test('initial rule installation resolves generated names before writing any save
   assert.equal(JSON.parse(fs.readFileSync(path.join(directory,'rules.json'))).rules[0].target.id,ids[0]);
   assert.equal(bundle.rules[0].target.id,'helper-1beef');
 });
+
+for(const account of ['main','second'])test(`${account} upgrade prunes numeric backup folders by name and reports reclaimed bytes`,async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'text-backups-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const directory=account==='main'?root:path.join(root,'accounts',account),dependency=path.join(root,'ask.py');fs.writeFileSync(dependency,'# fixture');
+  const options={directory,config:{...config,account},bundle:{version:1,rules:[]},env:{ASK_SCRIPT:dependency},platform:'linux',execute:async()=>({})};
+  await install(options);
+  for(const n of ['9','10','20','30','40']){const dir=path.join(directory,'runtime-backup-'+n);fs.mkdirSync(dir);fs.writeFileSync(path.join(dir,'data'),'abc');}
+  for(const n of ['runtime-backup-old','runtime-backup-12-extra','dependencies-backup-1'])fs.mkdirSync(path.join(directory,n));
+  fs.writeFileSync(path.join(directory,'runtime-backup-5'),'untouched file');
+  const outside=path.join(root,'outside');fs.mkdirSync(outside);fs.writeFileSync(path.join(outside,'data'),'safe');fs.symlinkSync(outside,path.join(directory,'runtime-backup-1'));
+  await assert.rejects(install({...options,upgrade:true,execute:async()=>{throw Error('npm failed');}}),/npm failed/);
+  assert.ok(fs.existsSync(path.join(directory,'runtime-backup-9')));
+  const result=await install({...options,upgrade:true});
+  assert.ok(fs.existsSync(result.backup));
+  assert.deepEqual(fs.readdirSync(directory,{withFileTypes:true}).filter(e=>e.isDirectory() && /^runtime-backup-[0-9]+$/.test(e.name)).map(e=>e.name).sort(),['runtime-backup-30','runtime-backup-40',path.basename(result.backup)].sort());
+  assert.deepEqual(result.pruned,{count:3,bytes:9});
+  for(const n of ['runtime-backup-old','runtime-backup-12-extra','dependencies-backup-1','runtime-backup-5','runtime-backup-1'])assert.ok(fs.lstatSync(path.join(directory,n)));
+  assert.equal(fs.readFileSync(path.join(outside,'data'),'utf8'),'safe');
+});
+
+test('deferred upgrade cleanup protects its new backup even outside the newest three',async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'text-deferred-prune-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const directory=path.join(root,'accounts/second'),dependency=path.join(root,'ask.py');fs.writeFileSync(dependency,'# fixture');
+  const options={directory,config:{...config,account:'second'},bundle:{version:1,rules:[]},env:{ASK_SCRIPT:dependency},platform:'linux',execute:async()=>({})};
+  await install(options);
+  const names=['1','2','99999999999999999997','99999999999999999998','99999999999999999999'].map(n=>'runtime-backup-'+n);
+  for(const name of names)fs.mkdirSync(path.join(directory,name));
+  const result=await install({...options,upgrade:true,env:{...options.env,TEXT_DEFER_BACKUP_PRUNE:'1'}});
+  assert.equal(result.pruned.deferred,true);
+  assert.ok(names.every(n=>fs.existsSync(path.join(directory,n))));
+  const {stdout}=await require('node:util').promisify(require('node:child_process').execFile)(process.execPath,[path.resolve(__dirname,'../scripts/setup.cjs'),'prune-backups','--directory',root,'--account','second','--keep-backup',result.backup]);
+  assert.deepEqual(JSON.parse(stdout).pruned,{count:2,bytes:0});
+  assert.deepEqual(fs.readdirSync(directory).filter(n=>/^runtime-backup-[0-9]+$/.test(n)).sort(),[...names.slice(2),path.basename(result.backup)].sort());
+});

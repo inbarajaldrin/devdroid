@@ -60,7 +60,8 @@ function parse(argv, env = process.env) {
   insist(cmd === 'agents' || positional.length <= (['send', 'unsend'].includes(cmd) ? 2 : ['find', 'members', 'resolve', 'respond'].includes(cmd) ? 1 : 0), 'EXTRA_ARGUMENT', 'Too many positional arguments');
   const account = flags['--account'] || env.TEXT_ACCOUNT || 'main'; accountDirectory('/unused', account);
   insist(!flags['--stdin'] || positional.length===0,'EXTRA_ARGUMENT','--stdin reads the entire response from standard input');
-  return { payload, via: flags['--via'], relay: flags['--relay'], account,stdin:!!flags['--stdin'], callerReceipt, caller: target && { target, name: identity(target, env) } };
+  // A caller known only by its id carries no name: the engine looks up its current one, so a bare "claude" never stands in for it.
+  return { payload, via: flags['--via'], relay: flags['--relay'], account,stdin:!!flags['--stdin'], callerReceipt, caller: target && { target, name: target.name || target.cwd ? identity(target, env) : undefined } };
 }
 async function main(argv = process.argv.slice(2)) {
   if (argv.length === 1 && argv[0] === '--help') { console.log('text send <chat> <message> | respond --stdin --delivery-id ID < answer.txt | find <name> | resolve <name> | members <chat> | ping | status | index | roster | rules-get | request < JSON\nPlace options after the command: --account NAME --via HOST --plain --confirmed --reply-to ID --as NAME --uuid ID --agent claude|codex --target-host HOST --header label|none --header-text TEXT\nMedia: --image PATH --video PATH --gif PATH --sticker PATH --file PATH --audio PATH [--ptt]\nrequest reads {"cmd":"operation",...}; operation-specific options are documented in references/operations.md.'); return; }
