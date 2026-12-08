@@ -389,12 +389,15 @@ class Workflow:
                 with locked(application_lock, blocking=False):
                     result = handlers[action](rec, **body)
             else:
+                asked = self.open_questions(rec['id'])
                 try:
                     result = handlers[action](rec, **body)
                 except Refused as error:
                     if error.code in ("HUMAN_SIGN_IN", "IDENTITY_OR_PAGE", "SENSITIVE_FIELD", "HUMAN_ACCOUNT", "FIELD_CONTRACT", "UPLOAD_REQUIRED", "UNTRUSTED_POSTING", "FORM_CHANGED", "READBACK_MISMATCH", "AMBIGUOUS_FIELDS", "WRONG_APPLICATION", "STEP_CONTRACT", "STEP_CONTROL", "SUBMIT_CONTROL", "SUBMISSION_UNCONFIRMED", "NAVIGATION_UNCERTAIN", "FORM_UNREADABLE", "DAEMON_CONFLICT", "BROWSER_RUNTIME", "OPENCLI_VERSION", "TAB_MISSING", "DEPENDENCY_MISSING", "DEPENDENCY_REFUSED", "DEPENDENCY_UNAVAILABLE", "DAEMON_STOPPED", "CLI_CONFLICT", "OPTION_MISMATCH", "UNSUPPORTED_DRAFT", "UPLOAD_RECEIPT", "ACCOUNT_REQUIRED", "MATERIAL_CHANGED", "FIELD_MEANING", "PAGE_SCRIPT", "FORM_ERRORS", "SUBMIT_OBSCURED", "SUBMIT_STORAGE", "SUBMIT_PREFLIGHT", "ALREADY_ATTEMPTED"):
                         self.stop_question(rec, error)
+                    self.announce_questions(rec, asked)
                     raise
+                self.announce_questions(rec, asked)
         if action in ("pick", "box", "approve-submit"):
             self.wake(action, pid)
         return result
@@ -2349,6 +2352,19 @@ class Workflow:
             target=q.get('applies_to') or {}
             if (q.get('posting_id') or target.get('posting_id'))==rec['id'] and target.get('human_step') and target['human_step'] not in ('NAVIGATION_UNCERTAIN','SUBMISSION_UNCONFIRMED','ALREADY_ATTEMPTED'):
                 questions.dismiss(paths,q['id'],by='career')
+
+    def open_questions(self, pid):
+        """Open questions for one application, except stop questions, which announce themselves."""
+        import questions
+        return {q['id'] for q in questions.list_q(self.question_paths(), 'open')
+                if (q.get('posting_id') or (q.get('applies_to') or {}).get('posting_id')) == pid
+                and not (q.get('applies_to') or {}).get('human_step')}
+
+    def announce_questions(self, rec, before):
+        """One generic notice when an application action leaves new questions waiting on the person."""
+        new = self.open_questions(rec['id']) - before
+        if new:
+            self.receipt(f"{rec['company']}: {len(new)} new question{'s' if len(new) != 1 else ''} waiting on you in Questions.", kind='question')
 
     def stop_question(self, rec, error):
         import questions
