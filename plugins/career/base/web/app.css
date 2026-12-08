@@ -866,6 +866,9 @@ button.home-row { width: 100%; text-align: left; background: none; border: 0; bo
 .job-facts dt { color: var(--fg2); font-size: 13px; }
 .job-facts dd { margin: 0; }
 .posting-links { display: flex; gap: 23px; padding-bottom: 16px; border-bottom: 1px solid var(--sep); font-size: 13px; }
+.posting-links .desc-toggle { padding: 0; font-size: 13px; font-weight: 400; }
+.full-description { font-size: 13px; padding: 12px 0; border-bottom: 1px solid var(--sep); }
+.full-description > .btn { margin-top: 8px; }
 .posting-section h2 { font-size: 13px; margin: 8px 0; color: var(--fg2); }
 .posting-section li { font-size: 13px; margin: 6px 0; }
 .posting-stage { display: flex; align-items: center; gap: 10px; border-radius: 9px; padding: 8px 10px; font-size: 12px; }

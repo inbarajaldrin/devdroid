@@ -2181,14 +2181,22 @@
         S.loaded.postings ? h('div', { class: 'empty' }, h('div', { class: 'big' }, 'Posting not found'), id) : h('div', { class: 'empty' }, 'Loading…'));
     }
     const b = p.posting || {};
+    // Full description unfolds in place below the links (U13); Show less folds it back.
+    S.openDescriptions ||= new Set();
+    const descOpen = S.openDescriptions.has(p.id);
+    const fold = () => { S.openDescriptions.delete(p.id); renderPostingDetail(pane, id); };
+    const descToggle = h('button', {type: 'button', class: 'btn link desc-toggle', 'aria-expanded': String(descOpen), onclick: () => {
+      if (descOpen) return fold();
+      S.openDescriptions.add(p.id); renderPostingDetail(pane, id);
+    }}, descOpen ? 'Show less' : 'Full description');
     const facts = [['Role', b.role || b.team || p.title], ['Location', p.location || b.location],
       ['Start', b.start || b.term], ['Pay', payValue(p)]];
     const inner = h('div', { class: 'detail-inner stack' },
       h('div', null, backButton(listHash(), listName()), postingHeader(p)),
       h('dl', {class: 'job-facts'}, facts.map(([key, value]) => [h('dt', null, key), h('dd', null, value || 'Not stated')])),
       h('div', {class: 'posting-links'}, safeUrl(b.apply_url || p.url) ? extLink(b.apply_url || p.url, 'Open link ↗') : null,
-        h('a', {href: '#/description/' + encodeURIComponent(p.id)}, 'Full description')),
-      ...(arr(b.responsibilities).length || arr(b.requirements).length ? [
+        descToggle),
+      ...(descOpen ? [fullDescription(p, fold)] : arr(b.responsibilities).length || arr(b.requirements).length ? [
         h('section', {class: 'posting-section'}, h('h2', null, 'The job'), arr(b.responsibilities).length ? bullets(arr(b.responsibilities).slice(0, 5)) : h('p', {class: 'muted'}, 'See the full description.')),
         h('section', {class: 'posting-section'}, h('h2', null, 'Required'), arr(b.requirements).length ? bullets(arr(b.requirements).slice(0, 6)) : h('p', {class: 'muted'}, 'See the full description.'))]
         : [h('p', {class: 'muted small'}, 'The duties and requirements are in the full description.')]),
@@ -2206,6 +2214,17 @@
         }}, 'Apply'));
     }
     pane.replaceChildren(inner, ...($('.inner', actions).childElementCount ? [actions] : []));
+  }
+
+  function fullDescription(p, fold) {
+    const b = p.posting || {};
+    const parts = str(b.description) ? [markdown(b.description)] : [
+      arr(b.responsibilities).length ? [h('h2', null, 'The job'), bullets(arr(b.responsibilities))] : null,
+      arr(b.requirements).length ? [h('h2', null, 'Required'), bullets(arr(b.requirements))] : null,
+      arr(b.preferred).length ? [h('h2', null, 'Preferred'), bullets(arr(b.preferred))] : null].filter(Boolean);
+    return h('section', {class: 'posting-section full-description', 'aria-label': 'Full description'},
+      parts.length ? parts : h('p', {class: 'muted'}, 'The posting text was not saved. Open link shows the posting on its own site.'),
+      h('button', {type: 'button', class: 'btn link small', onclick: fold}, 'Show less'));
   }
 
   function postingHeader(p) {
