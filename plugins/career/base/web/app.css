@@ -888,22 +888,48 @@ button.home-row { width: 100%; text-align: left; background: none; border: 0; bo
 .ready-row a { font-size: 12px; }
 .ready-row > a.grow { color: var(--fg); }
 .ready-section > button { margin-top: 12px; }
-.company-card > header h3 { font-size: 16px; margin: 0; }
-.application-label { display: block; color: var(--fg2); font-size: 12px; font-weight: 600; padding: 12px 0 7px; }
-.question-item { background: var(--fill); border-radius: 10px; padding: 11px; margin: 8px 0; }
+/* Questions per company (mockup questions-v5): grey items, light blue once marked, pill options with the chosen one
+   solid blue, a small Add a note link and one full-width Send that stays grey until something is marked. */
+.company-card { padding: 12px 14px 14px; border-color: #ececef; border-radius: 14px; }
+.company-card > header { align-items: baseline; gap: 10px; }
+.company-card > header h3 { font-size: 15px; font-weight: 650; margin: 0; }
+.company-card > header .small { font-size: 12px; color: var(--fg2); flex: none; }
+.application-label { display: block; color: var(--fg2); font-size: 12px; font-weight: 600; padding: 0; margin: 10px 0 0; }
+.question-item { background: #f7f7f9; border-radius: 10px; padding: 9px 11px; margin: 6px 0 0; font-size: 13px; }
 .question-item.marked { background: #eef6ff; }
-.question-label { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 7px; font-size: 13px; }
-.question-label .btn { flex: none; }
-.question-value { padding: 8px 10px; background: var(--card); border-radius: 8px; white-space: pre-wrap; font-size: 13px; }
-.clamped { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; }
-.long-text .show-all { margin-top: 2px; }
-.question-item.waiting-item { background: none; border: 1px dashed var(--sep); }
-.question-item .options { display: flex; flex-wrap: wrap; gap: 6px; }
-.question-item .opt { font-size: 12px; padding: 7px 10px; border: 1px solid var(--sep); background: var(--card); border-radius: 8px; }
-.question-item .opt[aria-pressed=true], .question-item button[aria-pressed=true] { color: var(--accent); background: #e5f1ff; border-color: var(--accent); }
-.question-item .note-toggle { margin-top: 7px; }
-.question-note { margin-top: 7px; }
-.company-send { width: 100%; margin-top: 10px; }
+.question-label { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0; font-size: 13px; line-height: 1.4; }
+.question-label .btn { flex: none; font-size: 12px; font-weight: 500; }
+.question-item > p, .question-item .long-text, .question-item > .md { margin: 6px 0 0; font-size: 12.5px; }
+.question-value { margin-top: 6px; padding: 8px 10px; background: var(--card); border: 1px solid #e5e5ea; border-radius: 8px; white-space: pre-wrap; font-size: 12.5px; }
+.question-item textarea { display: block; margin-top: 6px; font-size: 12.5px; border-radius: 8px; background: var(--card); padding: 7px 9px; }
+.question-item textarea.question-note { border-color: #c7d9f2; }
+.clamped { max-height: 7.4em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
+.long-text .show-all { font-size: 12px; font-weight: 500; }
+.question-item.waiting-item { background: none; border: 1px dashed #d2d2d7; }
+.question-item.waiting-item p, .question-item.waiting-item a { margin: 4px 0 0; display: block; font-size: 12px; }
+.question-item .options, .question-item .btn-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
+.question-item .opt, .question-item > .btn.small:not(.link), .question-item .btn-row > .btn {
+  font-size: 12.5px; font-weight: 400; padding: 5px 11px; border: 1px solid #d2d2d7; background: var(--card); color: var(--fg); border-radius: 8px; margin-top: 7px; }
+.question-item .options .opt, .question-item .btn-row > .btn { margin-top: 0; }
+.question-item > .btn.small:not(.link) + .btn.small:not(.link) { margin-left: 6px; }
+.question-item .opt[aria-pressed=true], .question-item button[aria-pressed=true], .question-item .btn-row > .btn.primary {
+  color: #fff; background: var(--accent); border-color: var(--accent); }
+.question-item .note-toggle { display: inline-block; margin-top: 6px; padding: 0; font-size: 12px; font-weight: 400; color: var(--accent); }
+.company-send { width: 100%; margin-top: 10px; padding: 10px; border-radius: 10px; font-weight: 600; font-size: 13.5px; }
+.company-send:disabled { background: #e5e5ea; color: #8e8e93; border-color: transparent; opacity: 1; cursor: default; }
+/* Rendered markdown */
+.md { overflow-wrap: anywhere; }
+.md > * { margin: 0 0 .55em; }
+.md > :last-child { margin-bottom: 0; }
+.md p { white-space: pre-line; }
+.md .md-h { font-weight: 650; }
+.md ul, .md ol { padding-left: 1.3em; }
+.md li { margin: .2em 0; white-space: pre-line; }
+.md code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: .92em; background: var(--fill); padding: 0 .3em; border-radius: 4px; }
+.md pre.md-code { white-space: pre-wrap; font: 12px/1.45 ui-monospace, "SF Mono", Menlo, monospace; background: var(--fill); padding: 8px 10px; border-radius: 8px; }
+.md .md-quote { margin-left: 0; padding-left: 10px; border-left: 3px solid var(--sep); color: var(--fg2); }
+.md hr { border: 0; border-top: 1px solid var(--sep); }
+.md .md-block { padding: 8px 10px; background: var(--card); border: 1px solid #e5e5ea; border-radius: 8px; }
 .company-card > p:empty { display: none; }
 .settings-card { margin: 0; }
 .settings-card h2 { font-size: 15px; margin: 0 0 8px; }
@@ -1013,6 +1039,9 @@ body.chat-open .chat-fab { display: none; }
   .topbar .tabs { background: #28282df5; }
   .tabs a[aria-current=page] { background: #424248; color: #79b9ff; }
   .pairing-card, .question-item.marked { background: #192c43; }
+  .question-item { background: var(--fill); }
+  .company-card { border-color: var(--sep); }
+  .company-send:disabled { background: #2c2c30; color: #8e8e93; }
   .stage-filling { background: #192f4b; color: #a4ccff; }
   .stage-waiting { background: #3c3019; color: #e2c589; }
   .stage-sent { background: #1e3527; color: #97d9a7; }

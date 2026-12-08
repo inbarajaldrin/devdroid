@@ -2944,14 +2944,13 @@
       const label = h('div', {class: 'question-label'}, h('span', null, q.question || q.title));
       item.append(label);
       if (q.apply_error) item.append(h('p', {class: 'small warn-line', role: 'alert'}, `Not applied yet: ${q.apply_error}`));
-      if (q.review_field) {
-        item.append(...q.review_field.flags.map(flag => h('p', {class: 'small flag-note'}, flag.text || flag.message)),
-          h('button', {type: 'button', class: 'btn small', 'aria-pressed': String(!!d.approve), onclick: event => {
-            d.approve = !d.approve; event.currentTarget.setAttribute('aria-pressed', String(d.approve)); update();
-          }}, 'Approve'));
-      }
+      // A reviewer flag reads: question, the flag, the draft, then Approve under the draft (mockup questions-v5).
+      const approve = q.review_field ? h('button', {type: 'button', class: 'btn small', 'aria-pressed': String(!!d.approve), onclick: event => {
+        d.approve = !d.approve; event.currentTarget.setAttribute('aria-pressed', String(d.approve)); update();
+      }}, 'Approve') : null;
+      if (q.review_field) item.append(...q.review_field.flags.map(flag => h('p', {class: 'small flag-note'}, flag.text || flag.message)));
       const human = !!q.applies_to?.human_step;
-      if (questionContext(q) && !proposed && !human) item.append(longText(questionContext(q), 'small pre'));
+      if (questionContext(q) && !proposed && !human) item.append(longText(markdown(questionContext(q), {commands: true}), 'small'));
       if (human) {
         item.append(h('p', {class: 'small muted'}, q.context || 'Complete this step on the website, then mark it done here.'),
           ...(q.command ? [commandBlock(q.command)] : []),
@@ -2993,6 +2992,7 @@
         };
         item.append(field); draw();
       }
+      if (approve) item.append(approve);
       const note = h('textarea', {class: 'question-note', rows: 2, placeholder: 'Add a note', 'aria-label': `Note for ${q.title}`, hidden: !d.comment});
       note.value = d.comment;
       note.addEventListener('input', () => { d.comment = note.value; update(); });
