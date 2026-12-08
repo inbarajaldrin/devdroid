@@ -274,42 +274,26 @@ def read_mail(workflow, config):
     return result
 
 
-def eligible_postings(workflow):
-    """Return currently open candidates and the reasons other records are excluded."""
-    from index import norm_url
-    rows = records(workflow)
-    def has_attempt(rec):
-        return any((rec.get('submission') or {}).get(key) for key in ('attempted_at', 'clicked_at', 'confirmed_at')) or rec.get('applied_at')
-    attempted = set()
-    for rec in rows:
-        if has_attempt(rec) or rec.get('status') in ('applied', 'interview', 'rejected', 'offer'):
-            attempted.update(workflow.application_keys(rec))
-    selected, excluded, seen = [], [], set()
-    for rec in rows:
-        keys = workflow.application_keys(rec)
-        reason = None
-        if rec.get('kind', 'job') != 'job':
-            reason = 'not a job'
-        elif rec.get('status') not in ('new','enriched','queued') or rec.get('closed') is True:
-            reason = 'closed or outside the open pipeline'
-        elif has_attempt(rec) or keys & attempted:
-            reason = 'application already attempted'
-        elif keys & seen:
-            reason = 'duplicate'
-        elif rec.get('relevance') is False:
-            reason = 'marked irrelevant'
-        if reason:
-            excluded.append(dict(id=rec['id'], reason=reason))
-        else:
-            seen.update(keys or {norm_url(rec.get('url', ''))})
-            selected.append(rec['id'])
-    return selected, excluded
+def eligible_postings(workflow, *, today=None):
+    """Return open, undecided candidates the person's rules keep, in code rank order, and why others are excluded."""
+    from curation import shortlist
+    result = shortlist(workflow, target=None, today=today)
+    return result['ranked'], [dict(id=row['id'], reason=row['reason']) for row in result['excluded']]
+
+
+def _today(config):
+    from schedule import cadence
+    from zoneinfo import ZoneInfo
+    return datetime.fromisoformat(config['_instant']).astimezone(ZoneInfo(cadence(config)['timezone'])).date()
 
 
 def filter_postings(workflow, config):
     """Remove closed, attempted and duplicate jobs; preserve user relevance judgments."""
-    selected, excluded = eligible_postings(workflow)
-    role = run_role(workflow, config, 'filter', [workflow.record(pid) for pid in selected], {'ids': ['relevant candidate ids']})
+    from curation import shortlist
+    code = shortlist(workflow, target=None, today=_today(config))
+    selected = code['ranked']
+    excluded = [dict(id=row['id'], reason=row['reason'], step=row['step']) for row in code['excluded']]
+    role = run_role(workflow, config, 'filter', [code['briefs'][pid] for pid in selected], {'ids': ['relevant candidate ids']})
     if role['state'] != 'disabled':
         relevant = []
         for result in role['results']:
@@ -317,9 +301,11 @@ def filter_postings(workflow, config):
             if not isinstance(ids, list) or any(not isinstance(pid, str) or pid not in selected for pid in ids):
                 raise Refused('RUN_AGENT_PROTOCOL', 'Filter must return ids from the supplied open candidates.')
             relevant.extend(ids)
-        excluded.extend(dict(id=pid, reason='run agent relevance judgment') for pid in selected if pid not in relevant)
-        selected = list(dict.fromkeys(relevant))
-    result = dict(ids=selected, excluded=excluded, at=config['_instant'], role=role)
+        excluded.extend(dict(id=pid, reason='run agent relevance judgment', step='agent') for pid in selected if pid not in relevant)
+        kept = set(relevant)
+        selected = [pid for pid in selected if pid in kept]
+    counts = dict(code['counts'], agent=len(selected))
+    result = dict(ids=selected, excluded=excluded, at=config['_instant'], counts=counts, role=role)
     write_json(workflow.root / 'data/daily-candidates.json', result)
     return result
 
@@ -330,7 +316,9 @@ def curate(workflow, config):
     if candidates.get('at') != config['_instant']:
         raise Refused('DAILY_FILTER_REQUIRED', 'Run the filter stage before curating Today.')
     ids = candidates.get('ids', [])
-    role = run_role(workflow, config, 'curate', [workflow.record(pid) for pid in ids],
+    from curation import shortlist
+    briefs = shortlist(workflow, target=None, today=_today(config))['briefs']
+    role = run_role(workflow, config, 'curate', [briefs.get(pid) or {'id': pid} for pid in ids],
                     {'items': [{'id': 'candidate id', 'summary': 'role summary', 'company_info': 'company context'}]})
     if role['state'] == 'disabled':
         return dict(state='disabled', items=[], role=role)
@@ -346,12 +334,13 @@ def curate(workflow, config):
                 items.append(item)
                 seen.add(item['id'])
     # Workers may have applied or the source may have closed during the role call.
-    eligible, _ = eligible_postings(workflow)
+    eligible, _ = eligible_postings(workflow, today=_today(config))
     changed = [dict(id=item['id'], reason='candidate changed during curation') for item in items if item['id'] not in eligible]
     items = [item for item in items if item['id'] in eligible]
     if config['target'] is not None:
         items = items[:config['target']]
     result = dict(at=config['_instant'], target=config['target'], role=role, excluded=changed,
+                  counts=dict(candidates.get('counts') or {}, curated=len(items)),
                   items=[dict(item, rank=rank) for rank, item in enumerate(items, 1)])
     # Today uses the same ordered batch as the web, phone and tap entrances.
     from batch import change
@@ -368,6 +357,7 @@ def curate(workflow, config):
                 workflow.save(record)
                 published.append(item)
         result['items']=[dict(item,rank=rank)for rank,item in enumerate(published,1)]
+        result['counts']['batch']=len(published)
         change(workflow,'set' if published else 'clear',
                items=[dict(id=item['id'],why=item['summary'])for item in published], note='Daily curated roles')
         write_json(workflow.root / 'data/today.json', result)
