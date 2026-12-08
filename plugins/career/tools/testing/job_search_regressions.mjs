@@ -28,7 +28,7 @@ try {
   await wait('!!window.heldContext');
   await set('input[aria-label="Daily target"]', '17');
   await click('form.settings-card button[type=submit]');
-  await wait('window.posts.some(p=>p.url.endsWith("/app-state")) && document.querySelector("#toasts").innerText.includes("Saved")');
+  await wait(`window.posts.some(p=>p.url.endsWith("/app-state")) && document.querySelector('form.settings-card [role=status]')?.textContent==='Saved'`);
   await read('window.releaseContext(); true');
   await wait('!document.querySelector("#btn-refresh").classList.contains("spin")');
   assert.equal(await read(`document.querySelector('input[aria-label="Daily target"]').value`), '17', 'An older read reply must not replace a saved preference');

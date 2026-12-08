@@ -3409,8 +3409,8 @@
       S.contextVersion += 1;
       S.contextError = null;
       S.savedPreference = {section, revision: S.context.revision};
+      // The form says Saved beside its button; a second notice would only repeat it.
       message.textContent = 'Saved'; message.className = 'small ok-line';
-      toast('Saved');
       return true;
     } catch (error) { message.textContent = error.message; message.className = 'small warn-line'; }
     finally { button.disabled = false; }
