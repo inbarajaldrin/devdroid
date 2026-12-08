@@ -3409,9 +3409,12 @@
       if (q.status === 'open') {
         const company = h('div'); renderCompanyQuestions(company, companyOfQuestion(q)); section.append(company);
       } else {
+        // An approved follow-up is done: answering it again would request a second send, so its card shows only
+        // while the approval still has to be retried.
+        const done = !!q.applies_to?.followup && q.status === 'answered' && !(q.apply_error && !q.applied);
         section.append(pageTitle(q.title), threadView(q, conversation(q), draftOf(q.id), true),
           ...(q.needs_reading ? [h('p', {class: 'small muted'}, 'Waiting for the agent’s reply')] : []),
-          companyQuestionCard(companyOfQuestion(q), [q]));
+          ...(done ? [] : [companyQuestionCard(companyOfQuestion(q), [q])]));
       }
       pane.replaceChildren(section); return;
     }
