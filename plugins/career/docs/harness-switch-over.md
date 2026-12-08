@@ -223,9 +223,9 @@ do not enable channels. Fresh setup defaults remain off.
 Exact legacy cadence mappings become `settings.source_cadence`;
 conflicting choices require review instead of an invented interval or reset.
 
-Unattempted harness `queued` and `approved` records become `new` for Today. Their
+Unattempted harness `queued` and `approved` records become `new` in Jobs. Their
 old selection, rulings and status remain in `career_import` history, while a fresh
-personal Today tap is required before filling. Attempted and terminal records and
+personal Apply tap is required before filling. Attempted and terminal records and
 submission tombstones retain their no-replay protection. Incompatible fill/review
 schemas and old navigation plans move to application
 `history/imported/<digest>/`; material links point to that evidence. Old browser
