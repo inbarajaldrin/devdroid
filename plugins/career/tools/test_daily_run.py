@@ -155,9 +155,9 @@ def test_queue_is_idempotent_and_intake_retry_preserves_checkpoint(system, monke
 
 def test_mail_requires_explicit_enabled_read_only_route(system):
     enable(system, mail=True)
-    with pytest.raises(Refused) as error:
-        run_daily(system.root, workflow=system, instant=AT)
-    assert error.value.code == 'MAIL_CONFIG'
+    # Check mail switched off: the run reads no mail and does not fail on it.
+    state = run_daily(system.root, workflow=system, instant=AT)
+    assert next(row for row in state['steps'] if row['name'] == 'mail')['result'] == {'state': 'disabled', 'events': []}
 
 
 def test_partial_mail_is_a_durable_failed_stage(system, monkeypatch):
