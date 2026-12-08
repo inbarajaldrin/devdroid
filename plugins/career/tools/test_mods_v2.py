@@ -39,7 +39,7 @@ def test_file_order_and_web_then_phone_precedence_are_stable(tmp_path):
     assert [mod['id'] for mod in mods.load(tmp_path,'phone')['enabled']]==['mod-10-first','mod-20-second','mod-00-phone']
 
 
-@pytest.mark.parametrize('change',[dict(api_version=3),dict(module='../outside.js'),dict(module='/tmp/outside.js'),
+@pytest.mark.parametrize('change',[dict(api_version=4),dict(module='../outside.js'),dict(module='/tmp/outside.js'),
     dict(module='folder/../outside.js'),dict(module='module.py'),dict(runtime={'source':'invented'}),
     dict(tabs=[{'id':'same','label':'One'},{'id':'same','label':'Two'}]),dict(enabled=1)])
 def test_invalid_or_incompatible_modules_are_flagged_without_rewrites(tmp_path,change):

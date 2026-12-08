@@ -7,8 +7,10 @@ from urllib.parse import urlsplit
 
 from runtime import Refused
 
-API_VERSION = 2
-SUPPORTED_VERSIONS = (1, 2)
+API_VERSION = 3
+SUPPORTED_VERSIONS = (1, 2, 3)
+# Versions 2 and 3 share the manifest shape; 3 adds presentation vocabulary checked in the web runtime.
+CODE_VERSIONS = (2, 3)
 ID = re.compile(r'^[a-z][a-z0-9-]{0,63}$')
 FIELDS = {'company', 'title', 'status', 'location', 'first_seen', 'id'}
 SLOTS = {'tabs', 'panels', 'columns', 'actions', 'grouping'}
@@ -22,10 +24,10 @@ def _text(value, name):
 
 def validate(doc):
     if not isinstance(doc, dict) or type(doc.get('api_version')) is not int or doc['api_version'] not in SUPPORTED_VERSIONS:
-        raise ValueError('Incompatible mod API; supported versions are 1 and 2')
+        raise ValueError('Incompatible mod API; supported versions are 1, 2 and 3')
     if not isinstance(doc.get('id'), str) or not ID.fullmatch(doc['id']):
         raise ValueError('Invalid mod id')
-    if doc['api_version'] == 2:
+    if doc['api_version'] in CODE_VERSIONS:
         if set(doc) - {'id', 'api_version', 'label', 'enabled', 'module', 'tabs'}:
             raise ValueError('Unknown mod property')
         if 'enabled' in doc and type(doc['enabled']) is not bool:
@@ -112,7 +114,7 @@ def load(root, client='web'):
                     own_routes = {doc['id'] + '--' + tab['id'] for tab in doc.get('tabs', [])}
                     if routes.intersection(own_routes):
                         raise ValueError('Duplicate mod tab route')
-                    if doc['api_version'] == 2:
+                    if doc['api_version'] in CODE_VERSIONS:
                         module = directory / doc['module']
                         if (not module.resolve().is_relative_to(directory.resolve()) or
                                 any(part.is_symlink() for part in (module, *module.parents)) or
