@@ -571,6 +571,9 @@ def recheck(root):
             reason = ('required, and no saved answer, profile fact or approved wording covers it' +
                       ('; the harness reviewer said only he can answer it' if HIS_CALL.search(note.get('flags') or '') else ''))
             q['career_import'] = dict(version=2, recheck=True, reason=reason, harness_source=note.get('harness_source'))
+            # The company card already names the company and the application; keep only the posting links.
+            q['context'] = '\n'.join(line for line in str(q.get('context') or '').split('\n')
+                                     if line.strip() != f"{rec['company']} · {rec['title']}").strip() or None
             questions.write_q(workflow.question_paths(), q)
             asked[(rec.get('company'), normalize(note.get('label') or row['name']))] = dict(id=q['id'], applications=[rec['id']])
             outcome['asked'].append(dict(label=row['name'], reason=reason, question=q['id']))
