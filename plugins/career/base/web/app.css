@@ -793,9 +793,9 @@ textarea { resize: vertical; width: 100%; }
 .topbar { position: absolute; top: max(10px, env(safe-area-inset-top)); right: 12px; height: 38px; padding: 0; border: 0; background: none; pointer-events: none; }
 .topbar .brand, .topbar > .grow, #btn-pair { display: none; }
 .topbar { position: sticky; top: 0; left: auto; right: auto; height: 0; padding: 0 16px; background: var(--bg); }
-.topbar:has(.toast) { height: 42px; }
-.topbar > #btn-refresh { position: absolute; right: 12px; top: 12px; }
-.topbar:has(.toast) > #btn-refresh { position: static; margin-left: 8px; }
+.topbar:has(.toast) { height: 42px; border-bottom: 1px solid var(--sep); }
+/* Refresh scrolls away with the page instead of floating over content. */
+body > #btn-refresh { position: absolute; right: 12px; top: max(12px, env(safe-area-inset-top)); z-index: 5; }
 .ff-value { line-height: 1.55; padding: 3px 0; }
 body.review-copy main::before { content: 'Review copy · Websites and sending paused'; display: block; padding: 10px 20px 0; color: var(--fg2); font-size: 12px; }
 .topbar > button, .topbar .tabs { pointer-events: auto; }
