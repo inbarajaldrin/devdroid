@@ -456,14 +456,13 @@ textarea:focus, input.text:focus { outline: none; border-color: var(--accent); b
 
 /* toasts */
 #toasts {
-  position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 50;
-  display: flex; flex-direction: column; gap: 8px; width: min(440px, calc(100vw - 32px)); pointer-events: none;
+  flex: 1; min-width: 0; pointer-events: none;
 }
 .toast {
-  display: flex; gap: 8px; align-items: center; padding: 10px 14px; border-radius: 10px;
-  background: var(--card); color: var(--fg); box-shadow: var(--shadow); font-size: 14px; pointer-events: auto;
-  border: 1px solid var(--sep);
+  display: flex; gap: 8px; align-items: center; padding: 6px 0;
+  background: var(--card); color: var(--fg); font-size: 13px;
 }
+.toast span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .toast.error { background: #c4161c; color: #fff; border-color: transparent; }
 .toast svg { width: 16px; height: 16px; flex: none; }
 
@@ -793,6 +792,12 @@ input:not([type=checkbox]):not([type=radio]), textarea, select { border: 1px sol
 textarea { resize: vertical; width: 100%; }
 .topbar { position: absolute; top: max(10px, env(safe-area-inset-top)); right: 12px; height: 38px; padding: 0; border: 0; background: none; pointer-events: none; }
 .topbar .brand, .topbar > .grow, #btn-pair { display: none; }
+.topbar { position: sticky; top: 0; left: auto; right: auto; height: 0; padding: 0 16px; background: var(--bg); }
+.topbar:has(.toast) { height: 42px; }
+.topbar > #btn-refresh { position: absolute; right: 12px; top: 12px; }
+.topbar:has(.toast) > #btn-refresh { position: static; margin-left: 8px; }
+.ff-value { line-height: 1.55; padding: 3px 0; }
+body.review-copy main::before { content: 'Review copy · Websites and sending paused'; display: block; padding: 10px 20px 0; color: var(--fg2); font-size: 12px; }
 .topbar > button, .topbar .tabs { pointer-events: auto; }
 .topbar #btn-keys { display: none; }
 .topbar .tabs { position: fixed; z-index: 50; top: auto; bottom: var(--tab-bottom); left: 50%; transform: translateX(-50%); width: min(440px, calc(100% - 28px)); padding: 6px; display: flex; justify-content: space-between; gap: 2px; background: rgba(242,242,247,.96); border: 1px solid rgba(0,0,0,.025); border-radius: 28px; box-shadow: 0 3px 15px #00000012; overflow-x: auto; }

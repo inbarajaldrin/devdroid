@@ -882,11 +882,16 @@
   const enterHint = () => (TOUCH_KEYBOARD.matches ? '' : 'Enter sends, Shift + Enter makes a new line.');
 
   // ---------- toasts and dialogs ----------
+  let noticeTimer;
   function toast(text, kind = 'ok', ms) {
+    const host = $('#toasts');
+    if (host.firstElementChild?.dataset.message === text && host.firstElementChild?.dataset.kind === kind) return;
+    clearTimeout(noticeTimer);
     const el = h('div', { class: `toast ${kind}`, role: kind === 'error' ? 'alert' : 'status' },
       icon(kind === 'error' ? 'alert' : 'checkCircle'), h('span', null, text));
-    $('#toasts').append(el);
-    setTimeout(() => el.remove(), ms || (kind === 'error' ? 6000 : 2600));
+    el.dataset.message = text; el.dataset.kind = kind;
+    host.replaceChildren(el);
+    noticeTimer = setTimeout(() => el.remove(), ms || (kind === 'error' ? 6000 : 2600));
   }
 
   // One modal at a time. Resolves {ok, value}. `field` adds a text box; `required` keeps Confirm disabled until filled.
