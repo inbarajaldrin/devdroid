@@ -160,6 +160,19 @@ def identifier(value):
     return value
 
 
+def pending_site(item):
+    """The adapter whose notes carry a harness helper that was not ported (apply.py's shared helpers go to
+    application-routing)."""
+    site = item.get('site')
+    if isinstance(site, str) and site != 'shared':
+        return site
+    source = item.get('source')
+    if not isinstance(source, str) or not source.endswith('.py'):
+        return None
+    stem = Path(source).stem
+    return 'application-routing' if stem == 'apply' else stem.removeprefix('apply_').removesuffix('_page').replace('_', '-')
+
+
 def inside(directory, relative, *, reader=None):
     if not isinstance(relative, str) or not relative or Path(relative).is_absolute():
         raise Refused('ADAPTER_PATH', 'Adapter knowledge paths must be relative to the site directory.')

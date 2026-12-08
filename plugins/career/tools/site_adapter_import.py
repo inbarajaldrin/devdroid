@@ -16,7 +16,7 @@ import tempfile
 from pathlib import Path
 
 from runtime import Refused, assert_writable
-from site_adapters import OPENCLI_VERSION, identifier, inside
+from site_adapters import OPENCLI_VERSION, identifier, inside, pending_site
 from site_helper_port import port_helpers
 from site_helper_extensions import helper_tree
 from site_core_replacements import replacement
@@ -38,18 +38,6 @@ ARROW = re.compile(r'^\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>')
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
-
-
-def pending_site(item):
-    """The adapter whose notes carry a helper that was not ported (apply.py's shared helpers go to application-routing)."""
-    site = item.get('site')
-    if isinstance(site, str) and site != 'shared':
-        return site
-    source = item.get('source')
-    if not isinstance(source, str) or not source.endswith('.py'):
-        return None
-    stem = Path(source).stem
-    return 'application-routing' if stem == 'apply' else stem.removeprefix('apply_').removesuffix('_page').replace('_', '-')
 
 
 def _unported_notes(rows):

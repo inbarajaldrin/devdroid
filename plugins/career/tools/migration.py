@@ -396,7 +396,7 @@ def _base_binding_state(base, company, stage, site_mapping, *, material=None, co
             raise Refused('MIGRATION_BINDINGS', 'A source/company binding must be unambiguous.')
         covered.add(key)
     unresolved, notes_only = [], []
-    from site_adapter_import import pending_site
+    from site_adapters import pending_site
     for item in pending:
         required = [index for index,row in enumerate(canonical) if row.get('adapter') == item.get('site')]
         if (item.get('reason') == 'Missing verified domain' and required and
@@ -1032,7 +1032,13 @@ def _site_bindings(material, records, adapters):
     """
     if not adapters or not records:
         return {'bound': {}, 'new_adapters': [], 'rules': []}
-    from site_company_import import _slug
+    from site_adapters import identifier
+    def _slug(value):  # The company converter's login rule.
+        text = unicodedata.normalize('NFKD', str(value)).encode('ascii', 'ignore').decode().lower()
+        text = re.sub(r'[^a-z0-9]+', '-', text).strip('-')
+        if not text or not text[0].isalpha():
+            text = 'company-' + text
+        return identifier(text[:52].rstrip('-'))
     conversion = adapters.get('company_conversion') or {}
     rows = {row['name']: row for row in (conversion.get('companies') or {}).get('companies', [])
             if isinstance(row, dict) and row.get('adapter') and row.get('login')}
