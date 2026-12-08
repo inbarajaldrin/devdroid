@@ -834,6 +834,8 @@ button.home-row { width: 100%; text-align: left; background: none; border: 0; bo
 .home-row b { margin-right: 5px; }
 .paste-bar { display: flex; border: 1px solid #d2d2d7; border-radius: 12px; padding: 3px 5px 3px 10px; align-items: center; gap: 6px; }
 .paste-bar input { flex: 1; min-width: 0; border: 0 !important; background: transparent !important; padding: 8px 0 !important; }
+.paste-bar input:focus { outline: none; box-shadow: none !important; }
+.paste-bar:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px #0071e31f; }
 .paste-bar + p:empty { display: none; }
 .stats-grid { display: grid; grid-template-columns: repeat(4,1fr); gap: 10px; padding: 4px 0; }
 .stat { color: var(--fg2); display: grid; font-size: 12px; gap: 1px; }
