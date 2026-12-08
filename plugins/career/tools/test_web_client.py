@@ -42,19 +42,17 @@ def test_pay_uses_normalized_currency_and_workspace_conversion_labels(reader):
                 return result
             time.sleep(.05)
         raise AssertionError(reader.command('eval', 'document.body.innerText'))
-    wait("!!document.querySelector('button.company')")
-    reader.command('eval', "document.querySelector('button.company').click(); true")
-    wait("document.querySelectorAll('.chip.pay').length === 5")
+    wait("document.querySelectorAll('.job-list-row .pay').length === 5")
     for i, (currency, unit, _, _, expected) in enumerate(cases):
-        chip = f"document.querySelector('[data-id=pay-{i}] .chip.pay')"
+        chip = f"document.querySelector('[data-id=pay-{i}] .pay')"
         assert reader.command('eval', chip + '.textContent') == expected
         label = reader.command('eval', chip + '.getAttribute("aria-label")')
         assert (currency or 'USD') in label and "workspace's pay settings" in label
         assert 'dollars' not in label and '40 h/week' not in label
         assert reader.command('eval', chip + '.querySelector(".approx").title') == "converted using the workspace's pay settings"
     reader.command('eval', "location.hash='#/posting/pay-0'; true")
-    wait("!!document.querySelector('.pane-detail .num.strong[aria-label]')")
-    assert reader.command('eval', "document.querySelector('.pane-detail .num.strong[aria-label]').textContent") == cases[0][-1]
+    wait("!!document.querySelector('.pane-detail .job-facts .num.pay[aria-label]')")
+    assert reader.command('eval', "document.querySelector('.pane-detail .job-facts .num.pay[aria-label]').textContent") == cases[0][-1]
 
 
 def test_job_inbox_detail_and_questions_render_without_feature_dependencies(reader):
@@ -82,13 +80,11 @@ def test_job_inbox_detail_and_questions_render_without_feature_dependencies(read
                 return result
             time.sleep(.05)
         raise AssertionError([expression, reader.command('eval', '({errors:window.__errors,text:document.body.innerText,hash:location.hash})')])
-    wait("!!document.querySelector('button.company')")
-    reader.command('eval', "document.querySelector('button.company').click(); true")
     wait("!!document.querySelector('[data-id=synthetic-role]')")
     reader.command('eval', "location.hash='#/posting/synthetic-role'; true")
-    wait("document.querySelector('.pane-detail')?.textContent.includes('Approve') || false")
+    wait("document.querySelector('.pane-detail')?.textContent.includes('Apply') || false")
     reader.command('eval', "location.hash='#/questions'; true")
-    wait("document.body.textContent.includes('Saved answers')")
+    wait("document.body.textContent.includes('Waiting on you')")
     assert reader.command('eval', 'window.__errors') == []
 
 
@@ -124,7 +120,7 @@ def test_live_client_preview_edit_comment_and_applied_use_the_real_server(reader
         click('Pair');wait("localStorage.getItem('careerapp.token')==='synthetic-api-token'")
         evaluate("location.hash='#/questions';true")
         wait("!!document.querySelector('a[href=\"#/preview/job-one\"]')")
-        assert evaluate("document.querySelector('.pane-list').innerText.includes('Ready to submit')")
+        assert evaluate("document.querySelector('.pane-list').innerText.includes('Ready to send')")
         evaluate("document.querySelector('a[href=\"#/preview/job-one\"]').click();true")
         wait("!!document.querySelector('.preview-page .ff')")
         assert evaluate("document.querySelectorAll('.ff button[aria-label^=\"Comment on\"]').length")==len(system.fill('job-one')['rows'])
@@ -163,7 +159,7 @@ def test_live_client_preview_edit_comment_and_applied_use_the_real_server(reader
         reader.command('open','about:blank');server.shutdown();server.server_close();thread.join()
 
 
-def test_today_batch_clears_and_action_rows_approve_through_the_real_workflow(reader, system, api, monkeypatch):
+def test_home_counts_jobs_selection_and_review_use_the_real_workflow(reader, system, api, monkeypatch):
     import threading
     from http.server import ThreadingHTTPServer
     import serve
@@ -186,22 +182,21 @@ def test_today_batch_clears_and_action_rows_approve_through_the_real_workflow(re
     try:
         reader.command('open',f'http://127.0.0.1:{server.server_port}/web/')
         evaluate("localStorage.setItem('careerapp.token','synthetic-api-token');location.hash='';location.reload();true")
-        wait("document.querySelector('.today-count')?.textContent.includes('0 of 2')")
-        assert evaluate("document.querySelector('#tbadge').textContent")=='2'
-        assert evaluate("document.querySelector('.today-actions').textContent.includes('need your answer')")
-        evaluate("document.querySelector('a[href=\"#/today/job-two\"]').click();true")
-        wait("!!document.querySelector('.pane-detail button[data-key=a]')")
-        evaluate("document.querySelector('.pane-detail button[data-key=a]').click();true")
-        wait("document.querySelector('#dialog').open")
-        click('Approve',"document.querySelector('#dialog')")
-        wait("document.querySelector('.today-count').textContent.includes('1 of 2')")
+        count = "[...document.querySelectorAll('.home-row')].find(row=>row.textContent.includes('new jobs'))?.querySelector('b').textContent"
+        wait(count + "==='2'")
+        evaluate("location.hash='#/jobs';true")
+        wait("!!document.querySelector('[data-job-select=job-two]')")
+        evaluate("document.querySelector('[data-job-select=job-two]').click();true")
+        wait("!!document.querySelector('.today-apply:not(:disabled)')")
+        evaluate("document.querySelector('.today-apply').click();true")
+        wait("!!document.querySelector('.request-status')")
         assert system.record('job-two')['status']=='approved'
-        click('Show cleared · 1')
-        assert evaluate("document.querySelectorAll('.today-row.cleared').length")==1
+        evaluate("location.hash='#/home';window.dispatchEvent(new Event('focus'));true")
+        wait(count + "==='1'")
         system.dispatch('box','job-one',name='Why this role?',decision='approve')
         evaluate("location.hash='#/questions';window.dispatchEvent(new Event('focus'));true")
-        wait("!!document.querySelector('a.submit-now[href=\"#/preview/job-one\"]')")
-        click('Review and submit')
+        wait("!!document.querySelector('a[href=\"#/preview/job-one\"]')")
+        evaluate("document.querySelector('a[href=\"#/preview/job-one\"]').click();true")
         wait("!!document.querySelector('.preview-page .ff')")
         assert not system.record('job-one')['ruling'].get('submit_approved_at')
         click('Approve submit',"document.querySelector('.preview-page')")
@@ -286,22 +281,15 @@ def test_questions_multiselect_shows_each_fact_and_saves_choices_without_json(re
     try:
         reader.command('open',f'http://127.0.0.1:{server.server_port}/web/')
         evaluate("localStorage.setItem('careerapp.token','synthetic-api-token');location.hash='#/questions';location.reload();true")
-        wait("!!document.querySelector('a[href=\"#/questions/"+q['id']+"\"]')")
+        wait("document.querySelectorAll('.company-card .opt').length===2")
         assert evaluate("document.querySelector('#qbadge').textContent")=='1'
-        evaluate("document.querySelector('a[href=\"#/questions/"+q['id']+"\"]').click();true")
-        wait("document.querySelectorAll('.answer-panel .opt').length===2")
-        assert 'JSON' not in evaluate("document.querySelector('.pane-detail').innerText")
-        evaluate("[...document.querySelectorAll('.pane-detail button')].find(b=>b.textContent==='Dismiss question').click();true")
-        wait("document.querySelector('#dialog').open")
-        evaluate("[...document.querySelectorAll('#dialog button')].find(b=>b.textContent==='Dismiss').click();true")
-        wait("!![...document.querySelectorAll('.pane-detail button')].find(b=>b.textContent==='Answer anyway')")
-        evaluate("[...document.querySelectorAll('.pane-detail button')].find(b=>b.textContent==='Answer anyway').click();true")
-        assert evaluate("document.querySelectorAll('.answer-panel .opt').length") == 2
-        assert evaluate("document.querySelectorAll('.answer-panel .opt[aria-pressed=true]').length") == 0
-        evaluate("document.querySelectorAll('.answer-panel .opt').forEach(i=>i.click());[...document.querySelectorAll('.answer-panel button')].find(b=>b.textContent==='Save choices').click();true")
-        wait("document.body.innerText.includes('Change the answer')")
-        evaluate("[...document.querySelectorAll('.pane-detail button')].find(b=>b.textContent==='Change the answer').click();true")
-        assert evaluate("document.querySelectorAll('.answer-panel .opt[aria-pressed=true]').length")==2
+        assert 'JSON' not in evaluate("document.querySelector('.company-card').innerText")
+        assert evaluate("document.querySelectorAll('.company-card .opt[aria-pressed=true]').length") == 0
+        evaluate("document.querySelectorAll('.company-card .opt').forEach(i=>i.click());true")
+        assert api('GET','/questions/'+q['id'])[1]['status'] == 'open'
+        assert evaluate("document.querySelectorAll('.company-card .opt[aria-pressed=true]').length") == 2
+        evaluate("document.querySelector('.company-send').click();true")
+        wait("!document.querySelector('.question-item')")
         saved=api('GET','/questions/'+q['id'])[1]
         assert saved['answer']=='Northport, ZZ; Eastfield, ZZ' and saved['applied']
         system.dispatch('fill','job-one')

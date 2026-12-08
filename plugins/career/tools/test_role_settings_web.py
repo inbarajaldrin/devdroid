@@ -14,7 +14,7 @@ from test_onboarding_web import SetupUI, setup_server
 class RoleUI(SetupUI):
     def __init__(self, browser, origin):
         self.browser = browser
-        browser.command('open', origin + '/web/#/pair')
+        browser.command('open', origin + '/web/#/you/agents')
         self.eval("localStorage.setItem('careerapp.token','synthetic-setup-token');location.reload();true")
         self.wait("document.querySelectorAll('.role-editor').length===6")
 

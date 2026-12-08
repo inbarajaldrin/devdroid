@@ -53,8 +53,9 @@ struct ShellView: View {
     @State private var error = ""
     @State private var ready = false
     @State private var busy = false
-    @State private var fragment = "#/today"
+    @State private var fragment = "#/home"
     @State private var sharing = false
+    @State private var phoneOptions = false
     @StateObject private var notifications = PhoneNotifications.shared
     @State private var notificationAlert = false
     @StateObject private var incoming = IncomingLinks()
@@ -64,21 +65,28 @@ struct ShellView: View {
         NavigationStack {
             Group {
                 if let pairing, ready, let url = pairing.webURL {
-                    ServerWebView(pairing: pairing, url: url, fragment: fragment) { message in error = message; ready = false }
+                    ServerWebView(pairing: pairing, url: url, fragment: fragment,
+                                  onPhoneOptions: { phoneOptions = true }) { message in error = message; ready = false }
                 } else {
                     Form {
-                        Section("Pair with your server") {
+                        Section {
+                            Text("Your search, wherever you are.").font(.title2).fontWeight(.semibold)
+                            Text("Pair once to see your jobs, answer questions and review applications.")
+                                .foregroundStyle(.secondary)
+                        }
+                        Section("Connect your iPhone") {
                             TextField("careerapp://pair?host=…&code=…", text: $link)
                                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                             Button("Use pairing link") { Task { await pair(link) } }.disabled(busy)
                             if pairing != nil { Button("Retry connection") { Task { await connect() } }.disabled(busy) }
                             if !error.isEmpty { Text(error).foregroundStyle(.red) }
-                            Text("Ask your agent for a one-time link. The token stays in the Keychain.")
+                            Text("Ask your agent for a one-time pairing link. Your connection is saved securely on this phone.")
                         }
                     }
                 }
             }
-            .navigationTitle("Career").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(ready ? "" : "Job Search").navigationBarTitleDisplayMode(.large)
+            .toolbar(ready ? .hidden : .visible, for: .navigationBar)
             .toolbar {
                 if pairing != nil {
                     ToolbarItemGroup(placement: .topBarTrailing) {
@@ -106,6 +114,33 @@ struct ShellView: View {
             .sheet(isPresented: $sharing) {
                 if let url = pairing?.webURL { ShareSheet(url: url) }
             }
+            .sheet(isPresented: $phoneOptions) {
+                NavigationStack {
+                    Form {
+                        Section("Connection") {
+                            Text("iPhone connected").foregroundStyle(.green)
+                            if let host = pairing?.serverURL?.host { Text(host).foregroundStyle(.secondary) }
+                            Button("Share app link") { phoneOptions = false; sharing = true }
+                            Button("Pair another server") { phoneOptions = false; ready = false }
+                        }
+                        Section("Notifications") {
+                            Button("Enable notifications") { Task { await notifications.enable() } }
+                            Button("Disable notifications") { Task { await notifications.disable() } }
+                        }
+                        Section {
+                            Button("Forget pairing", role: .destructive) {
+                                Task {
+                                    await notifications.disable()
+                                    PairingStore.clear(); pairing = nil; ready = false
+                                    notifications.attach(nil); phoneOptions = false
+                                }
+                            }
+                        }
+                    }
+                    .navigationTitle("Connection").navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { phoneOptions = false } } }
+                }
+            }
         }
         .task { await connect() }
         .task(id: phase) {
@@ -114,7 +149,7 @@ struct ShellView: View {
         .alert("Shared links", isPresented: $incoming.showNotice) {
             Button("OK", role: .cancel) {}
         } message: { Text(incoming.notice) }
-        .onChange(of: incoming.imported) { _, _ in fragment = "#/inbox" }
+        .onChange(of: incoming.imported) { _, _ in fragment = "#/jobs" }
         .onChange(of: notifications.notice) { _, message in
             if !message.isEmpty { notificationAlert = true }
         }
@@ -126,7 +161,7 @@ struct ShellView: View {
         }
         .onOpenURL { url in
             if url.host == "pair" { link = url.absoluteString; Task { await pair(link) } }
-            else if ["questions", "today", "applied"].contains(url.host ?? "") {
+            else if ["questions", "today", "home", "jobs", "applied", "you"].contains(url.host ?? "") {
                 fragment = "#/" + (url.host ?? "today")
                 if let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "id" })?.value {
                     fragment += "/" + id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)!
@@ -190,8 +225,9 @@ struct ServerWebView: UIViewRepresentable {
     let pairing: Pairing
     let url: URL
     let fragment: String
+    let onPhoneOptions: () -> Void
     let onFailure: (String) -> Void
-    func makeCoordinator() -> Coordinator { Coordinator(origin: url, onFailure: onFailure) }
+    func makeCoordinator() -> Coordinator { Coordinator(origin: url, onPhoneOptions: onPhoneOptions, onFailure: onFailure) }
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
@@ -221,17 +257,26 @@ struct ServerWebView: UIViewRepresentable {
     }
     @MainActor final class Coordinator: NSObject, WKNavigationDelegate {
         let origin: URL
+        let onPhoneOptions: () -> Void
         let onFailure: (String) -> Void
         var fragment = ""
-        init(origin: URL, onFailure: @escaping (String) -> Void) { self.origin = origin; self.onFailure = onFailure }
+        init(origin: URL, onPhoneOptions: @escaping () -> Void, onFailure: @escaping (String) -> Void) {
+            self.origin = origin; self.onPhoneOptions = onPhoneOptions; self.onFailure = onFailure
+        }
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
             onFailure(error.localizedDescription)
         }
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                      decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
             guard let target = action.request.url else { decisionHandler(.cancel); return }
+            if target.absoluteString == "careerapp://phone-options", action.navigationType == .linkActivated,
+               action.sourceFrame.isMainFrame, let source = action.sourceFrame.request.url,
+               source.scheme == origin.scheme, source.host == origin.host, source.port == origin.port,
+               (source.path == "/web" || source.path.hasPrefix("/web/")) {
+                decisionHandler(.cancel); onPhoneOptions(); return
+            }
             let sameOrigin = target.scheme == origin.scheme && target.host == origin.host && target.port == origin.port
-            if sameOrigin && target.path.hasPrefix("/web/") { decisionHandler(.allow); return }
+            if sameOrigin && (target.path == "/web" || target.path.hasPrefix("/web/")) { decisionHandler(.allow); return }
             if target.scheme == "blob", let embedded = URL(string: String(target.absoluteString.dropFirst(5))),
                embedded.scheme == origin.scheme, embedded.host == origin.host, embedded.port == origin.port {
                 decisionHandler(.allow); return

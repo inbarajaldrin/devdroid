@@ -152,7 +152,7 @@ final class PhoneNotifications: ObservableObject {
             let (_, response) = try await session.data(for: call)
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw PhonePushError.enrollment }
         } catch PhonePushError.state {
-            if current == revision { notice = "Notifications are stopped for this session, but the phone could not retain that preference securely. Turn them off in iPhone Settings before reopening Career." }
+            if current == revision { notice = "Notifications are stopped for this session, but the phone could not retain that preference securely. Turn them off in iPhone Settings before reopening Job Search." }
         } catch {
             if current == revision { notice = "Notifications are off on this phone; revocation on the old server is unconfirmed." }
         }

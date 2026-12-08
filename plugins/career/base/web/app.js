@@ -1,4 +1,4 @@
-// Career web app: Today, Listings (the internal route and code still say inbox), posting detail, Questions,
+// Job Search: shared web and phone screens over the authenticated application API.
 // Applied, Setup and Pair, for a laptop (or phone) browser.
 // The phone shell displays this same server-owned client.
 // Reference: icon paths "settings" and "rotate-cw" from Feather icons, https://github.com/feathericons/feather (MIT).
@@ -34,7 +34,8 @@
     actOpen: new Set(),           // folded Act-soon companies opened
     showAnswered: false,
     showCleared: false,           // Today: cleared batch rows listed under their toggle
-    appliedFilter: 'active',
+    appliedFilter: 'waiting',
+    jobFilter: 'new', selectedJobs: new Set(), context: null, contextError: null,
     previewDocs: new Map(),       // posting id -> {data|null, error|null}: GET /postings/<id>/preview
     previewBack: null,            // where the preview's Back goes (the page it was opened from)      // Applied: 'active' (submitted, under review, interview, offer) | 'closed'
     drafts: new Map(),            // question id -> {draft, comment, choice, editing, changing, expanded, ctxOpen (folded by the user)}
@@ -220,7 +221,7 @@
   }
   function todayApplyPanel(items) {
     const selected = () => items.filter(({p}) => !S.batchOff.has(p.id)).map(({p}) => p.id);
-    const button = h('button', {type: 'button', class: 'btn primary today-apply'}, `Apply to ${selected().length} selected applications`);
+    const button = h('button', {type: 'button', class: 'btn primary today-apply'}, `Apply to ${selected().length}`);
     const status = h('div'), plans = h('section', {class: 'today-plans'});
     let shown = null, sequence = 0, preparing = false;
     function displayPreview(doc) {
@@ -249,7 +250,7 @@
             status.replaceChildren(...results);
             await refreshSelection();
           }}, 'Prepare answer preview') : null] : []).filter(Boolean));
-      button.textContent = oneTap ? `Apply and submit ${selected().length} as previewed` : `Apply to ${selected().length} selected applications`;
+      button.textContent = oneTap ? `Apply and submit ${selected().length} as previewed` : `Apply to ${selected().length}`;
       button.disabled = preparing || !selected().length;
     }
     async function refreshSelection() {
@@ -321,6 +322,9 @@
   // ---------- icons (24x24 stroke paths) ----------
   const circ = (cx, cy, r) => `M${cx - r} ${cy}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`;
   const ICONS = {
+    home: 'M3 11l9-8 9 8M5 10v11h5v-6h4v6h5V10',
+    briefcase: 'M8 6V3h8v3M3 6h18v15H3zM3 11l9 3 9-3M12 12v4',
+    user: circ(12, 7, 4) + 'M4 21v-2a8 8 0 0116 0v2',
     chevron: 'M9 6l6 6-6 6',
     check: 'M5 12.5l4.5 4.5L19 7',
     x: 'M6 6l12 12M18 6L6 18',
@@ -476,7 +480,9 @@
     S.loading = true;
     if (!opts.quiet) spin(true);
     try { S.dataStamp = (await api('/stamp')).stamp; } catch { S.dataStamp = null; }   // read first: a later change is caught
-    const [p, q, b, screens, today] = await Promise.allSettled([api('/postings'), api('/questions'), api('/batch'), api('/screens?client=' + BY), api('/today')]);
+    const [p, q, b, screens, today, context] = await Promise.allSettled([api('/postings'), api('/questions'), api('/batch'), api('/screens?client=' + BY), api('/today'), api('/app-state')]);
+    S.context = context.status === 'fulfilled' ? context.value : null;
+    S.contextError = context.status === 'rejected' ? context.reason.message : null;
     S.today = today.status === 'fulfilled' && Array.isArray(today.value?.items) ? today.value : null;
     if (screens.status === 'fulfilled') { S.screens = screens.value; renderModTabs(); }
     if (p.status === 'fulfilled') { setPostings(p.value); S.loaded.postings = true; S.errors.postings = null; }
@@ -498,7 +504,7 @@
       if (p.status === 'rejected' && q.status === 'rejected') toast(p.reason.message, 'error');
       else toast('Refreshed');
     }
-    if (opts.quiet && editing()) { S.repaint = true; updateChrome(); } else render({ data: true });
+    if (opts.quiet && (editing() || $('.settings-card[data-dirty]'))) { S.repaint = true; updateChrome(); } else render({ data: true });
     chatPoll();
     if (S.refreshAgain) { S.refreshAgain = false; refreshAll({ quiet: true }); }
   }
@@ -510,8 +516,9 @@
   // text box in the page is open it waits, and paints when he leaves it. A new build of the page reloads it, same rule.
   const POLL_MS = 12000;
   const editing = () => $('#dialog').open || $('#viewer').open || S.busy
-    || (document.activeElement instanceof HTMLTextAreaElement && !!document.activeElement.closest('#main'));
-  const unsent = () => [...S.drafts.values()].some((d) => (d.comment || '').trim() || (d.draft || '').trim())
+    || (document.activeElement instanceof Element && !!document.activeElement.closest('#main input, #main textarea, #main select'));
+  const unsent = () => !!$('.settings-card[data-dirty]') || [...S.drafts.values()].some((d) => (d.comment || '').trim() || (d.draft || '').trim()
+    || d.answered !== undefined || d.choice || d.selections?.length || d.rewrite || d.approve)
     || !!($('#chat-input') && $('#chat-input').value.trim());
 
   async function checkFresh(force) {
@@ -534,7 +541,7 @@
   // Whatever had to wait for him: a held-back paint, then a new build.
   function settle() {
     if (editing()) return;
-    if (S.repaint) { S.repaint = false; render({ data: true }); }
+    if (S.repaint && !$('.settings-card[data-dirty]')) { S.repaint = false; render({ data: true }); }
     if (S.newBuild && !unsent()) {
       let done = null;
       try { done = sessionStorage.getItem('careerapp.reloadedFor'); sessionStorage.setItem('careerapp.reloadedFor', S.newBuild); } catch { /* storage blocked */ }
@@ -643,6 +650,10 @@
   function payChip(p) {
     const n = payOf(p);
     return n ? h('span', { class: 'chip num pay', title: str(p.posting.pay), 'aria-label': payLabel(n) }, h('span', null, payParts(n))) : null;
+  }
+  function payValue(p) {
+    const n = payOf(p);
+    return n ? h('span', {class: 'num pay', 'aria-label': payLabel(n)}, payParts(n)) : str(p.posting?.pay);
   }
 
   // ---------- small views ----------
@@ -914,7 +925,7 @@
 
   function showKeys() {
     const rows = [
-      ['1', 'Today'], ['2', 'Listings'], ['3', 'Questions'], ['4', 'Applied'], ['j / k', 'Next / previous row'], ['Enter', 'Open the row or group'],
+      ['1', 'Home'], ['2', 'Jobs'], ['3', 'Questions'], ['4', 'Applied'], ['5', 'You'], ['j / k', 'Next / previous row'], ['Enter', 'Open the row'],
       ['/', 'Search the inbox'], ['Esc', 'Back to the list, or leave a text box'], ['r', 'Refresh'],
       ['a / s', 'Approve / Skip the open posting'], ['y / n', 'Yes / No on a yes-no question'],
       ['c', 'Write a comment on the open question'], ['Enter', 'Send from a text box'], ['Shift + Enter', 'New line in a text box'],
@@ -964,7 +975,9 @@
     const id = parts[1] && ID_RE.test(parts[1]) ? parts[1] : null;
     if (parts[0] === 'questions') return { tab: 'questions', id };
     if (parts[0] === 'posting') return { tab: 'inbox', id };
-    if (parts[0] === 'inbox' || parts[0] === 'listings') return { tab: 'inbox', id: null };
+    if (['inbox', 'listings', 'jobs'].includes(parts[0])) return { tab: 'inbox', id: null };
+    if (parts[0] === 'you') return { tab: 'you', id: ['personal', 'agents', 'preferences', 'signins'].includes(parts[1]) ? parts[1] : null };
+    if (parts[0] === 'description') return { tab: 'description', id };
     if (parts[0] === 'pair') return { tab: 'pair', id: null };
     if (parts[0] === 'setup') return { tab: 'setup', id: null };
     if (parts[0] === 'applied') return { tab: 'applied', id };
@@ -979,9 +992,9 @@
   const previewHash = (id) => '#/preview/' + encodeURIComponent(id);
   // The list a posting detail goes back to: Today's rows open postings under #/today/<id>, the Inbox's under #/posting/,
   // the Applied tab's under #/applied/<id>.
-  const LIST_OF = { today: ['#/today', 'Today'], applied: ['#/applied', 'Applied'], questions: ['#/questions', 'Questions'] };
+  const LIST_OF = { today: ['#/home', 'Home'], applied: ['#/applied', 'Applied'], questions: ['#/questions', 'Questions'] };
   const listHash = () => (LIST_OF[S.route.tab] || ['#/inbox'])[0];
-  const listName = () => (S.route.tab === 'today' || S.route.tab === 'applied' ? LIST_OF[S.route.tab][1] : 'Listings');
+  const listName = () => (S.route.tab === 'today' || S.route.tab === 'applied' ? LIST_OF[S.route.tab][1] : 'Jobs');
   const isPostingTab = (tab) => tab === 'inbox' || tab === 'today' || tab === 'applied';
   const questionHash = (id) => '#/questions/' + encodeURIComponent(id);
 
@@ -996,6 +1009,7 @@
       if (shown !== S.route.id) { history.replaceState(null, '', questionHash(shown)); S.route.id = shown; }
     }
     const routeChanged = !prev || prev.tab !== S.route.tab || prev.id !== S.route.id;
+    if (routeChanged) window.scrollTo(0, 0);
     if (S.route.tab === 'preview' && prev && prev.tab !== 'preview') S.previewBack = routeHash(prev);
     if (routeChanged && prev) setTimeout(() => { if (['preview', 'today'].includes(S.route.tab) && S.route.id) refreshPreview(S.route.id); checkFresh(); }, 0);
     updateChrome();
@@ -1013,12 +1027,14 @@
       return renderPair(main);
     }
     if (S.route.tab === 'setup') return renderSetup(main);
+    if (S.route.tab === 'you') return renderYou(main, S.route.id);
+    if (S.route.tab === 'description') return renderDescription(main, S.route.id);
     if (S.route.tab === 'mod') return renderModPage(main, S.route.id);
     const kind = S.route.tab;
     let split = $('.split', main);
     const fresh = !split || S.view !== kind;
     if (fresh) {
-      split = h('div', { class: 'split' }, h('section', { class: 'pane-list', 'aria-label': kind === 'today' ? 'Today' : kind === 'inbox' ? 'Postings' : kind === 'applied' ? 'Applications' : 'Questions' }),
+      split = h('div', { class: 'split' }, h('section', { class: 'pane-list', 'aria-label': kind === 'today' ? 'Home' : kind === 'inbox' ? 'Jobs' : kind === 'applied' ? 'Applications' : 'Questions' }),
         h('section', { class: 'pane-detail', 'aria-label': 'Detail' }));
       main.replaceChildren(split);
       S.view = kind;
@@ -1027,8 +1043,8 @@
     split.classList.toggle('has-detail', !!S.route.id);
     const list = $('.pane-list', split), detail = $('.pane-detail', split);
     if (fresh || opts.data || opts.list) {
-      if (kind === 'today') renderToday(list); else if (kind === 'inbox') renderInbox(list);
-      else if (kind === 'applied') renderApplied(list); else renderQuestionList(list);
+      if (kind === 'today') renderHome(list); else if (kind === 'inbox') renderJobs(list);
+      else if (kind === 'applied') renderApplied(list); else renderCompanyQuestions(list);
       renderModPanels(list, kind);
     }
     if (routeChanged) S.revealPending = !!S.route.id;
@@ -1062,9 +1078,8 @@
     const cur = $(`.tabs a[data-tab="${tab}"]`);
     if (cur) cur.setAttribute('aria-current', 'page');
     // Questions: open questions (minus the ones a top row already stands for) plus Ready to submit.
-    const hidden = questionsShownAsRows();
-    const open = visibleQuestions().filter((q) => q.status === 'open' && !hidden.has(q.id)).length
-      + S.postings.filter((p) => ACTION_OF(p) === 'submit').length;
+    const open = pendingQuestions().length
+      + (S.context?.settings?.review_mode === 'one_tap' ? 0 : S.postings.filter(readyToSend).length);
     const badge = $('#qbadge');
     badge.hidden = !open;
     badge.textContent = String(open);
@@ -1078,8 +1093,10 @@
     abadge.textContent = String(active);
     // Listings carries no badge: badges are for things that wait on him.
     $('#btn-pair').toggleAttribute('aria-current', tab === 'pair');
+    document.body.dataset.screen = tab;
+    document.body.classList.toggle('has-posting', !!S.route.id && isPostingTab(tab));
     chatChrome();
-    document.title = open ? `(${open}) Career` : 'Career';
+    document.title = open ? `(${open}) Job Search` : 'Job Search';
   }
 
   function markCurrent(list) {
@@ -1109,29 +1126,23 @@
     }
   }
 
-  // Deep links (WhatsApp, j/k) can land on a row inside a closed group: open that group so the row shows.
+  // Deep links keep the matching flat-list row visible on wide screens.
   function revealCurrent(list, kind) {
-    if (kind === 'today') {
-      const it = todayItems().find((x) => x.p.id === S.route.id);
-      if (!it) return;
-      S.revealPending = false;
-      if (it.cleared && !S.showCleared) { S.showCleared = true; renderToday(list); }
-    } else if (kind === 'inbox') {
+    if (isPostingTab(kind)) {
       const p = S.byId.get(S.route.id);
-      if (!p) return;                         // not loaded yet: try again when the data arrives
+      if (!p) return;
       S.revealPending = false;
-      if (!$(`.group [data-id="${CSS.escape(p.id)}"]`, list)) {
-        const key = sectionOf(p.status) + '|' + p.company;
-        if (S.query.trim()) S.searchCollapsed.delete(key); else S.opened.add(key);
-        renderInbox(list);
+      if (kind === 'inbox' && !$(`[data-id="${CSS.escape(p.id)}"]`, list)) {
+        S.jobFilter = 'all'; S.query = ''; renderJobs(list);
       }
     } else {
       const q = S.qById.get(S.route.id);
       if (!q) return;
       S.revealPending = false;
-      if (q.status !== 'open' && !S.showAnswered) { S.showAnswered = true; renderQuestionList(list); }
     }
     const row = $(`[data-id="${CSS.escape(S.route.id)}"]`, list);
+    const toggle = row?.closest('section.group')?.querySelector('button.company[aria-expanded=false]');
+    if (toggle) toggle.click();
     if (row && WIDE.matches) row.scrollIntoView({ block: 'nearest' });
   }
 
@@ -1223,6 +1234,168 @@
     return panel;
   }
 
+  // The base screens share the same record and action contracts as mods.
+  function pageTitle(title, subtitle) {
+    return h('header', {class: 'page-heading'}, h('h1', null, title), subtitle ? h('p', null, subtitle) : null);
+  }
+  function applicationGroup(p) {
+    const a = p.application;
+    if (!a) return null;
+    if (a.active === false || ['rejected', 'closed', 'withdrawn'].includes(a.state)) return 'closed';
+    if (a.has_reply) return 'active';
+    return ['submitted', 'submitting', 'unconfirmed', 'viewed', 'under_review', 'waiting'].includes(a.state) ? 'waiting' : 'active';
+  }
+  function homeLink(label, count, href, action) {
+    return h('a', {class: 'home-row', href}, h('span', {class: 'grow'}, h('b', {class: 'num'}, String(count)), ' ', label),
+      h('span', {class: 'small'}, action));
+  }
+  function renderHome(pane) {
+    const state = loadState('postings', 'your jobs') || loadState('questions', 'questions');
+    if (state) return pane.replaceChildren(pageTitle('Job Search'), state);
+    const date = new Intl.DateTimeFormat(undefined, {weekday: 'long', month: 'short', day: 'numeric'}).format(new Date());
+    const next = S.context?.next_run;
+    const heading = pageTitle('Job Search', `${date} · ${next ? 'next run ' + stamp(next) : 'No run scheduled'}`);
+    const input = h('input', {type: 'url', placeholder: 'Paste a job link', 'aria-label': 'Job link', required: true});
+    const add = h('button', {type: 'submit', class: 'btn link'}, 'Add');
+    const message = h('p', {class: 'small', role: 'status'});
+    const paste = h('form', {class: 'paste-bar', onsubmit: async event => {
+      event.preventDefault(); if (!input.value.trim()) return;
+      add.disabled = true;
+      try {
+        await api('/intake', {method: 'POST', body: {url: input.value.trim(), channel: 'forwarded'}});
+        input.value = ''; message.textContent = 'Added. Your agent will prepare this application.'; refreshAll({quiet: true});
+      } catch (error) { message.textContent = error.message; }
+      add.disabled = false;
+    }}, input, add);
+    const all = S.postings.filter(p => p.application);
+    const ready = S.context?.settings?.review_mode === 'one_tap' ? [] : S.postings.filter(readyToSend);
+    const questions = pendingQuestions();
+    const signins = questions.filter(q => q.topic === 'site' || /sign.in|log.in/i.test(q.applies_to?.human_step || ''));
+    const latest = h('section', {class: 'home-card'}, h('h2', null, 'Latest'));
+    const run = S.context?.run;
+    if (run?.at) latest.append(h('button', {type: 'button', class: 'home-row', onclick: () => showRun(run)}, h('span', {class: 'grow'},
+      `Run ${dayOf(run.at)} · ${run.today?.items?.length ?? 0} jobs`), h('span', {class: 'small'}, 'Read')));
+    const events = all.flatMap(p => (p.application.timeline || []).filter(e => e.kind === 'email').map(e => ({p, e})))
+      .sort((a, b) => String(b.e.at).localeCompare(String(a.e.at)));
+    latest.append(...events.slice(0, 3).map(({p, e}) => h('a', {class: 'home-row', href: appliedHash(p.id)},
+      h('span', {class: 'grow'}, `${p.company}: ${e.subject || noDash(e.text || 'Reply')}`), h('span', {class: 'small muted'}, dayOf(e.at)))));
+    if (!run?.at && !events.length) latest.append(h('p', {class: 'muted'}, 'Replies and run summaries will appear here.'));
+    const needs = h('section', {class: 'home-card'}, h('h2', null, 'Needs you'),
+      homeLink('ready to send', ready.length, '#/questions', 'Questions'),
+      homeLink('questions to answer', questions.length, '#/questions', 'Questions'),
+      homeLink('new jobs to approve', S.postings.filter(p => isOpenStatus(p.status)).length, '#/jobs', 'Jobs'),
+      ...signins.map(q => h('a', {class: 'home-row', href: '#/you/signins', onclick: event => {
+        const site = signInSite(q); if (site) { event.preventDefault(); openSignIn(site, event.currentTarget); }
+      }}, h('span', {class: 'grow'}, q.title), 'Sign in')));
+    const target = S.context?.settings?.daily_target;
+    const submitted = all.filter(p => p.application.sent);
+    const localDay = value => new Date(value).toLocaleDateString();
+    const today = submitted.filter(p => localDay(p.application.submitted_at) === localDay(new Date())).length;
+    const days = new Set(submitted.map(p => localDay(p.application.submitted_at)));
+    let streak = 0, day = new Date();
+    if (!days.has(localDay(day))) day.setDate(day.getDate() - 1);
+    while (days.has(localDay(day))) { streak++; day.setDate(day.getDate() - 1); }
+    const progress = h('section', {class: 'home-card'}, h('h2', null, 'Today'),
+      h('div', {class: 'meter', role: 'progressbar', 'aria-label': 'Daily target', 'aria-valuemin': 0,
+        'aria-valuemax': target || Math.max(1, today), 'aria-valuenow': Math.min(today, target || today)}, meterFill(target ? Math.min(100, today / target * 100) : 0)),
+      h('p', {class: 'small muted'}, `${today}${target ? ' of ' + target : ' sent · target not set'} · ${streak}-day streak`));
+    const week = Date.now() - 7 * 86400000;
+    const stats = h('section', {class: 'home-card'}, h('h2', null, 'Stats'), h('div', {class: 'stats-grid'},
+      [[submitted.length, 'sent'], ...['waiting', 'active', 'closed'].map(kind => [all.filter(p => applicationGroup(p) === kind).length, kind])]
+        .map(([n, label]) => h('a', {href: '#/applied', class: 'stat'}, h('b', {class: 'num'}, n), h('span', null, label)))),
+      h('p', {class: 'small muted'}, `This week: ${submitted.filter(p => Date.parse(p.application.submitted_at) >= week).length} sent · ${events.filter(({e}) => Date.parse(e.at) >= week).length} replies`));
+    pane.replaceChildren(heading, paste, message, latest, needs, progress, stats,
+      ...(S.contextError ? [h('p', {class: 'warn-line'}, S.contextError)] : []));
+  }
+
+  function showRun(run) {
+    const dlg = $('#dialog');
+    const items = run.today?.items || [];
+    dlg.replaceChildren(h('div', {class: 'dlg stack'}, h('h2', {id: 'dialog-title'}, 'Run summary'),
+      h('p', {class: 'muted'}, stamp(run.at)),
+      h('p', null, `${items.length} jobs · ${run.state || 'Recorded'}`),
+      items.map(item => h('p', null, [item.company, item.title, item.state || item.status].filter(Boolean).join(' · '))),
+      (run.mail || []).map(item => h('p', null, item.subject || item.text || 'Mail update')),
+      h('a', {href: '#/jobs', onclick: () => dlg.close()}, 'View jobs'),
+      h('button', {type: 'button', class: 'btn', onclick: () => dlg.close()}, 'Done')));
+    dlg.onclose = null; dlg.showModal();
+  }
+
+  function showEmail(p) {
+    const mail = p.application?.mail?.[0];
+    if (!mail) return;
+    const dlg = $('#dialog');
+    dlg.replaceChildren(h('div', {class: 'dlg stack'}, h('h2', {id: 'dialog-title'}, mail.subject || 'Email received'),
+      h('p', {class: 'muted'}, [mail.sender, mail.date || mail.at].filter(Boolean).join(' · ')),
+      h('p', null, mail.text || 'A message was recorded for this application.'),
+      safeUrl(mail.url) ? extLink(mail.url, 'Open original email') : h('button', {type: 'button', class: 'btn', onclick: () => {
+        dlg.close(); chatToggle(true); $('#chat-input').value = `Open the saved email about ${p.title} at ${p.company}. Message: ${mail.message_id || mail.thread_id || mail.subject}`;
+        $('#chat-input').dispatchEvent(new Event('input'));
+      }}, 'Ask your agent to open it'),
+      h('button', {type: 'button', class: 'btn', onclick: () => dlg.close()}, 'Done')));
+    dlg.onclose = null; dlg.showModal();
+  }
+
+  function renderJobs(pane) {
+    const state = loadState('postings', 'your jobs');
+    if (state) return pane.replaceChildren(pageTitle('Jobs'), state);
+    const input = h('input', {type: 'search', class: 'search', placeholder: 'Search jobs', 'aria-label': 'Search jobs', value: S.query});
+    const rows = h('div', {class: 'jobs-list'}), selection = h('div', {class: 'job-selection'});
+    const update = () => {
+      selection.replaceChildren();
+      if (S.request) selection.append(requestStatus(S.request));
+      const picked = [...S.selectedJobs].map(id => S.byId.get(id)).filter(p => p && isOpenStatus(p.status));
+      if (picked.length) {
+        // The selected IDs still pass through the existing current-request preview.
+        S.batchOff = new Set();
+        selection.append(todayApplyPanel(picked.map(p => ({p}))));
+      }
+      document.body.classList.toggle('has-selection', !!picked.length);
+    };
+    const draw = () => {
+      const q = S.query.trim().toLowerCase();
+      const posts = S.postings.filter(p => p.status !== 'variant' && (S.jobFilter !== 'new' || isOpenStatus(p.status)) &&
+        (!q || `${p.title} ${p.company} ${p.location || ''}`.toLowerCase().includes(q)))
+        .sort((a, b) => String(b.first_seen || '').localeCompare(String(a.first_seen || '')));
+      const row = p => {
+        const tick = isOpenStatus(p.status) ? h('input', {type: 'checkbox', checked: S.selectedJobs.has(p.id), 'data-job-select': p.id,
+          'aria-label': `Select ${p.title} at ${p.company}`, onchange: event => {
+            if (event.target.checked) S.selectedJobs.add(p.id); else S.selectedJobs.delete(p.id);
+            update();
+          }}) : null;
+        return h('article', {class: 'job-list-row'}, tick, h('a', {class: 'row', href: postingHash(p.id), 'data-id': p.id},
+          logoView(logoOf(p), p.company, 38, 10), h('span', {class: 'body'}, h('span', {class: 'title'}, p.title),
+            h('span', {class: 'sub'}, p.company), h('span', {class: 'sub'}, p.location || 'Location not stated'),
+            payOf(p) || p.posting?.pay ? h('span', {class: 'pay-summary small'}, payValue(p)) : null, modRowExtras(p))));
+      };
+      if (modPresentations().some(mod => mod.grouping)) {
+        rows.replaceChildren(...groupByCompany(posts).map(group => {
+          const key = 'jobs-mod|' + group.key;
+          const content = h('div', {hidden: !S.opened.has(key)}, group.rows.map(row));
+          const toggle = h('button', {type: 'button', class: 'company', 'aria-expanded': String(!content.hidden), onclick: () => {
+            content.hidden = !content.hidden;
+            if (content.hidden) S.opened.delete(key); else S.opened.add(key);
+            toggle.setAttribute('aria-expanded', String(!content.hidden));
+          }}, h('span', {class: 'name'}, group.company), String(group.rows.length));
+          return h('section', {class: 'group'}, toggle, content);
+        }));
+      } else rows.replaceChildren(...posts.map(row));
+      if (!posts.length) rows.append(h('div', {class: 'empty'}, S.loaded.postings ? 'No jobs here yet.' : 'Loading jobs…'));
+    };
+    input.addEventListener('input', () => { S.query = input.value; draw(); });
+    pane.replaceChildren(pageTitle('Jobs'), h('div', {class: 'segmented', 'aria-label': 'Jobs shown'},
+      [['new', 'New for you'], ['all', 'All jobs']].map(([id, label]) => h('button', {type: 'button', class: 'seg',
+        'aria-pressed': String(S.jobFilter === id), onclick: () => { S.jobFilter = id; renderJobs(pane); }}, label))), input, rows, selection);
+    draw(); update();
+  }
+
+  function renderDescription(main, id) {
+    const p = S.byId.get(id);
+    main.replaceChildren(h('section', {class: 'single stack'}, backButton(postingHash(id || ''), 'Posting'),
+      pageTitle('Full description', p ? `${p.company} · ${p.title}` : ''), p ? postingCard(p) : h('p', null, 'Posting not found.')));
+    S.view = 'description';
+  }
+
   function renderToday(pane) {
     const state = loadState('batch', 'the batch');
     if (state) return pane.replaceChildren(state);
@@ -1303,6 +1476,7 @@
   // stay under "Approved"; once submitted, a posting moves to the Applied tab.
   const ACTION_OF = (p) => (p && p.status === 'ready' && p.review_summary && typeof p.review_summary === 'object' ? p.review_summary.action : null);
   const needsReview = (p) => ['submit', 'answer', 'hold'].includes(ACTION_OF(p));
+  const readyToSend = p => p.status === 'ready' && (p.review_summary?.daily_ready === true || ACTION_OF(p) === 'submit');
   const waitsOnUser = (p) => ['submit', 'answer'].includes(ACTION_OF(p));
   const SUBMIT_YES = 'Submit it';
   const reviewBoxOf = (q) => {
@@ -1401,8 +1575,9 @@
     if (!r) return '#/questions';
     if (r.tab === 'applied') return r.id ? appliedHash(r.id) : '#/applied';
     if (r.tab === 'questions') return r.id ? questionHash(r.id) : '#/questions';
-    if (r.tab === 'today') return r.id ? todayHash(r.id) : '#/today';
-    if (r.tab === 'inbox') return r.id ? postingHash(r.id) : '#/inbox';
+    if (r.tab === 'today') return r.id ? todayHash(r.id) : '#/home';
+    if (r.tab === 'inbox') return r.id ? postingHash(r.id) : '#/jobs';
+    if (r.tab === 'you') return '#/you' + (r.id ? '/' + r.id : '');
     return '#/questions';
   }
 
@@ -1656,8 +1831,7 @@
   }
 
   // ---------- applied: every application from the submit onward (serve.py `application`) ----------
-  // State chip colours: submitted neutral, under review orange, interview blue, offer green, rejected red, closed grey.
-  const STATE_CHIP = { submitting: 'accent', submitted: '', under_review: 'orange', interview: 'accent', offer: 'green', rejected: 'red', closed: '' };
+  const STATE_CHIP = { submitting: 'accent', submitted: 'green', under_review: 'orange', interview: 'reply', offer: 'reply', rejected: 'red', closed: '' };
   const STATE_ICON = { submitting: 'plane', submitted: 'plane', under_review: 'clock', interview: 'people', offer: 'seal', rejected: 'x', closed: 'x' };
   const actAt = (p) => { const d = new Date(p.application.last_activity_at || p.application.submitted_at || 0); return isNaN(d) ? 0 : +d; };
   function appliedList() {
@@ -1687,6 +1861,8 @@
         h('span', { class: 'sub' }, [p.company, sub ? `submitted ${sub}` : null,
           days != null ? (days === 0 ? 'today' : `${days} d ago`) : null].filter(Boolean).join(' · ')),
         h('span', { class: 'chips' }, stateChip(a),
+          a.viewed ? h('span', {class: 'chip accent'}, 'Viewed') : null,
+          a.has_reply ? h('span', {class: 'chip reply'}, 'Email received') : null,
           last && !/^submitted\b/i.test(last) ? h('span', { class: 'small muted' }, noDash(last) + (dayOf(a.last_event.at) ? `, ${dayOf(a.last_event.at)}` : '')) : null)));
   }
 
@@ -1694,22 +1870,22 @@
     const state = loadState('postings', 'postings');
     if (state) return pane.replaceChildren(state);
     const all = appliedList();
-    const active = all.filter((p) => p.application.active), closed = all.filter((p) => !p.application.active);
-    const want = S.appliedFilter === 'closed' ? 'closed' : 'active';
+    const groups = Object.fromEntries(['waiting', 'active', 'closed'].map(kind => [kind, all.filter(p => applicationGroup(p) === kind)]));
+    const want = ['waiting', 'active', 'closed'].includes(S.appliedFilter) ? S.appliedFilter : 'waiting';
     const seg = h('div', { class: 'segmented', role: 'group', 'aria-label': 'Applications shown' },
-      [['active', 'Active', active.length], ['closed', 'Closed', closed.length]].map(([v, label, n]) => h('button', {
+      [['waiting', 'Waiting', groups.waiting.length], ['active', 'Active', groups.active.length], ['closed', 'Closed', groups.closed.length]].map(([v, label, n]) => h('button', {
         type: 'button', class: 'seg', 'aria-pressed': String(want === v),
         onclick: () => { S.appliedFilter = v; renderApplied(pane); markCurrent(pane); },
       }, label, h('span', { class: 'seg-count num' }, String(n)))));
-    const rows = want === 'closed' ? closed : active;
-    const out = [seg];
+    const rows = groups[want];
+    const out = [pageTitle('Applied'), seg];
     if (!all.length) {
       out.push(h('div', { class: 'empty' }, h('div', { class: 'big' }, 'Nothing submitted yet.'),
         'Applications appear here after you approve the submit.'));
     } else if (!rows.length) {
-      out.push(h('div', { class: 'empty' }, want === 'closed' ? 'No closed applications.' : 'No active applications.'));
+      out.push(h('div', { class: 'empty' }, `No ${want} applications.`));
     } else {
-      out.push(h('div', { class: 'sec-head' }, icon('plane'), `${want === 'closed' ? 'Closed' : 'Active'} · ${rows.length}`),
+      out.push(h('div', { class: 'sec-head' }, `${want[0].toUpperCase() + want.slice(1)} · ${rows.length}`),
         h('div', { class: 'group' }, rows.map((p) => appliedRow(p))));
     }
     if (S.lastRefreshed) out.push(h('div', { class: 'sec-foot' }, `Updated ${fmtTime.format(S.lastRefreshed)} · press r to refresh`));
@@ -1913,43 +2089,52 @@
       return pane.replaceChildren(backButton(listHash(), listName()),
         S.loaded.postings ? h('div', { class: 'empty' }, h('div', { class: 'big' }, 'Posting not found'), id) : h('div', { class: 'empty' }, 'Loading…'));
     }
-    const images = (Array.isArray(p.company_info && p.company_info.images) ? p.company_info.images : []).filter((x) => x && str(x.file));
-    const showReview = showsReview(p);
-    const review = showReview ? reviewFor(p) : null;
+    const b = p.posting || {};
+    const facts = [['Role', b.role || b.team || p.title], ['Location', p.location || b.location],
+      ['Start', b.start || b.term], ['Pay', payValue(p)]];
     const inner = h('div', { class: 'detail-inner stack' },
       h('div', null, backButton(listHash(), listName()), postingHeader(p)),
-      p.application ? timelineCard(p) : null,
-      showReview ? applicationCard(p) : null,
-      images.length ? imageGrid(images) : null,
-      p.summary_ai ? summaryCard(p.summary_ai) : pendingCard('Summary not generated yet'),
-      postingCard(p),
-      p.company_info ? companyCard(p.company_info, p.company) : pendingCard('Company research not generated yet'),
-      materialsCard(p),
-      Array.isArray(p.history) && p.history.length ? historyCard(p.history) : null);
-    pane.replaceChildren(inner, actionBar(p, review));
+      h('dl', {class: 'job-facts'}, facts.map(([key, value]) => [h('dt', null, key), h('dd', null, value || 'Not stated')])),
+      h('div', {class: 'posting-links'}, safeUrl(b.apply_url || p.url) ? extLink(b.apply_url || p.url, 'Open link') : null,
+        h('a', {href: '#/description/' + encodeURIComponent(p.id)}, 'Full description')),
+      h('section', {class: 'posting-section'}, h('h2', null, 'The job'), arr(b.responsibilities).length ? bullets(arr(b.responsibilities).slice(0, 5)) : h('p', {class: 'muted'}, 'See the full description.')),
+      h('section', {class: 'posting-section'}, h('h2', null, 'Required'), arr(b.requirements).length ? bullets(arr(b.requirements).slice(0, 6)) : h('p', {class: 'muted'}, 'See the full description.')),
+      ...modActions(p));
+    const actions = h('div', {class: 'actionbar'}, h('div', {class: 'inner'}));
+    if (['new', 'enriched', 'skipped'].includes(p.status)) {
+      $('.inner', actions).append(h('button', {type: 'button', class: 'btn', onclick: () => rule(p, 'skipped')}, 'Skip'),
+        h('button', {type: 'button', class: 'btn primary', onclick: () => {
+          S.batchOff = new Set();
+          const dlg = $('#dialog');
+          dlg.replaceChildren(h('div', {class: 'dlg stack'}, h('h2', {id: 'dialog-title'}, `Apply · ${p.company}`),
+            todayApplyPanel([{p}]), h('button', {type: 'button', class: 'btn', onclick: () => dlg.close()}, 'Close')));
+          dlg.showModal();
+        }}, 'Apply'));
+    } else if (p.status === 'ready' || p.application) {
+      $('.inner', actions).append(h('a', {class: 'btn primary', href: previewHash(p.id)}, p.application ? 'What was sent' : 'Review'));
+    }
+    pane.replaceChildren(inner, ...($('.inner', actions).childElementCount ? [actions] : []));
   }
 
   function postingHeader(p) {
-    const d = datesOf(p);
-    const line = detailLine(d);
-    const variants = (Array.isArray(p.variants) ? p.variants : []).filter((v) => v && str(v.label || v.id));
-    const r = p.ruling || {};
-    return h('div', null,
-      h('div', { class: 'd-company' }, logoView(logoOf(p), p.company, 28, 6), p.company, copyRef(jobRef(p), 'inline')),
-      h('h1', { class: 'd-title' }, p.title),
-      websiteOf(p) ? h('div', { class: 'line website' }, icon('globe'), extLink(websiteOf(p))) : null,
-      str(p.location) ? h('div', { class: 'line' }, icon('pin'), p.location) : null,
-      payLine(p),
-      (line || d.note) ? h('div', { class: `datebox ${line && line.hard ? d.level : ''}` },
-        line ? h('div', { class: `main ${line.hard ? 'hard' : 'soft'}` }, icon(levelIcon(d.level)), line.text) : null,
-        d.note ? h('div', { class: 'note' }, d.note) : null,
-        !d.note && d.reason && actSoon(d) ? h('div', { class: 'note' }, d.reason) : null) : null,
-      variants.length ? h('div', { class: 'line' }, 'Also posted as: ',
-        variants.map((v, i) => [i ? ', ' : '', safeUrl(v.url) ? extLink(v.url, str(v.label || v.id)) : str(v.label || v.id)])) : null,
-      h('div', { class: 'hstack', style: 'margin-top:8px' }, statusBadge(p.status), fitBadge(fitOf(p)), h('span', { class: 'grow' }),
-        safeUrl(p.url) ? h('a', { href: safeUrl(p.url), target: '_blank', rel: 'noopener noreferrer', class: 'small' }, 'Open posting ', icon('external', 'inline-icon')) : null),
-      r.decision ? h('div', { class: 'small muted', style: 'margin-top:6px' },
-        `Ruled ${r.decision}` + (str(r.reason) ? `: ${r.reason}` : '') + (r.by ? ` (${r.by})` : '')) : null);
+    const a = p.application;
+    let state = '', text = '', link = null;
+    if (a) {
+      state = applicationGroup(p) === 'active' ? 'reply' : applicationGroup(p) === 'closed' ? 'new' : 'sent';
+      text = a.last_event?.text || `Sent${a.submitted_at ? ' · ' + dayOf(a.submitted_at) : ''}`;
+      if (['submitting', 'unconfirmed'].includes(a.state)) { state = 'filling'; text = a.label; }
+      link = h('a', {href: previewHash(p.id)}, 'What was sent');
+      if (a.has_reply) {
+        text = a.mail[0]?.subject || 'Email received';
+        link = h('button', {type: 'button', class: 'btn link', onclick: () => showEmail(p)}, 'Open email');
+      }
+    } else if (p.status === 'ready') {
+      state = ACTION_OF(p) === 'hold' ? 'filling' : 'waiting';
+      text = readyToSend(p) ? 'Ready for your review' : ACTION_OF(p) === 'answer' ? 'Waiting on your answer' : 'Your agent is checking this application';
+      link = h('a', {href: !readyToSend(p) && ACTION_OF(p) === 'answer' ? '#/questions' : previewHash(p.id)}, !readyToSend(p) && ACTION_OF(p) === 'answer' ? 'Answer' : 'Review');
+    } else if (['approved', 'tailored'].includes(p.status)) { state = 'filling'; text = 'Your agent is preparing this application'; }
+    return h('div', {class: 'posting-heading'}, h('div', {class: 'd-company'}, p.company), h('h1', {class: 'd-title'}, p.title),
+      text ? h('div', {class: `posting-stage stage-${state}`}, h('span', {class: 'grow'}, text), link) : null);
   }
 
   function payLine(p) {
@@ -2610,6 +2795,190 @@
     pane.replaceChildren(...out);
   }
 
+  function companyOfQuestion(q) {
+    const p = S.byId.get(q.posting_id || q.applies_to?.posting_id);
+    return p?.company || (q.topic === 'site' ? 'Sign-ins' : 'Your search');
+  }
+  function pendingQuestions() {
+    const rows = visibleQuestions().filter(q => q.status === 'open' && !submitTarget(q));
+    for (const p of S.postings) {
+      for (const field of p.review_summary?.flagged_fields || []) {
+        if (rows.some(q => (q.posting_id || q.applies_to?.posting_id) === p.id &&
+          (q.applies_to?.form_question === field.name || reviewBoxOf(q)?.key === field.key))) continue;
+        rows.push({id: `review-${p.id}-${field.key}`, posting_id: p.id, status: 'open', kind: 'confirm',
+          title: field.label, question: field.label, context: String(field.value ?? ''), review_field: field,
+          applies_to: {review_box: {posting_id: p.id, key: field.key}}});
+      }
+    }
+    return rows;
+  }
+  function questionContext(q) {
+    const lines = (str(q.context) || '').split('\n');
+    const pid = q.posting_id || q.applies_to?.posting_id, p = S.byId.get(pid);
+    if (p && lines.at(-1)?.startsWith('In the app: ') && lines.at(-1).endsWith('/web/#/posting/' + pid)) {
+      lines.pop();
+      if (lines.at(-1) === 'Posting: ' + (p.apply_url || p.posting?.apply_url || p.url || p.posting?.url)) lines.pop();
+    }
+    return lines.join('\n').trim();
+  }
+  function proposedAnswer(q) {
+    if (q.status !== 'open') return null;
+    return q.kind === 'confirm' && !q.applies_to?.human_step ? str(q.context) : str(q.proposed_answer || q.draft_answer);
+  }
+  function markedAnswer(q) {
+    const d = draftOf(q.id), ask = conversation(q).latestAsk;
+    if (d.rewrite) return null;
+    if (q.review_field) return d.answered !== undefined ? d.answered.trim() || null : d.approve ? 'Confirmed' : null;
+    if (['choice', 'yesno'].includes(kindOf(ask))) return d.choice || null;
+    if (kindOf(ask) === 'multiselect') return (d.selections || []).length ? d.selections.join('; ') : null;
+    if (d.answered !== undefined) return d.answered.trim() || null;
+    return proposedAnswer(q) ? (q.kind === 'confirm' ? 'Confirmed' : proposedAnswer(q)) : null;
+  }
+  function companyQuestionCard(company, rows) {
+    rows = [...rows].sort((a, b) => cmp(a.posting_id || a.applies_to?.posting_id || '', b.posting_id || b.applies_to?.posting_id || ''));
+    const body = h('div', {class: 'company-questions'});
+    const count = h('span', {class: 'small muted'}), status = h('p', {class: 'small', role: 'status'});
+    const send = h('button', {type: 'button', class: 'btn primary company-send'}, 'Send');
+    const marked = q => !!(markedAnswer(q) || draftOf(q.id).comment.trim() || draftOf(q.id).rewrite);
+    const update = () => {
+      const n = rows.filter(marked).length;
+      count.textContent = `${n} of ${rows.length} marked`; send.disabled = !n || S.busy;
+      for (const q of rows) body.querySelector(`[data-question-item="${q.id}"]`)?.classList.toggle('marked', marked(q));
+    };
+    let lastPosting = null;
+    for (const q of rows) {
+      const pid = q.posting_id || q.applies_to?.posting_id, p = S.byId.get(pid);
+      if (pid !== lastPosting && p) body.append(h('a', {class: 'application-label', href: postingHash(p.id)}, p.title));
+      lastPosting = pid;
+      const d = draftOf(q.id), ask = conversation(q).latestAsk, kind = kindOf(ask), proposed = proposedAnswer(q);
+      const item = h('section', {class: 'question-item', 'data-question-item': q.id, 'data-review-field': q.review_field?.name});
+      const label = h('div', {class: 'question-label'}, h('span', null, q.question || q.title));
+      item.append(label);
+      if (q.review_field) {
+        item.append(...q.review_field.flags.map(flag => h('p', {class: 'small flag-note'}, flag.text || flag.message)),
+          h('button', {type: 'button', class: 'btn small', 'aria-pressed': String(!!d.approve), onclick: event => {
+            d.approve = !d.approve; event.currentTarget.setAttribute('aria-pressed', String(d.approve)); update();
+          }}, 'Approve'));
+      }
+      const human = !!q.applies_to?.human_step;
+      if (questionContext(q) && !proposed && !human) item.append(h('p', {class: 'small pre'}, questionContext(q)));
+      if (human) {
+        item.append(h('p', {class: 'small muted'}, q.context || 'Complete this step on the website, then mark it done here.'),
+          ...(q.command ? [commandBlock(q.command)] : []),
+          ...(/SIGN_IN|ACCOUNT/i.test(q.applies_to.human_step) ? [h('a', {class: 'btn small', href: '#/you/signins', onclick: event => {
+            const site = signInSite(q); if (site) { event.preventDefault(); openSignIn(site, event.currentTarget); }
+          }}, 'Sign in')] : []),
+          h('button', {type: 'button', class: 'btn small', 'aria-pressed': String(d.answered === 'Confirmed'), onclick: event => {
+            d.answered = d.answered === 'Confirmed' ? '' : 'Confirmed';
+            event.currentTarget.setAttribute('aria-pressed', String(d.answered === 'Confirmed')); update();
+          }}, /SIGN_IN|ACCOUNT/i.test(q.applies_to.human_step) ? 'I have signed in' : 'I have completed this step'));
+      } else if (['choice', 'yesno', 'multiselect'].includes(kind)) {
+        const options = kind === 'yesno' ? ['Yes', 'No'] : arr(ask.options);
+        const optionBox = h('div', {class: 'options'});
+        const selected = option => kind === 'multiselect' ? (d.selections || []).includes(option) : d.choice === option;
+        for (const option of options) optionBox.append(h('button', {type: 'button', class: 'opt', 'aria-pressed': String(selected(option)),
+          onclick: () => {
+            if (kind === 'multiselect') d.selections = selected(option) ? d.selections.filter(value => value !== option) : [...(d.selections || []), option];
+            else d.choice = selected(option) ? null : option;
+            [...optionBox.children].forEach((node, i) => node.setAttribute('aria-pressed', String(selected(options[i])))); update();
+          }}, option));
+        item.append(optionBox);
+      } else {
+        const field = h('div');
+        const draw = () => {
+          label.querySelector('button')?.remove();
+          if (proposed && !d.editing) {
+            if (!q.review_field || q.review_field.editable) label.append(h('button', {type: 'button', class: 'btn link small', onclick: () => { d.editing = true; d.editStart = d.answered ?? proposed; draw(); field.querySelector('textarea')?.focus(); }}, 'Edit'));
+            field.replaceChildren(h('div', {class: 'question-value'}, d.rewrite ? 'Rewrite requested. Send to ask your agent.' : d.answered ?? proposed));
+          } else {
+            const input = h('textarea', {rows: proposed ? 4 : 2, placeholder: 'Type your answer', 'aria-label': q.question || q.title});
+            input.value = d.answered ?? proposed ?? '';
+            input.addEventListener('input', () => { d.answered = input.value; d.rewrite = false; update(); });
+            field.replaceChildren(input);
+            if (proposed) field.append(h('div', {class: 'btn-row'},
+              h('button', {type: 'button', class: 'btn small primary', onclick: () => { d.answered = input.value; d.editing = false; draw(); update(); }}, 'Done'),
+              h('button', {type: 'button', class: 'btn small', onclick: () => { delete d.answered; d.rewrite = false; d.editing = false; draw(); update(); }}, 'Undo'),
+              h('button', {type: 'button', class: 'btn small', onclick: () => { delete d.answered; d.rewrite = true; d.editing = false; draw(); update(); }}, 'Rewrite')));
+          }
+        };
+        item.append(field); draw();
+      }
+      const note = h('textarea', {class: 'question-note', rows: 2, placeholder: 'Add a note', 'aria-label': `Note for ${q.title}`, hidden: !d.comment});
+      note.value = d.comment;
+      note.addEventListener('input', () => { d.comment = note.value; update(); });
+      item.append(h('button', {type: 'button', class: 'btn link small note-toggle', onclick: () => { note.hidden = !note.hidden; if (!note.hidden) note.focus(); }}, 'Add a note'), note);
+      body.append(item);
+    }
+    send.addEventListener('click', async () => {
+      if (S.busy) return;
+      const selected = rows.filter(marked).map(q => ({q, answer: markedAnswer(q), note: [draftOf(q.id).comment.trim(),
+        draftOf(q.id).rewrite ? 'Please rewrite this answer.' : ''].filter(Boolean).join('\n')}));
+      if (!selected.length) return;
+      S.busy = true; update();
+      body.querySelectorAll('input, textarea, button').forEach(node => { node.disabled = true; });
+      const errors = [];
+      for (const {q, answer, note} of selected) {
+        try {
+          if (q.review_field) {
+            const p = S.byId.get(q.posting_id), field = q.review_field;
+            if (answer) {
+              const edit = draftOf(q.id).answered !== undefined;
+              await api(`/postings/${encodeURIComponent(p.id)}/review/${encodeURIComponent(field.key)}/${edit ? 'edit' : 'approve'}`,
+                {method: 'POST', body: {by: BY, ...(edit ? {text: answer} : {seen: field.seen})}});
+            }
+            if (note) chatMerge([await api('/chat', {method: 'POST', body: {by: BY, text: note, posting_id: p.id, field_name: field.name}})]);
+            upsertPosting(await api(`/postings/${encodeURIComponent(p.id)}`));
+          } else {
+            const saved = await api(`/questions/${encodeURIComponent(q.id)}/answer`, {method: 'POST', body: {by: BY, ...(answer ? {answer} : {note_only: true}), ...(note ? {note} : {})}});
+            upsertQuestion(saved);
+            if (saved.apply_error) errors.push(`${q.title}: ${saved.apply_error}`);
+          }
+          S.drafts.delete(q.id);
+        } catch (error) { errors.push(`${q.title}: ${error.message}`); }
+      }
+      S.busy = false;
+      render({data: true, detail: true});
+      if (errors.length) toast(errors.join('\n'), 'error', 9000);
+      else toast('Sent');
+      refreshAll({quiet: true});
+    });
+    update();
+    return h('section', {class: 'company-card'}, h('header', {class: 'hstack'}, h('h3', {class: 'grow'}, company), count), body, status, send);
+  }
+  function renderCompanyQuestions(pane, onlyCompany = null) {
+    const state = loadState('questions', 'questions') || loadState('postings', 'your applications');
+    if (state) return pane.replaceChildren(pageTitle('Questions'), state);
+    const ready = S.context?.settings?.review_mode === 'one_tap' ? [] : S.postings.filter(readyToSend);
+    const groups = new Map();
+    for (const q of pendingQuestions()) {
+      const company = companyOfQuestion(q);
+      if (onlyCompany && onlyCompany !== company) continue;
+      if (!groups.has(company)) groups.set(company, []);
+      groups.get(company).push(q);
+    }
+    const readySection = h('section', {class: 'ready-section'}, h('h2', null, 'Ready to send'));
+    if (ready.length) {
+      const selected = new Set(ready.map(p => p.id));
+      const button = h('button', {type: 'button', class: 'btn primary'}, `Send ${selected.size}`);
+      const preview = h('div');
+      const review = () => { preview.replaceChildren(dailyReviewPanel([...selected])); };
+      readySection.append(...ready.map(p => h('div', {class: 'ready-row'}, h('input', {type: 'checkbox', checked: true,
+        'aria-label': `Select ${p.title}`, onchange: event => {
+          if (event.target.checked) selected.add(p.id); else selected.delete(p.id);
+          button.disabled = !selected.size; button.textContent = `Send ${selected.size}`; preview.replaceChildren();
+        }}), h('a', {class: 'grow', href: postingHash(p.id)}, `${p.company} · ${p.title}`), h('a', {href: previewHash(p.id)}, 'Review'))));
+      // Show every selected application's exact current preview before approval.
+      button.addEventListener('click', () => { review(); preview.querySelector('button')?.click(); });
+      readySection.append(button, preview);
+    } else readySection.append(h('p', {class: 'muted small'}, 'Applications ready for your final review appear here.'));
+    const waiting = visibleQuestions().filter(q => q.needs_reading === true && (!onlyCompany || companyOfQuestion(q) === onlyCompany));
+    pane.replaceChildren(pageTitle('Questions'), ...(!onlyCompany ? [readySection] : []), h('h2', {class: 'section-heading'}, 'Waiting on you'),
+      ...[...groups].map(([company, rows]) => companyQuestionCard(company, rows)),
+      ...waiting.map(q => h('section', {class: 'company-card'}, h('h3', null, companyOfQuestion(q)), h('p', null, q.title),
+        h('p', {class: 'small muted'}, 'Waiting for the agent’s reply'), h('a', {href: questionHash(q.id)}, 'View conversation'))),
+      ...(!groups.size && !waiting.length ? [h('p', {class: 'empty'}, 'Nothing is waiting on you.')] : []));
+  }
+
   function questionRow(q, closedRow) {
     const isOpen = q.status === 'open';
     const c = conversation(q);
@@ -2661,6 +3030,17 @@
     if (!q) {
       return pane.replaceChildren(backButton('#/questions', 'Questions'),
         S.loaded.questions ? h('div', { class: 'empty' }, h('div', { class: 'big' }, 'Question not found'), id) : h('div', { class: 'empty' }, 'Loading…'));
+    }
+    if (!submitTarget(q)) {
+      const section = h('div', {class: 'detail-inner stack'}, backButton('#/questions', 'Questions'));
+      if (q.status === 'open') {
+        const company = h('div'); renderCompanyQuestions(company, companyOfQuestion(q)); section.append(company);
+      } else {
+        section.append(pageTitle(q.title), threadView(q, conversation(q), draftOf(q.id), true),
+          ...(q.needs_reading ? [h('p', {class: 'small muted'}, 'Waiting for the agent’s reply')] : []),
+          companyQuestionCard(companyOfQuestion(q), [q]));
+      }
+      pane.replaceChildren(section); return;
     }
     const d = draftOf(id);
     const isOpen = q.status === 'open';
@@ -2901,6 +3281,206 @@
   }
 
   // ---------- pair ----------
+  const friendly = key => key.replaceAll('_', ' ').replace(/\b\w/g, c => c.toUpperCase());
+  function factsView(value) {
+    if (value === null || value === undefined || value === '') return h('span', {class: 'muted'}, 'Not set');
+    if (typeof value !== 'object') return h('span', {class: 'pre'}, typeof value === 'boolean' ? value ? 'Yes' : 'No' : String(value));
+    if (Array.isArray(value)) return h('ul', {class: 'bullets'}, value.map(item => h('li', null, factsView(item))));
+    return h('dl', {class: 'review-facts'}, Object.entries(value).map(([key, item]) => [h('dt', null, friendly(key)), h('dd', null, factsView(item))]));
+  }
+  function objectFields(value, changed, path = '') {
+    const box = h('div', {class: 'object-fields'});
+    for (const [key, item] of Object.entries(value)) {
+      const label = friendly(key), id = [path, key].filter(Boolean).join('.');
+      if (item !== null && typeof item === 'object') {
+        box.append(h('fieldset', {class: 'info-group'}, h('legend', null, label), objectFields(item, changed, id)));
+      } else {
+        const input = typeof item === 'boolean' ? h('select', {'aria-label': id},
+          h('option', {value: 'true', selected: item === true}, 'Yes'), h('option', {value: 'false', selected: item === false}, 'No')) :
+          h('input', {type: 'text', value: item ?? '', 'aria-label': id, placeholder: item == null ? 'Not provided' : ''});
+        input.addEventListener('input', () => {
+          value[key] = typeof item === 'boolean' ? input.value === 'true' : typeof item === 'number' && input.value.trim() ? Number(input.value) : input.value || null;
+          changed();
+        });
+        box.append(h('label', {class: 'settings-field'}, h('span', null, label), input));
+      }
+    }
+    return box;
+  }
+  async function savePreferences(section, values, button, message, revision) {
+    button.disabled = true;
+    try {
+      S.context = await api('/app-state', {method: 'POST', body: {section, values, revision}});
+      message.textContent = 'Saved'; message.className = 'small ok-line';
+      toast('Saved');
+      return true;
+    } catch (error) { message.textContent = error.message; message.className = 'small warn-line'; }
+    finally { button.disabled = false; }
+    return false;
+  }
+  function settingForm(section, title, values, fields) {
+    const revision = S.context.revision;
+    const message = h('p', {class: 'small', role: 'status'});
+    const button = h('button', {type: 'submit', class: 'btn primary'}, 'Save');
+    const form = h('form', {class: 'settings-card stack', onsubmit: async event => {
+      event.preventDefault();
+      try {
+        const chosen = Object.fromEntries(fields.map(field => [field.key, field.read()]));
+        if (await savePreferences(section, chosen, button, message, revision)) render({data: true});
+      } catch (error) { message.textContent = error.message; }
+    }}, h('h2', null, title), ...fields.map(field => field.node), h('div', {class: 'btn-row'}, button, message));
+    return form;
+  }
+  function scalarSetting(key, label, value, {options, type = 'number', nullable = false} = {}) {
+    const input = options ? h('select', {'aria-label': label}, options.map(([id, name]) => h('option', {value: id}, name))) :
+      h('input', {type, min: type === 'number' ? 1 : null, step: type === 'number' ? 1 : null, 'aria-label': label, placeholder: nullable ? 'Not set' : ''});
+    input.value = value ?? '';
+    return {key, node: h('label', {class: 'settings-field'}, h('span', null, label), input), read: () => {
+      if (nullable && !input.value.trim()) return null;
+      if (type === 'number' && !options) {
+        const n = Number(input.value); if (!Number.isSafeInteger(n) || n < 1) throw Error(`${label}: enter a positive whole number.`); return n;
+      }
+      return input.value;
+    }};
+  }
+  function scheduleSetting(key, label, value) {
+    const current = value || {};
+    const enabled = h('input', {type: 'checkbox', checked: current.enabled === true, 'aria-label': `${label} on`});
+    const interval = h('select', {'aria-label': `${label} frequency`},
+      [[3600, 'Every hour'], [14400, 'Every four hours'], [86400, 'Every day'], [604800, 'Every week']]
+        .map(([v, text]) => h('option', {value: v}, text)));
+    // Existing custom cadences remain selected until the person chooses a new one.
+    const seconds = current.interval_seconds ?? 86400;
+    if (![3600, 14400, 86400, 604800].includes(seconds)) interval.append(h('option', {value: seconds}, `Every ${seconds} seconds`));
+    interval.value = String(seconds);
+    const at = h('input', {type: 'time', value: current.at || '', 'aria-label': `${label} time`});
+    const timezone = h('input', {value: current.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone, 'aria-label': `${label} time zone`});
+    const updateTime = () => { at.disabled = interval.value !== '86400'; }; interval.addEventListener('change', updateTime); updateTime();
+    const frequency = interval.options[interval.selectedIndex]?.textContent || '';
+    return {key, node: h('details', {class: 'schedule-fields'}, h('summary', {class: 'settings-field'}, h('span', null, label),
+      h('span', {class: 'small muted'}, current.enabled ? [current.at, frequency].filter(Boolean).join(' · ') : 'Off')),
+      h('fieldset', {class: 'info-group'}, h('legend', null, label),
+      h('label', {class: 'settings-field'}, 'On', enabled), h('label', {class: 'settings-field'}, 'Frequency', interval),
+      h('label', {class: 'settings-field'}, 'Time', at), h('label', {class: 'settings-field'}, 'Time zone', timezone))),
+      read: () => ({enabled: enabled.checked, interval_seconds: Number(interval.value), at: interval.value === '86400' ? at.value || null : null, timezone: timezone.value})};
+  }
+  function renderYou(main, page) {
+    S.view = 'you';
+    const shell = h('section', {class: 'single stack you-page'});
+    main.replaceChildren(shell);
+    if (!S.context?.settings) {
+      shell.append(pageTitle('You'), h('p', {class: 'muted'}, S.contextError || 'Loading your preferences…'),
+        h('button', {type: 'button', class: 'btn', onclick: () => refreshAll({announce: true})}, 'Reload'));
+      return;
+    }
+    const settings = S.context.settings;
+    const titles = {personal: 'Personal info', agents: 'Agents', preferences: 'Job preferences', signins: 'Sign-ins'};
+    if (page) shell.append(backButton('#/you', 'You'));
+    shell.append(pageTitle(titles[page] || 'You'));
+    if (page === 'agents') { const box = h('div', {class: 'stack'}); shell.append(box); renderRoleSettings(box); return; }
+    if (page === 'personal') {
+      const profile = structuredClone(S.context.profile), revision = S.context.revision;
+      const message = h('p', {class: 'small', role: 'status'}), save = h('button', {type: 'submit', class: 'btn primary'}, 'Save personal info');
+      const form = h('form', {class: 'settings-card stack', onsubmit: async event => {
+        event.preventDefault(); if (await savePreferences('personal', {profile}, save, message, revision)) render({data: true});
+      }}, objectFields(profile, () => { message.textContent = ''; }), h('div', {class: 'btn-row'}, save, message));
+      const key = h('input', {placeholder: 'New fact', 'aria-label': 'New fact name'});
+      const val = h('input', {placeholder: 'Value', 'aria-label': 'New fact value'});
+      form.append(h('details', null, h('summary', null, 'Add a fact'), key, val,
+        h('button', {type: 'button', class: 'btn small', onclick: () => {
+          if (!/^[a-z][a-z0-9_]*$/.test(key.value) || Object.hasOwn(profile, key.value)) { message.textContent = 'Use a new name made of lowercase letters and underscores.'; return; }
+          const fact = key.value; profile[fact] = val.value;
+          const edit = h('input', {value: val.value, 'aria-label': fact}); edit.addEventListener('input', () => { profile[fact] = edit.value; });
+          form.prepend(h('label', {class: 'settings-field'}, friendly(fact), edit));
+          key.value = ''; val.value = ''; message.textContent = 'Added to this draft. Save personal info to keep it.';
+        }}, 'Add')));
+      shell.append(form, h('section', {class: 'settings-card'}, h('h2', null, 'CV'),
+        h('p', null, (settings.resume_pdf || settings.resume || '').split('/').pop() || 'No CV selected'),
+        h('p', {class: 'small muted'}, settings.resume_mode || ''),
+        h('button', {type: 'button', class: 'btn link', onclick: () => {
+          chatToggle(true); $('#chat-input').value = 'Help me choose or update my CV.';
+          $('#chat-input').dispatchEvent(new Event('input'));
+        }}, 'Choose or update your CV')));
+      return;
+    }
+    if (page === 'preferences') {
+      const roles = h('textarea', {rows: 3, 'aria-label': 'Roles', placeholder: 'One role per line'}); roles.value = (settings.target_roles || []).join('\n');
+      const targets = structuredClone(settings.targets || {});
+      // Companies and sources remain agent-managed; this page edits search preferences only.
+      const fields = h('div', {class: 'stack'});
+      const kinds = h('select', {'aria-label': 'Type of work'}, [['', 'Not set'], ['internship', 'Internship'], ['full-time', 'Full-time'], ['either', 'Either']]
+        .map(([value, label]) => h('option', {value}, label))); kinds.value = targets.work_type || '';
+      kinds.addEventListener('change', () => { if (kinds.value) targets.work_type = kinds.value; else delete targets.work_type; });
+      fields.append(h('label', {class: 'settings-field'}, 'Type of work', kinds));
+      for (const [key, label, multiline] of [['locations', 'Locations', true], ['start', 'Start', false], ['end', 'End', false], ['relevance', 'Relevance', false], ['exclusions', 'Exclusions', true]]) {
+        const input = h(multiline ? 'textarea' : 'input', {'aria-label': label, placeholder: multiline ? 'One per line' : 'Not set', rows: multiline ? 2 : null});
+        const current = targets[key]; input.value = Array.isArray(current) ? current.join('\n') : typeof current === 'string' ? current : '';
+        input.addEventListener('input', () => { if (input.value.trim()) targets[key] = multiline ? input.value.split('\n').filter(s => s.trim()) : input.value; else delete targets[key]; });
+        fields.append(h('label', {class: 'setup-field'}, label, input));
+      }
+      const editable = Object.fromEntries(Object.entries(targets).filter(([key]) => !['companies', 'sources', 'work_type', 'locations', 'start', 'end', 'relevance', 'exclusions'].includes(key)));
+      shell.append(settingForm('preferences', 'Your search', {}, [
+        {key: 'target_roles', node: h('label', {class: 'setup-field'}, 'Roles', roles), read: () => roles.value.split('\n').map(s => s.trim()).filter(Boolean)},
+        {key: 'targets', node: h('div', {class: 'stack'}, fields, objectFields(editable, () => {})), read: () => ({...targets, ...editable})}]));
+      return;
+    }
+    if (page === 'signins') {
+      shell.append(h('section', {class: 'settings-card'}, h('h2', null, settings.account || 'Jobs login'),
+        h('p', {class: 'small muted'}, 'Sign in and grant fill permission in your jobs browser. Passwords and verification codes stay on the website.')));
+      const rows = visibleQuestions().filter(q => q.topic === 'site' || /SIGN_IN|ACCOUNT/.test(q.applies_to?.human_step || ''));
+      if (!rows.length) shell.append(h('p', {class: 'muted'}, 'No sign-ins are waiting on you.'));
+      for (const q of rows) shell.append(h('a', {class: 'settings-link', href: questionHash(q.id)}, h('span', {class: 'grow'}, q.title), 'Sign in'));
+      const inventory = h('div', {class: 'stack'}); shell.append(inventory); renderSignIns(inventory);
+      shell.append(h('button', {type: 'button', class: 'btn', onclick: () => { chatToggle(true); $('#chat-input').value = 'Show my jobs sign-ins and fill permissions.'; $('#chat-input').dispatchEvent(new Event('input')); }}, 'Ask about sign-ins'));
+      return;
+    }
+    const pairing = h('section', {class: `settings-card pairing-card ${BY === 'phone' || S.context.phone?.installed ? 'paired' : ''}`}, h('h2', null,
+      BY === 'phone' ? 'iPhone connected' : S.context.phone?.installed ? 'iPhone app installed' : 'Job Search on your iPhone'),
+      BY === 'phone' || S.context.phone?.installed ? null :
+        h('p', {class: 'small muted'}, 'Keep your iPhone unlocked and nearby. Ask your agent for a pairing link, then open it on the phone.'),
+      h('a', {class: 'btn small', href: BY === 'phone' ? 'careerapp://phone-options' : '#/pair'}, BY === 'phone' ? 'Connection' : 'Pair iPhone'));
+    shell.append(pairing,
+      settingForm('applying', 'Applying', settings, [
+        scalarSetting('review_mode', 'Approve', settings.review_mode || 'two_tap', {options: [['two_tap', 'Two taps'], ['one_tap', 'One tap']]}),
+        scalarSetting('daily_target', 'Daily target', settings.daily_target, {nullable: true}),
+        scalarSetting('learning_window', 'Offer one tap after', settings.learning_window ?? 10),
+        scalarSetting('workers', 'Workers at once', settings.workers ?? 3)]),
+      settingForm('schedule', 'Schedule', settings, [scheduleSetting('daily_run', 'Daily run', settings.daily_run), scheduleSetting('mail', 'Check mail', settings.mail),
+        (() => {
+          const input = h('input', {type: 'checkbox', checked: settings.notification_preferences?.daily_summary_whatsapp ?? settings.notifications === 'Enabled', 'aria-label': 'Summary on WhatsApp'});
+          return {key: 'summary_on_whatsapp', node: h('label', {class: 'settings-field'}, 'Summary on WhatsApp', input), read: () => input.checked};
+        })()]));
+    const notificationBody = h('div');
+    const notifications = h('details', {class: 'small notification-settings', ontoggle: event => {
+      if (event.currentTarget.open && !notificationBody.childNodes.length) renderNotificationSettings(notificationBody);
+    }}, h('summary', null, 'WhatsApp connection'), notificationBody); shell.append(notifications);
+    shell.append(h('section', {class: 'settings-card'}, h('h2', null, 'More'), Object.entries(titles).map(([id, title]) =>
+      h('a', {href: '#/you/' + id, class: 'settings-link'}, h('span', {class: 'grow'}, title), icon('chevron')))),
+      h('a', {href: '#/setup', class: 'small'}, 'Continue setup'));
+  }
+
+  const signInSite = q => str(q.applies_to?.human_scope?.site || q.applies_to?.job_site || q.applies_to?.site);
+  async function openSignIn(site, button) {
+    if (button.dataset.opening) return;
+    button.dataset.opening = 'true'; button.setAttribute('aria-busy', 'true');
+    try { await api('/signins/open', {method: 'POST', body: {site}}); toast('Continue in your jobs sign-in window.'); }
+    catch (error) { toast(error.message, 'error', 9000); }
+    finally { delete button.dataset.opening; button.removeAttribute('aria-busy'); }
+  }
+  async function renderSignIns(box) {
+    box.replaceChildren(h('p', {class: 'small muted'}, 'Loading registered sites…'));
+    try {
+      const data = await api('/signins');
+      box.replaceChildren(...data.sites.map(site => h('section', {class: 'settings-card'}, h('h2', null, site.site),
+        h('p', {class: 'small muted'}, site.identityRecorded ? 'Sign-in check configured. Current sign-in has not been checked here.' : 'Sign-in check needs setup.'),
+        h('button', {type: 'button', class: 'btn small', onclick: event => openSignIn(site.site, event.currentTarget)}, 'Sign in'),
+        h('h3', {class: 'small'}, 'Fill permissions'),
+        ...data.permissions.filter(p => p.site === site.site && ['fill', 'upload'].includes(p.action)).map(p => h('p', {class: 'small'}, `${friendly(p.action)} · ${p.resource}: ${p.userWords}`)),
+        !data.permissions.some(p => p.site === site.site && ['fill', 'upload'].includes(p.action)) ? h('p', {class: 'small muted'}, 'No saved fill or upload permission.') : null)));
+      if (!data.sites.length) box.append(h('p', {class: 'muted'}, 'No sites are registered in this login.'));
+    } catch { box.replaceChildren(h('p', {class: 'small muted'}, 'Your agent needs to connect the jobs sign-in list. Ask in chat to finish it.')); }
+  }
+
   function parsePairing(text) {
     const t = String(text || '').trim();
     if (!t) return null;
@@ -2917,9 +3497,6 @@
 
   function renderPair(main) {
     const paired = !!S.token && !S.authRefused;
-    const notifications = h('section',{class:'card notification-settings'});
-    if(paired) renderNotificationSettings(notifications);
-    const roles=h('section',{class:'card role-settings'});if(paired)renderRoleSettings(roles);
     const status = h('div', { class: 'small muted' });
     const ta = h('textarea', { rows: 3, placeholder: 'careerapp://pair?host=…&code=…  or the token alone', 'aria-label': 'Pairing link or token', autocomplete: 'off', spellcheck: 'false' });
     const pairBtn = h('button', { type: 'button', class: 'btn primary', disabled: true }, icon('link'), 'Pair');
@@ -2939,7 +3516,7 @@
         if (!saveToken(token)) toast('This browser blocks local storage; the pairing lasts until the tab closes.', 'error');
         ta.value = '';
         toast(`Paired: ${health.postings} postings, ${health.questions_open || 0} open questions`);
-        if (location.hash === '#/pair' || !location.hash) location.hash = '#/today';
+        if (location.hash === '#/pair' || !location.hash) location.hash = '#/home';
         else render();
         refreshAll();
       } catch (e) {
@@ -2955,7 +3532,7 @@
       dropBlobs();
       setPostings([]); setQuestions([]);
       C.messages=[];C.last=0;C.loaded=false;C.seen=0;
-      S.batch = null; S.showCleared = false;
+      S.batch = null; S.showCleared = false; S.context = null; S.selectedJobs.clear(); S.drafts.clear();
       S.loaded = { postings: false, questions: false, batch: false };
       S.reviews.clear();
       toast('This browser forgot the token.');
@@ -2970,7 +3547,7 @@
     main.replaceChildren(h('div', { class: 'single stack' },
       h('h1', { class: 'd-title' }, paired ? 'Pairing' : 'Pair this browser'),
       paired ? h('div', { class: 'card' }, h('div', { class: 'pair-status' }, icon('checkCircle'), 'This browser is paired.'), conn,
-        h('div', { class: 'btn-row' }, h('a', { class: 'btn primary', href: '#/today' }, 'Go to Today'), forget)) : null,
+        h('div', { class: 'btn-row' }, h('a', { class: 'btn primary', href: '#/home' }, 'Go to Home'), forget)) : null,
       S.authRefused ? h('div', { class: 'card warn-line' }, icon('alert'), 'The server refused the saved token. It was probably rotated. Paste a new pairing link below.') : null,
       h('div', { class: 'card' },
         h('h2', null, paired ? 'Pair again' : 'Paste the pairing link'),
@@ -2982,19 +3559,16 @@
         h('div', { class: 'hint' }, 'The token stays in this browser’s local storage and is sent only to this page’s own server. It never goes into a URL. Forget removes it.')),
       h('div', { class: 'card small muted' },
         h('div', { class: 'sub-head', style: 'margin-top:0' }, 'About this page'),
-        h('p', null, 'The Career web app: Today, Listings, Questions and Applied, using the same server as the phone app.'),
+        h('p', null, 'Job Search: Home, Jobs, Questions, Applied and You. Your phone and browser use the same saved information.'),
         h('p', null, 'Server: ', extLink(PUBLIC_WEB)),
         h('p', null, `You are on ${location.host}. Each address keeps its own pairing, so pair once per address, with the link from serve.py --pair. The token never goes into a URL. Question links from WhatsApp open here on a laptop and in the phone app on an iPhone.`))));
     if (!paired) setTimeout(() => ta.focus(), 0);
-    if(paired)main.append(notifications,roles);
   }
 
   async function renderRoleSettings(box) {
     try {
       const catalog = await api('/roles');
-      box.replaceChildren(h('h2', null, 'Agent roles'),
-        h('p', null, 'Edit each role’s JSON settings. Choose app, model and reasoning effort explicitly, then confirm before applying. Disabled or merged roles can retain empty execution choices.'),
-        h('button', {type: 'button', class: 'btn role-reload', onclick: () => renderRoleSettings(box)}, 'Reload roles'),
+      box.replaceChildren(h('p', {class: 'small muted'}, 'Choose the app, model and effort for each role. Your prompts stay yours.'),
         ...(catalog.notices || []).map(notice => h('p', {class: 'warn'}, `${notice.role}: ${notice.message}`)),
         ...catalog.roles.map(role => {
           const name = role.requested_role || role.name;
@@ -3009,16 +3583,27 @@
           const error = h('p', {class: 'error role-error', role: 'alert'}), receipt = h('div', {class: 'role-receipt', role: 'status'});
           const resolvedPreview = h('pre', null, JSON.stringify(role, null, 2));
           const sourcePrompt = h('pre', {class: 'role-source-prompt'}, role.source_prompt);
+          const fields = h('div');
+          function drawFields() {
+            let chosen;
+            try { chosen = JSON.parse(input.value); } catch { return; }
+            const visible = Object.fromEntries(['app', 'model', 'reasoning_effort', 'count', 'enabled'].map(key => [key, chosen[key] ?? null]));
+            fields.replaceChildren(objectFields(visible, () => {
+              Object.assign(chosen, visible); input.value = JSON.stringify(chosen, null, 2);
+              readable.textContent = input.value; edited();
+            }));
+          }
           let busy = false;
           function edited() { confirmation.checked = false; error.textContent = ''; receipt.replaceChildren(); }
           input.addEventListener('input', () => {
             edited();
             try { readable.textContent = JSON.stringify(JSON.parse(input.value), null, 2); }
             catch { readable.textContent = 'Enter a valid JSON object to preview these settings.'; }
+            drawFields();
           });
           prompt.addEventListener('input', edited);
           override.addEventListener('change', () => { edited(); prompt.disabled = !override.checked; });
-          const form = h('form', {class: 'role-editor stack', 'data-role': name, onsubmit: async event => {
+          const form = h('form', {class: 'settings-card role-editor stack', 'data-role': name, onsubmit: async event => {
             event.preventDefault(); if (busy) return;
             try {
               const chosen = JSON.parse(input.value);
@@ -3033,23 +3618,25 @@
               const resolved = await api('/roles/' + encodeURIComponent(name), {method: 'POST', body: {
                 settings: chosen, confirmed: true, ...(override.checked ? {prompt: prompt.value} : {})}});
               input.value = JSON.stringify(resolved.editable_settings, null, 2);
+              drawFields();
               readable.textContent = input.value;
               sourcePrompt.textContent = resolved.source_prompt;
               resolvedPreview.textContent = JSON.stringify(resolved, null, 2);
-              receipt.replaceChildren(h('p', null, 'Role applied. Resolved role:'), h('pre', null, JSON.stringify(resolved, null, 2)));
+              receipt.replaceChildren(h('p', null, 'Saved'), h('details', null, h('summary', null, 'Saved settings'), h('pre', null, JSON.stringify(resolved, null, 2))));
               confirmation.checked = false;
             } catch (failure) { error.textContent = failure.message; }
             busy = false;
             for (const control of form.elements) control.disabled = false;
             prompt.disabled = !override.checked;
-          }}, h('h3', null, name),
-          h('details', null, h('summary', null, 'Current resolved role and prompt'), resolvedPreview),
-          h('details', null, h('summary', null, 'Current source prompt for ' + name), sourcePrompt),
-          h('label', {class: 'setup-field'}, 'Role settings (JSON)', input), readable,
-          h('label', {class: 'hstack'}, override, 'Replace this role’s prompt (optional; unchecked preserves the current prompt)'),
-          h('label', {class: 'setup-field'}, 'Replacement prompt', prompt),
+          }}, h('h2', null, friendly(name)), fields,
+          h('details', null, h('summary', null, 'Prompt'), sourcePrompt,
+            h('label', {class: 'hstack'}, override, 'Replace this prompt'), h('label', {class: 'setup-field'}, 'New prompt', prompt)),
+          h('details', null, h('summary', null, 'Advanced settings'),
+            h('label', {class: 'setup-field'}, 'Role settings (JSON)', input), readable,
+            h('details', null, h('summary', null, 'Resolved role'), resolvedPreview)),
           h('label', {class: 'hstack'}, confirmation, 'I confirm these settings, including app, model and reasoning effort.'),
-          h('button', {type: 'submit', class: 'btn role-save'}, 'Apply confirmed role'), error, receipt);
+          h('button', {type: 'submit', class: 'btn primary role-save'}, 'Save agent'), error, receipt);
+          drawFields();
           return form;
         }));
     }catch(e){box.textContent=e.message;}
@@ -3058,8 +3645,9 @@
   async function renderNotificationSettings(box) {
     try {
       const status=await api('/notifications');
-      box.replaceChildren(h('h2',null,'WhatsApp notifications'),h('p',null,status.choice==null?'Would you like WhatsApp notifications for this search?':status.enabled?'On: '+(status.group?.name || 'destination setup needs attention'):'Off: everything stays in the app.'),
-        ...status.issues.map(issue=>h('p',{class:'warn'},issue)),
+      box.replaceChildren(h('h2',null,'WhatsApp updates'),h('p',null,status.choice==null?'Would you like WhatsApp updates for this search?':status.enabled?'On: '+(status.group?.name || 'destination setup needs attention'):'Off: everything stays in the app.'),
+        ...(status.issues.length ? [h('p',{class:'small muted'}, 'WhatsApp needs attention. Ask your agent in chat to finish connecting it.'),
+          h('details',null,h('summary',null,'Connection details'),...status.issues.map(issue=>h('p',{class:'small muted'},issue)))] : []),
         ...[[true,'Yes'],[false,'No']].map(([enabled,label])=>h('button',{type:'button',class:'btn',onclick:async()=>{
           try{await api('/notifications',{method:'POST',body:{enabled}});await renderNotificationSettings(box);}catch(e){toast(e.message,'error');}
         }},label)));
@@ -3095,6 +3683,7 @@
       case '2': e.preventDefault(); go('#/inbox'); break;
       case '3': e.preventDefault(); go('#/questions'); break;
       case '4': e.preventDefault(); go('#/applied'); break;
+      case '5': e.preventDefault(); go('#/you'); break;
       case '/': { const s = $('input.search'); if (s) { e.preventDefault(); if (S.route.id && !WIDE.matches) go('#/inbox'); s.focus(); s.select(); } break; }
       case 'r': e.preventDefault(); refreshAll({ announce: true }); break;
       case 'j': e.preventDefault(); moveRow(1); break;
@@ -3174,8 +3763,54 @@
         h('button', { type: 'button', class: 'icon-btn chat-attach-btn', id: 'chat-attach-btn', title: 'Attach job', 'aria-label': 'Attach job',
           'aria-expanded': 'false', onclick: () => chatAttachToggle() }, icon('link')),
         ta, send));
-    document.body.append(fab, panel);
-    fab.addEventListener('click', () => chatToggle(!C.open));
+    const backdrop = h('div', {class: 'chat-backdrop', hidden: true, id: 'chat-backdrop', onclick: () => chatToggle(false)});
+    panel.setAttribute('aria-modal', 'true');
+    document.body.append(backdrop, fab, panel);
+    let layoutFrame = null;
+    const placeBubble = () => {
+      if (layoutFrame != null) return;
+      layoutFrame = requestAnimationFrame(() => {
+        layoutFrame = null;
+        const tabs = $('.tabs').getBoundingClientRect(), own = fab.getBoundingClientRect();
+        let top = tabs.top - 56;
+        const actions = [...document.querySelectorAll('.actionbar, .job-selection, .company-send, .ready-section > button')]
+          .filter(node => node.offsetHeight).map(node => node.getBoundingClientRect()).sort((a, b) => b.top - a.top);
+        for (const rect of actions) {
+          if (rect.left < own.right && rect.right > own.left && rect.top < top + 44 && rect.bottom > top) top = rect.top - 56;
+        }
+        fab.style.setProperty('--chat-bottom', `${Math.max(0, innerHeight - Math.max(12, top) - 44)}px`);
+      });
+    };
+    new MutationObserver(placeBubble).observe($('#main'), {childList: true, subtree: true});
+    addEventListener('resize', placeBubble); placeBubble();
+    let moved = false, pointer = null, stopped;
+    try { fab.dataset.side = localStorage.getItem('careerapp.chatSide') === 'left' ? 'left' : 'right'; } catch { fab.dataset.side = 'right'; }
+    fab.addEventListener('pointerdown', event => {
+      pointer = {x: event.clientX, y: event.clientY}; moved = false; fab.setPointerCapture(event.pointerId);
+    });
+    fab.addEventListener('pointermove', event => {
+      if (!pointer || Math.hypot(event.clientX - pointer.x, event.clientY - pointer.y) < 8) return;
+      moved = true; fab.dataset.side = event.clientX < innerWidth / 2 ? 'left' : 'right';
+    });
+    const endDrag = () => { pointer = null; if (moved) try { localStorage.setItem('careerapp.chatSide', fab.dataset.side); } catch { /* optional position */ } };
+    fab.addEventListener('pointerup', endDrag); fab.addEventListener('pointercancel', endDrag);
+    fab.addEventListener('click', () => { if (!moved) chatToggle(!C.open); moved = false; });
+    const positions = new WeakMap(); let windowY = scrollY;
+    document.addEventListener('scroll', event => {
+      placeBubble();
+      const target = event.target;
+      if (C.open || (target instanceof Element && target.closest('#chat-panel'))) return;
+      const y = target === document ? scrollY : target.scrollTop;
+      const before = target === document ? windowY : positions.get(target) || 0;
+      if (target === document) windowY = y; else positions.set(target, y);
+      fab.classList.toggle('scroll-hidden', y > before + 2);
+      clearTimeout(stopped); stopped = setTimeout(() => fab.classList.remove('scroll-hidden'), 400);
+    }, {capture: true, passive: true});
+    const head = $('.chat-head', panel); let swipe = null;
+    head.addEventListener('pointerdown', event => { swipe = event.clientY; });
+    head.addEventListener('pointerup', event => { if (swipe != null && event.clientY - swipe > 65) chatToggle(false); swipe = null; });
+    head.addEventListener('touchstart', event => { swipe = event.touches[0].clientY; }, {passive: true});
+    head.addEventListener('touchend', event => { if (swipe != null && event.changedTouches[0].clientY - swipe > 65) chatToggle(false); swipe = null; });
     $('#chat-close', panel).addEventListener('click', () => chatToggle(false));
     const grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 140) + 'px'; };
     ta.addEventListener('input', () => { send.disabled = C.sending || !ta.value.trim(); grow(); });
@@ -3183,7 +3818,15 @@
       if (sendKey(e)) { e.preventDefault(); if (!send.disabled) chatSend(); }
     });
     send.addEventListener('click', chatSend);
-    panel.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); chatToggle(false); } });
+    panel.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); chatToggle(false); }
+      if (e.key === 'Tab') {
+        const nodes = [...panel.querySelectorAll('button, textarea, input, a[href]')].filter(node => !node.disabled && node.offsetParent);
+        const first = nodes[0], last = nodes.at(-1);
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
+      }
+    });
   }
 
   // "Attach job": put a posting's ref (the same line as Copy ref) into the message without copying.
@@ -3236,7 +3879,15 @@
     fab.setAttribute('aria-expanded', String(open));
     fab.classList.toggle('open', open);
     document.body.classList.toggle('chat-open', open);
+    $('#chat-backdrop').hidden = !open;
+    $('#main').inert = open;
+    $('.topbar').inert = open;
     if (open) {
+      const q = S.qById.get(S.route.id);
+      C.postingContext = S.byId.has(S.route.id) ? S.route.id : q?.posting_id || q?.applies_to?.posting_id || null;
+      const p = S.byId.get(C.postingContext);
+      $('.chat-title .s').textContent = p ? `${p.company} · ${p.title}` :
+        ({today: 'Home', inbox: 'Jobs', questions: 'Questions', applied: 'Applied', you: 'You'})[S.route.tab] || 'Your job search';
       chatRender(true);
       chatPoll();
       setTimeout(() => $('#chat-input').focus(), 0);
@@ -3311,7 +3962,7 @@
     btn.disabled = true;
     btn.textContent = 'Sending…';
     try {
-      const m = await api('/chat', { method: 'POST', body: { text, by: BY } });
+      const m = await api('/chat', { method: 'POST', body: { text, by: BY, ...(C.postingContext ? {posting_id: C.postingContext} : {}) } });
       chatMerge([m]);
       ta.value = '';
       ta.style.height = 'auto';
@@ -3350,7 +4001,6 @@
         m.delivery_error ? h('div',{class:'warn-line small'},'Saved; agent delivery failed: '+m.delivery_error.error) : null,
         h('div', { class: 'turn-meta' }, [mine ? 'You' : 'Agent', chatWhen(m.at)].filter(Boolean).join(' · '))));
     }
-    for (const issue of C.notifications?.issues || []) kids.push(h('div',{class:'warn-line small'},'WhatsApp: '+issue));
     if (C.error) kids.push(h('div', { class: 'warn-line small' }, icon('alert'), C.error));
     body.replaceChildren(...kids);
     C.renderedTarget = C.readTarget;
@@ -3360,7 +4010,9 @@
 
   // ---------- guided setup ----------
   function setupTitle(id) {
-    return SETUP.plan?.ordered_steps?.find(step => step.id === id)?.title || String(id || 'Complete').replaceAll('_', ' ');
+    const titles = {intake_resume: 'Start with your CV', intake_roles: 'What work are you looking for?', intake_companies: 'Companies you have in mind',
+      tour_offer: 'Try one job?', tour_job: 'Your first application', tour_result: 'How did it go?', continue_setup: 'Make it yours'};
+    return SETUP.plan?.ordered_steps?.find(step => step.id === id)?.title || titles[id] || friendly(String(id || 'Complete'));
   }
   function invalidateSetupProposal() {
     SETUP.proposal = null;
@@ -3374,18 +4026,79 @@
     SETUP.busy = false; drawSetup();
   }
   function renderSetup(main) {
-    if (!SETUP.node) SETUP.node = h('section', {class: 'single stack setup-page', 'aria-label': 'Career setup'});
+    if (!SETUP.node) SETUP.node = h('section', {class: 'single stack setup-page', 'aria-label': 'Job Search setup'});
     if (main.firstElementChild !== SETUP.node) main.replaceChildren(SETUP.node);
     S.view = 'setup';
     if (!SETUP.plan && !SETUP.busy) loadSetup();
     else if (!SETUP.node.childNodes.length) drawSetup();
   }
+  function structuredSetup(field, input, read, saveDraft) {
+    const root = h('section', {class: 'setup-field'}), editor = h('div', {class: 'stack'});
+    const message = h('p', {class: 'small warn-line'});
+    let value = {};
+    const sync = () => { input.value = JSON.stringify(value); saveDraft(); message.textContent = ''; };
+    const paint = () => {
+      try { value = input.value.trim() ? read() : {}; } catch (error) { message.textContent = error.message; return; }
+      editor.replaceChildren();
+      if (field.type === 'roles') {
+        for (const name of ['coordinator', 'run-agent', 'worker', 'drafter', 'reviewer', 'curator']) {
+          const chosen = value[name] || {};
+          const group = h('fieldset', {class: 'info-group'}, h('legend', null, friendly(name)));
+          for (const [key, label] of [['app', 'App'], ['model', 'Model'], ['reasoning_effort', 'Reasoning effort'], ['count', 'Count (0 turns this role off)']]) {
+            const control = h('input', {type: key === 'count' ? 'number' : 'text', min: key === 'count' ? 0 : null,
+              'aria-label': `${name} ${label}`, value: chosen[key] ?? '', placeholder: 'Choose explicitly'});
+            control.addEventListener('input', () => {
+              value[name] ||= {}; value[name][key] = key === 'count' && control.value.trim() ? Number(control.value) : control.value;
+              const confirmation = group.querySelector('input[type=checkbox]'); confirmation.checked = false; value[name].confirmed = false; sync();
+            });
+            group.append(h('label', {class: 'settings-field'}, label, control));
+          }
+          const confirmation = h('input', {type: 'checkbox', checked: chosen.confirmed === true});
+          confirmation.addEventListener('change', () => { value[name] ||= {}; value[name].confirmed = confirmation.checked; sync(); });
+          group.append(h('label', {class: 'hstack small'}, confirmation, 'I confirm these choices.')); editor.append(group);
+        }
+      } else {
+        editor.append(objectFields(value, sync));
+        const name = h('input', {placeholder: 'Detail name', 'aria-label': `${field.name} detail name`});
+        const type = h('select', {'aria-label': 'Kind of detail'}, [['text', 'Text'], ['list', 'List'], ['boolean', 'Yes or no'], ['number', 'Number']]
+          .map(([id, label]) => h('option', {value: id}, label)));
+        const content = h('textarea', {rows: 2, placeholder: 'Value (one per line for a list)', 'aria-label': `${field.name} detail value`});
+        const add = h('button', {type: 'button', class: 'btn small', onclick: () => {
+          const key = name.value.trim();
+          if (!/^[a-z][a-z0-9_]*$/.test(key) || ['constructor', 'prototype'].includes(key) || Object.hasOwn(value, key)) {
+            message.textContent = 'Use a new name made of lowercase letters and underscores.'; return;
+          }
+          let next = content.value;
+          if (type.value === 'list') next = next.split('\n').map(s => s.trim()).filter(Boolean);
+          if (type.value === 'number') { next = Number(next); if (!content.value.trim() || !Number.isFinite(next)) { message.textContent = 'Enter a number.'; return; } }
+          if (type.value === 'boolean') {
+            if (!/^(yes|no)$/i.test(next.trim())) { message.textContent = 'Type Yes or No.'; return; }
+            next = next.trim().toLowerCase() === 'yes';
+          }
+          value[key] = next; sync(); paint();
+        }}, 'Add detail');
+        editor.append(h('details', {open: !Object.keys(value).length}, h('summary', null, 'Add a detail'),
+          h('div', {class: 'stack setup-add-detail'}, name, type, content, add)));
+        editor.append(h('button', {type: 'button', class: 'btn link small', onclick: () => { value = {}; sync(); paint(); }}, 'Leave these details empty'));
+      }
+    };
+    input.addEventListener('input', paint);
+    root.append(h('span', null, field.prompt), editor, message,
+      h('button', {type: 'button', class: 'btn link small', onclick: () => {
+        chatToggle(true); $('#chat-input').value = `Help me prepare ${setupTitle(SETUP.plan.next_step)}: ${field.prompt}`;
+        $('#chat-input').dispatchEvent(new Event('input'));
+      }}, 'Ask your agent to help'),
+      h('details', {class: 'setup-import'}, h('summary', null, 'Import structured details'),
+        h('p', {class: 'small muted'}, 'You can paste a complete JSON object here instead of using the fields above.'), input));
+    paint(); return root;
+  }
   function setupField(field, step) {
     const key = step + ':' + field.name;
-    const saved = SETUP.plan.saved_answers?.[step]?.[field.name];
+    const saved = SETUP.plan.saved_answers?.[step]?.[field.name] ??
+      (step === 'profile' && field.name === 'facts' ? S.context?.profile : undefined);
     const structured = ['object', 'roles', 'texts'].includes(field.type);
     const initial = SETUP.drafts.has(key) ? SETUP.drafts.get(key) : saved === undefined ? '' :
-      structured ? JSON.stringify(saved, null, 2) : String(saved);
+      field.type === 'texts' ? saved.join('\n') : structured ? JSON.stringify(saved, null, 2) : String(saved);
     let input;
     if (field.type === 'boolean' || Array.isArray(field.choices)) {
       const options = field.type === 'boolean' ? [[true, 'Yes'], [false, 'No']] : field.choices.map(value => [value, value]);
@@ -3394,10 +4107,10 @@
       input.value = initial;
     } else {
       input = h(structured || field.type === 'string' ? 'textarea' : 'input', {
-        'data-setup-field': field.name, 'aria-label': field.prompt, value: initial,
+        'data-setup-field': field.name, 'data-setup-type': field.type, 'aria-label': field.prompt, value: initial,
         rows: structured ? '8' : '3', autocomplete: 'off', spellcheck: structured ? 'false' : null,
-        placeholder: structured ? (field.type === 'texts' ? 'JSON array of text; [] leaves it empty' : 'JSON object with your choices') :
-          field.type === 'optional_positive_integer' ? 'Positive whole number or null' : '' });
+        placeholder: structured ? (field.type === 'texts' ? 'One per line; leave empty for none' : 'JSON object with your choices') :
+          field.type === 'optional_positive_integer' ? 'Leave empty for no target' : '' });
       input.value = initial;
     }
     const parsed = h('pre', {class: 'setup-json-preview', 'aria-live': 'polite'});
@@ -3407,6 +4120,7 @@
         if (!['true', 'false'].includes(raw)) throw Error('Choose an answer: ' + field.prompt);
         return raw === 'true';
       }
+      if (field.type === 'texts') return raw.split('\n').map(line => line.trim()).filter(Boolean);
       if (structured) {
         let value;
         try { value = JSON.parse(raw); } catch { throw Error('Enter valid JSON for ' + field.name + '.'); }
@@ -3415,7 +4129,7 @@
         return value;
       }
       if (['positive_integer', 'optional_positive_integer'].includes(field.type)) {
-        if (field.type === 'optional_positive_integer' && raw.trim() === 'null') return null;
+        if (field.type === 'optional_positive_integer' && (!raw.trim() || raw.trim() === 'null')) return null;
         const value = Number(raw);
         if (!raw.trim() || !Number.isSafeInteger(value) || value < 1) throw Error('Enter a positive whole number for ' + field.name + '.');
         return value;
@@ -3425,7 +4139,7 @@
       return raw;
     }
     function showJSON() {
-      if (!structured || !input.value.trim()) { parsed.textContent = ''; return; }
+      if (!structured || field.type === 'texts' || !input.value.trim()) { parsed.textContent = ''; return; }
       try { parsed.textContent = JSON.stringify(read(), null, 2); }
       catch (error) { parsed.textContent = error.message; }
     }
@@ -3434,21 +4148,26 @@
     });
     input.addEventListener('change', () => { SETUP.drafts.set(key, input.value); invalidateSetupProposal(); });
     showJSON();
+    if (['object', 'roles'].includes(field.type)) return {read, node: structuredSetup(field, input, read, () => {
+      SETUP.drafts.set(key, input.value); invalidateSetupProposal();
+    })};
     return {read, node: h('label', {class: 'setup-field'}, h('span', null, field.prompt), input,
       field.recommendation !== undefined ? h('span', {class: 'small muted'}, 'Recommendation: ' + field.recommendation + '. Choose your answer explicitly.') : null,
-      field.type === 'roles' ? h('span', {class: 'small'}, 'For each named role, provide app, model, reasoning_effort, count and confirmed: true in JSON. No app, model or effort is selected for you.') : null,
-      structured ? parsed : null)};
+      field.type === 'texts' ? h('span', {class: 'small muted'}, 'One per line.') : null)};
   }
   function drawSetup() {
     if (!SETUP.node) return;
     const plan = SETUP.plan;
+    SETUP.node.dataset.revision = String(plan?.revision ?? '');
     const error = h('p', {class: 'error setup-error', role: 'alert'}, SETUP.error);
     const proposalArea = h('section', {class: 'setup-proposal', 'aria-label': 'Setup changes to apply'});
-    const out = [h('h1', null, 'Setup'),
-      h('p', null, 'Save your answers, preview the resulting changes, then Apply when you are ready.'),
+    const out = [pageTitle('Set up Job Search', 'A few choices to get started. You can make it yours as you go.'),
       h('button', {type: 'button', class: 'btn setup-reload', disabled: SETUP.busy, onclick: loadSetup}, 'Reload saved setup'), error];
     if (plan) {
-      out.push(h('p', {class: 'small setup-revision'}, `Revision ${plan.revision} · ${plan.status}`));
+      const index = plan.ordered_steps.findIndex(step => step.id === plan.next_step);
+      out.push(h('p', {class: 'small setup-revision'}, index >= 0 ? `Step ${index + 1} of 11 · ${setupTitle(plan.next_step)}` : setupTitle(plan.next_step)),
+        h('details', {class: 'setup-map'}, h('summary', null, 'Your setup'), h('ol', null, plan.ordered_steps.map(step =>
+          h('li', {'aria-current': step.id === plan.next_step ? 'step' : null}, `${Object.hasOwn(plan.saved_answers, step.id) ? '✓ ' : ''}${step.title}`)))));
       if (plan.next_step) {
         const step = plan.next_step;
         const controls = plan.questions.map(field => ({field, ...setupField(field, step)}));
@@ -3468,8 +4187,8 @@
         out.push(form);
       } else out.push(h('p', null, 'The interview is complete. Review and Apply any remaining saved choices.'));
       if (plan.tour?.requested || ['tour_offer', 'tour_job', 'tour_result'].includes(plan.next_step)) out.push(h('section', {class: 'card'},
-        h('h2', null, 'Try one application'), h('p', null, 'Apply the saved setup choices, then use Today to choose and review an application. Recording a tour answer does not submit it.'),
-        h('a', {href: '#/today', class: 'btn setup-today'}, 'Open Today')));
+        h('h2', null, 'Try one application'), h('p', null, 'Save and apply your choices, then choose a job. You will see the filled application before you send it.'),
+        h('a', {href: '#/jobs', class: 'btn setup-today'}, 'Choose a job')));
       const mode = h('select', {'aria-label': 'Requested review mode'}, h('option', {value: ''}, 'Choose a review mode'),
         h('option', {value: 'two_tap'}, 'Two taps: fill, then review and submit'), h('option', {value: 'one_tap'}, 'One tap: apply as previewed'));
       const learningInput = h('input', {'aria-label': 'Requested learning window', placeholder: 'Choose a positive whole number', inputmode: 'numeric'});
@@ -3504,9 +4223,9 @@
       out.push(proposalArea);
       if (SETUP.proposal) {
         const shown = SETUP.proposal;
-        proposalArea.append(h('h2', null, 'Review saved changes'), h('pre', {class: 'setup-choices'}, JSON.stringify(shown.choices, null, 2)),
-          h('ul', null, shown.changes.map(change => h('li', null, change.path, h('span', {class: 'small'},
-            ` · ${change.before_sha256 ? 'Replace' : 'Create'} · SHA-256 ${change.sha256}`)))),
+        proposalArea.append(h('h2', null, 'Review saved changes'), h('div', {class: 'setup-choices'}, factsView(shown.choices)),
+          h('details', null, h('summary', null, 'Files to update'), h('ul', null, shown.changes.map(change => h('li', null, change.path, h('span', {class: 'small'},
+            ` · ${change.before_sha256 ? 'Replace' : 'Create'}`))))),
           h('h3', null, 'Pending work'), h('ul', {class: 'setup-pending'}, shown.pending.length ? shown.pending.map(item => h('li', null, item.message || item.code)) : h('li', null, 'None')),
           h('button', {type: 'button', class: 'btn primary setup-apply', disabled: SETUP.busy || !shown.steps.length, onclick: async () => {
             if (SETUP.busy || SETUP.proposal !== shown) return;
@@ -3521,19 +4240,24 @@
       if (SETUP.receipt) out.push(h('section', {class: 'card setup-applied', role: 'status'},
         h('h2', null, 'Setup applied'), h('p', null, `Applied revision ${SETUP.receipt.revision}: ${SETUP.receipt.applied_steps.map(setupTitle).join(', ') || 'no new changes'}.`),
         SETUP.receipt.pending.map(item => h('p', null, item.message || item.code))));
-      out.push(h('details', {class: 'card'}, h('summary', null, 'Saved interview answers'), h('pre', null, JSON.stringify(plan.saved_answers, null, 2))));
+      out.push(h('details', {class: 'card'}, h('summary', null, 'Saved interview answers'), factsView(plan.saved_answers)));
     } else if (SETUP.busy) out.push(h('p', {role: 'status'}, 'Loading setup…'));
     SETUP.node.replaceChildren(...out);
   }
 
   // ---------- boot ----------
   function boot() {
-    $('nav.tabs').append(h('a', {href: '#/setup', 'data-tab': 'setup'}, 'Setup'));
+    for (const [id, name] of [['today', 'home'], ['inbox', 'briefcase'], ['questions', 'question'], ['applied', 'plane'], ['you', 'user']]) {
+      $(`[data-tab="${id}"] .tab-icon`).replaceChildren(icon(name));
+    }
     $('#btn-refresh').append(icon('refresh'));
     $('#btn-keys').append(icon('keyboard'));
     $('#btn-pair').append(icon('gear'));
     $('#btn-refresh').addEventListener('click', () => refreshAll({ announce: true }));
     $('#btn-keys').addEventListener('click', showKeys);
+    for (const event of ['input', 'change']) document.addEventListener(event, e => {
+      e.target.closest?.('form.settings-card')?.setAttribute('data-dirty', 'true');
+    });
     chatBuild();
     chatSchedule();
     window.addEventListener('hashchange', () => render());

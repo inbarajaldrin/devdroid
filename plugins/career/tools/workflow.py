@@ -196,7 +196,14 @@ class Workflow:
             save_outbox(path, rows)
             row['phone'] = deliver_phone(self.root, row)
             save_outbox(path, rows)
-            notification_choice = read_json(self.root / "settings.json", {}).get("notifications")
+            notification_settings = read_json(self.root / "settings.json", {})
+            notification_choice = notification_settings.get("notifications")
+            if kind == 'daily-summary' and notification_settings.get('notification_preferences', {}).get('daily_summary_whatsapp') is False:
+                row['state'] = 'disabled'
+                save_outbox(path, rows)
+                return row
+            if kind == 'daily-summary' and notification_settings.get('notification_preferences', {}).get('daily_summary_whatsapp') is True:
+                notification_choice = 'Enabled'
             if notification_choice != "Enabled":
                 row["state"] = "disabled" if notification_choice == "Disabled" else "awaiting setup choice"
                 save_outbox(path, rows)

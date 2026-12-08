@@ -28,7 +28,7 @@ def shell_hash(source=None):
 def manifest(root, client='web'):
     return dict(protocol=PROTOCOL, shell_hash=shell_hash(), entry='/web/',
                 tabs=[dict(id=k, label=v) for k, v in (
-                    ('today', 'Today'), ('inbox', 'Listings'), ('questions', 'Questions'), ('applied', 'Applied'))],
+                    ('today', 'Home'), ('inbox', 'Jobs'), ('questions', 'Questions'), ('applied', 'Applied'), ('you', 'You'))],
                 mods=mods.load(root, client))
 
 

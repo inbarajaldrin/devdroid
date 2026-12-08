@@ -57,8 +57,10 @@ def allow_fixture_downloads(reader, browser_dependencies, tmp_path):
 class TodayUI(SetupUI):
     def __init__(self, browser, origin):
         self.browser = browser
-        browser.command('open', origin + '/web/#/today')
+        browser.command('open', origin + '/web/#/jobs')
         self.eval("localStorage.setItem('careerapp.token','synthetic-setup-token');location.reload();true")
+        self.wait("['fresh','fresh-two','unselected'].every(id=>document.querySelector('[data-job-select='+id+']'))")
+        self.eval("['fresh','fresh-two','unselected'].forEach(id=>document.querySelector('[data-job-select='+id+']').click());true")
         self.wait("!!document.querySelector('.today-propose:not(:disabled)')")
 
 
@@ -102,8 +104,8 @@ def test_today_prepares_only_selected_plans_and_requires_a_separate_personal_tap
         ui = TodayUI(reader, f'http://127.0.0.1:{server.server_port}')
         assert not any((system.adir(pid) / 'plan.json').exists() for pid in ('fresh', 'fresh-two', 'unselected'))
         assert not deliveries and not (system.root / '.private/current-requests').exists()
-        ui.click('[data-select-application=unselected]')
-        ui.wait("document.querySelector('.today-apply')?.textContent.includes('2 selected') && !document.querySelector('.today-apply').disabled")
+        ui.click('[data-job-select=unselected]')
+        ui.wait("document.querySelector('.today-apply')?.textContent==='Apply to 2' && !document.querySelector('.today-apply').disabled")
         ui.click('.today-propose')
         ui.wait("document.querySelector('.today-selection')?.textContent.includes('fresh-two:') && !document.querySelector('.today-apply').disabled")
         assert not (system.adir('unselected') / 'plan.json').exists()
@@ -174,7 +176,7 @@ def test_today_prepares_only_selected_plans_and_requires_a_separate_personal_tap
         else:
             assert ui.eval("document.querySelector('.today-selection').textContent.includes('guided two-tap application first')")
             assert not ui.eval("document.querySelectorAll('.today-plans pre').length")
-            assert ui.eval("document.querySelector('.today-apply').textContent") == 'Apply to 2 selected applications'
+            assert ui.eval("document.querySelector('.today-apply').textContent") == 'Apply to 2'
         assert not system.browser.clicks
     finally:
         reader.command('open', 'about:blank')

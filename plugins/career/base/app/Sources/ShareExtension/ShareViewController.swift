@@ -40,7 +40,7 @@ import UIKit
                 let url = try await ShareURLProvider.load(providers)
                 guard !Task.isCancelled else { return }
                 sharedURL = url
-                message.text = url + "\n\nSaved links are imported when you next open Career."
+                message.text = url + "\n\nSaved links are imported when you next open Job Search."
                 post.isEnabled = true
             } catch { message.text = error.localizedDescription }
         }

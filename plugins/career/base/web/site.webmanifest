@@ -1,10 +1,10 @@
 {
-  "name": "Career",
-  "short_name": "Career",
+  "name": "Job Search",
+  "short_name": "Job Search",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#F4F2EE",
-  "theme_color": "#F4F2EE",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
   "icons": [
     {
       "src": "icon-192.png",

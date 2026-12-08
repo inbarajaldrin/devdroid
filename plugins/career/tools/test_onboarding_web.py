@@ -5,6 +5,8 @@ else:
     import environment
 
 import json
+import os
+import subprocess
 from http.server import ThreadingHTTPServer
 import threading
 import time
@@ -59,7 +61,7 @@ class SetupUI:
         script = '''for (const [name,value] of Object.entries(ANSWERS)) {
           const input=[...document.querySelectorAll('[data-setup-field]')].find(input=>input.dataset.setupField===name);
           if (!input) throw Error('No setup field: '+name);
-          input.value=typeof value==='object' ? JSON.stringify(value) : String(value);
+          input.value=input.dataset.setupType==='texts' ? value.join('\\n') : typeof value==='object' ? JSON.stringify(value) : String(value);
           input.dispatchEvent(new Event('input',{bubbles:true}));
           input.dispatchEvent(new Event('change',{bubbles:true}));
         } true'''.replace('ANSWERS', json.dumps(answers))
@@ -73,7 +75,13 @@ class SetupUI:
         self.set_fields(answers); self.click('.setup-save')
         if next_step:
             self.wait('document.querySelector("[data-setup-step]")?.dataset.setupStep===' + json.dumps(next_step))
-        else: self.wait("document.querySelector('.setup-revision')?.textContent.includes('complete')")
+        else: self.wait("document.querySelector('.setup-revision')?.textContent.toLowerCase().includes('complete')")
+        if os.environ.get('CAREER_WEB_PROOF'):
+            from pathlib import Path
+            proof = Path(os.environ['CAREER_WEB_PROOF']); proof.mkdir(parents=True, exist_ok=True)
+            subprocess.run(['node', str(Path(__file__).with_name('testing') / 'capture_web.mjs'),
+                self.browser.env['CAREER_FIXTURE_CDP'], self.browser.env['CAREER_FIXTURE_TARGET'],
+                str(proof / ('setup-' + str(next_step or 'complete') + '.png'))], check=True)
 
     def preview(self):
         self.click('.setup-preview'); self.wait("!!document.querySelector('.setup-apply:not(:disabled)')")
@@ -129,10 +137,11 @@ def test_visible_web_setup_saves_previews_applies_and_explicitly_confirms_roles(
         assert not onboarding.plan(root)['role_choices'] and not read_json(root / 'settings.json').get('roles')
         ui.answer('tour_job', choices('tour_job'), 'tour_result')
         ui.preview()
-        assert '"reasoning_effort": "high"' in ui.eval("document.querySelector('.setup-choices').textContent")
+        assert 'Reasoning Effort' in ui.eval("document.querySelector('.setup-choices').textContent")
+        assert 'high' in ui.eval("document.querySelector('.setup-choices').textContent")
         ui.apply()
         assert all(role['reasoning_effort'] == 'high' for role in read_json(root / 'settings.json')['roles'].values())
-        ui.click('.setup-today'); ui.wait("location.hash==='#/today'")
+        ui.click('.setup-today'); ui.wait("location.hash==='#/jobs'")
         assert not deliveries and not (root / '.private/current-requests').exists()
         ui.eval("location.hash='#/setup';true")
         ui.answer('tour_result', {'outcome':'skipped', 'application_id':''}, 'continue_setup')
@@ -157,17 +166,17 @@ def test_visible_web_setup_saves_previews_applies_and_explicitly_confirms_roles(
         assert onboarding.plan(root)['revision'] == revision
         ui.eval("document.querySelector('[aria-label=\"Requested review mode\"]').value='one_tap';true")
         ui.click('.setup-mode')
-        ui.wait("document.querySelector('.setup-revision').textContent.includes('Revision '+" + str(revision + 1) + ")")
+        ui.wait("document.querySelector('.setup-page').dataset.revision==='" + str(revision + 1) + "'")
         assert read_json(root / 'settings.json')['review_mode'] == 'one_tap'
-        assert ui.eval("document.querySelector('.setup-applied').textContent.includes('review mode')")
+        assert ui.eval("document.querySelector('.setup-applied').textContent.toLowerCase().includes('review mode')")
         ui.eval("[...document.querySelectorAll('.setup-page summary')].find(summary=>summary.textContent==='Review preferences').click();true")
         assert ui.eval("document.querySelector('[aria-label=\"Requested learning window\"]').value") == ''
         revision = onboarding.plan(root)['revision']
         ui.eval("document.querySelector('[aria-label=\"Requested learning window\"]').value='6';true")
         ui.click('.setup-window')
-        ui.wait("document.querySelector('.setup-revision').textContent.includes('Revision '+" + str(revision + 1) + ")")
+        ui.wait("document.querySelector('.setup-page').dataset.revision==='" + str(revision + 1) + "'")
         assert read_json(root / 'settings.json')['learning_window'] == 6
-        assert ui.eval("document.querySelector('.setup-applied').textContent.includes('learning window')")
+        assert ui.eval("document.querySelector('.setup-applied').textContent.toLowerCase().includes('learning window')")
     finally: reader.command('open', 'about:blank')
 
 

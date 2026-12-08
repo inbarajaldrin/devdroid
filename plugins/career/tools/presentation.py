@@ -65,7 +65,15 @@ def action(workflow, rec):
         target = q.get('applies_to') or {}
         if q.get('status') == 'open' and (q.get('posting_id') or target.get('posting_id')) == pid and (target.get('form_facts') or target.get('form_question')):
             questions.append(dict(id=q['id'], label=q['title']))
-    return dict(review(workflow, pid)['summary'], action=state, why=why, gate=gate, questions=questions), comments
+    from daily import holds
+    flagged_fields = [dict(key=box_key(box), seen=box_seen(box), name=box['name'],
+                           label=box.get('label') or box['name'], value=box.get('value'), flags=box.get('flags', []),
+                           editable=box.get('type') != 'file' and not box.get('human_completed'))
+                      for box in boxes if box.get('state') != 'approved' and not box.get('needs_apply') and not box.get('missing') and
+                      any(flag.get('severity') != 'info' for flag in box.get('flags', []))]
+    return dict(review(workflow, pid)['summary'], action=state, why=why, gate=gate, questions=questions,
+                flagged_fields=flagged_fields,
+                daily_ready=bool(workflow.fill(pid)) and not holds(workflow, pid)), comments
 
 
 def posting(workflow, rec):
@@ -82,7 +90,13 @@ def posting(workflow, rec):
                   'under_review':'Under review', 'interview':'Interview', 'offer':'Offer', 'rejected':'Rejected', 'closed':'Closed'}
         sub = rec.get('submission') or {}
         timeline = [dict(e, text=e.get('text') or e.get('event') or '', kind=e.get('kind') or 'history') for e in reversed(rec.get('history') or [])]
-        submitted_at = sub.get('confirmed_at') or sub.get('attempted_at')
+        from mail import summary as mail_summary
+        messages = sorted([dict(e, kind='email', text=e.get('subject') or 'Email received')
+                    for e in mail_summary(workflow.root)
+                    if e.get('outcome') == 'matched' and e.get('candidates') == [rec['id']]],
+                    key=lambda e: e.get('at') or e.get('date') or '', reverse=True)
+        timeline = sorted(timeline + messages, key=lambda e: e.get('at') or e.get('date') or '', reverse=True)
+        submitted_at = sub.get('confirmed_at') or sub.get('attempted_at') or rec.get('applied_at')
         try:
             submitted_date = datetime.fromisoformat(submitted_at.replace('Z','+00:00'))
             submitted_date = submitted_date if submitted_date.tzinfo else submitted_date.replace(tzinfo=timezone.utc)
@@ -90,8 +104,11 @@ def posting(workflow, rec):
         except (ValueError, AttributeError):
             days_since = None
         rec['application'] = dict(state=state, label=labels.get(state, state), active=state not in ('rejected','closed'),
+                                  sent=bool(sub.get('confirmed_at')) or status in ('applied', 'under_review', 'interview', 'offer', 'rejected', 'closed'),
                                   submitted_at=submitted_at, days_since_submitted=days_since,
                                   timeline=timeline, last_event=timeline[0] if timeline else None,
+                                  mail=messages, viewed=any(e.get('category') == 'viewed' for e in messages),
+                                  has_reply=any(e.get('category') != 'viewed' for e in messages),
                                   last_activity_at=timeline[0].get('at') if timeline else submitted_at or (rec.get('ruling') or {}).get('submit_approved_at'))
     else:
         rec['application'] = None

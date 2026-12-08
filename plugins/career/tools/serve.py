@@ -584,7 +584,8 @@ class Handler(BaseHTTPRequestHandler):
                          root / 'batch.json', root / 'notifications.json', root / 'ota/notification.json',
                          root / 'ota/info.json', root / 'ota/Career.ipa', workspace / '.private/ota_token',
                          workspace / 'profile.yml', workspace / 'settings.json', workspace / 'writing.md', workspace / 'rulings.md', *list((workspace / 'answers').rglob('*'))]
-                files.append(workspace / '.private/chat-read.json')
+                files.extend([workspace / '.private/chat-read.json', workspace / '.private/mail.json',
+                              root / 'mail.json', root / 'daily-summary.json', workspace / '.private/phone/deploy-state.json'])
                 def fingerprint(paths):
                     values = []
                     for path in sorted(paths):
@@ -616,6 +617,12 @@ class Handler(BaseHTTPRequestHandler):
                 import tap_actions
                 ids = qs.get('ids', [None])[0]
                 return self._json(200, tap_actions.preview(self.store.workflow(), ids.split(',') if ids else None))
+            if parts == ["app-state"]:
+                import app_state
+                return self._json(200, app_state.snapshot(self.store.workflow().root))
+            if parts == ["signins"]:
+                import app_state
+                return self._json(200, app_state.signins(self.store.workflow().root))
             if parts == ["intake"]:
                 import intake
                 return self._json(200, intake.status(self.store.workflow()))
@@ -1004,6 +1011,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(409,dict(code=error.code,error=str(error)))
             except (ValueError,UnicodeDecodeError) as error:
                 return self._error(400,str(error))
+        if parts in (["app-state"], ["signins", "open"]):
+            try:
+                import app_state
+                operation = app_state.save if parts == ["app-state"] else app_state.open_signin
+                return self._json(200, operation(self.store.workflow().root, self._read_body()))
+            except Refused as error:
+                return self._json(409, dict(code=error.code, error=str(error)))
+            except (ValueError, TypeError, UnicodeDecodeError) as error:
+                return self._error(400, str(error))
         if parts == ["settings"]:
             try:
                 body = self._read_body()
@@ -1127,12 +1143,15 @@ class Handler(BaseHTTPRequestHandler):
             with _write_lock:      # ask.py also takes its own file lock, shared with the CLI
                 note = ask.clean_note(body.get("note")) if action == "answer" else None
                 has_answer = str(body.get("answer") if body.get("answer") is not None else "").strip() != ""
+                note_only = body.get('note_only', False)
+                if type(note_only) is not bool or note_only and (has_answer or note is None):
+                    return self._error(400, 'Send a note-only question without an answer.')
                 if action == "answer" and not has_answer and note is None:
                     return self._error(400, "empty body: send an answer, a note, or both")
                 if action == "answer" and has_answer:
                     q = ask.answer(self.qpaths, qid, body.get("answer"), by=by, note=note)
                 elif action == "answer":
-                    q = ask.comment(self.qpaths, qid, note, by=by)
+                    q = ask.comment(self.qpaths, qid, note, by=by, as_question=note_only)
                 else:
                     q = ask.dismiss(self.qpaths, qid, by=by)
         except ask.AskError as e:

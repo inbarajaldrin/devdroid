@@ -585,16 +585,19 @@ def _attach_note(q: dict, note: str, by: str, with_answer: str | None) -> None:
     q.setdefault("notes", []).append(entry)
 
 
-def comment(paths: Paths, qid: str, note, by: str = "session") -> dict:
+def comment(paths: Paths, qid: str, note, by: str = "session", *, as_question: bool = False) -> dict:
     """A comment sent without a structured answer ("Answer with comment").
     Open or dismissed question: resolves it (answered, answer null, applied false, needs_reading true).
-    Text kind: the comment is the answer, applied as usual. Already answered: stored as a comment only."""
+    Text kind: the comment is the answer unless explicitly sent as a question to the agent.
+    Already answered: stored as a comment only."""
+    if type(as_question) is not bool:
+        raise AskError('Choose whether this note is a question to the agent.')
     n = clean_note(note)
     if n is None:
         raise AskError("empty comment")
     by = str(by or "session")[:40]
     cur = read_q(paths, qid)
-    if cur.get("kind") == "text" and cur.get("status") != "answered":
+    if cur.get("kind") == "text" and cur.get("status") != "answered" and not as_question:
         return answer(paths, qid, n, by=by)        # on a text question the comment is the answer
     with locked(paths):
         q = read_q(paths, qid)                 # builds thread/events from history before the new note lands
@@ -607,6 +610,8 @@ def comment(paths: Paths, qid: str, note, by: str = "session") -> dict:
             q["applied"] = False
             q["needs_reading"] = True
             q.pop("apply_error", None)
+        if as_question:
+            q['needs_reading'] = True
         _add_event(q, "comment", by, q.get("answer"), n)
         _append_turn(q, _user_turn(q["note_at"], by, None, n))
         write_q(paths, q)
@@ -1395,7 +1400,7 @@ def cmd_comment(args) -> int:
         if not sys.stdin.isatty() or input("Type yes to record this personal answer: ") != "yes":
             raise AskError("The person must answer in the app or confirm in a terminal.")
         args.by = "terminal-person"
-    q = comment(_paths(args), args.id, " ".join(args.text), by=args.by)
+    q = comment(_paths(args), args.id, " ".join(args.text), by=args.by, as_question=args.as_question)
     state = "answered with comment" if q.get("needs_reading") else q["status"]
     print(f"{q['id']}: note {q.get('note') or q.get('answer')!r} ({state})")
     return 0
@@ -1517,6 +1522,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("id")
     s.add_argument("text", nargs="+")
     s.add_argument("--by", default="session")
+    s.add_argument("--as-question", action="store_true", help="ask the agent without treating the note as a text answer")
     s.set_defaults(fn=cmd_comment)
 
     s = sub.add_parser("dismiss")

@@ -101,9 +101,9 @@ enum PhonePushError: LocalizedError {
         switch self {
         case .configuration: "Phone push needs an explicit server preference and matching APNs signing configuration. Ask your agent to check it."
         case .secureServer: "Phone push enrollment requires an HTTPS pairing address. Pair with your server's HTTPS address first."
-        case .permission: "Notifications are off for Career. You can change that in iPhone Settings."
-        case .enrollment: "Device registration is unconfirmed. Open Career later to retry registration; notification delivery is not yet confirmed."
-        case .state: "Career could not retain its notification preference securely."
+        case .permission: "Notifications are off for Job Search. You can change that in iPhone Settings."
+        case .enrollment: "Device registration is unconfirmed. Open Job Search later to retry registration; notification delivery is not yet confirmed."
+        case .state: "Job Search could not retain its notification preference securely."
         case .identity: "This shell has no configured APNs environment or app identity. A reviewed shell update is required."
         case .stale: "Pairing or notification preference changed while registration was in progress."
         }

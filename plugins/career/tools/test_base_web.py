@@ -65,19 +65,24 @@ def test_mods_selection_preview_questions_and_current_tap_contract(reader, clien
             if evaluate(script): return
             time.sleep(.025)
         raise AssertionError([script, evaluate('({text:document.body.innerText.slice(0,3000),errors:window.__errors})')])
-    wait("!!document.querySelector('.today-apply') && !!document.querySelector('.mod-panel')")
+    wait("!!document.querySelector('.home-card') && !!document.querySelector('.mod-panel')")
     assert evaluate('window.__calls.filter(call=>call.body).length') == 0
     assert evaluate("document.querySelector('.mod-panel').textContent.includes('<script>unsafe text</script>')")
     assert not evaluate("!!document.querySelector('.mod-panel script')")
     assert evaluate("document.querySelector('.mod-disabled').textContent.includes('old.json')")
+    evaluate("location.hash='#/jobs';true")
+    wait("!!document.querySelector('button.company')")
+    evaluate("document.querySelectorAll('button.company').forEach(button=>button.click());true")
     assert evaluate("document.querySelector('[data-id=job-two] .mod-columns').textContent.includes('Northport')")
-    evaluate("document.querySelector('[data-select-application=job-three]').click();true")
+    evaluate("document.querySelector('[data-job-select=job-two]').click();true")
     wait("!!document.querySelector('.today-apply:not(:disabled)')")
     evaluate("document.querySelector('.today-apply').click();true")
     wait("window.__calls.some(call=>call.path.endsWith('/today/apply'))")
     assert evaluate("window.__calls.find(call=>call.path.endsWith('/today/apply')).body") == dict(ids=['job-two'], by=client)
     wait("!!document.querySelector('.request-status')")
-    evaluate("document.querySelector('.daily-review button').click();true")
+    evaluate("location.hash='#/questions';true")
+    wait("!!document.querySelector('.ready-section > button')")
+    evaluate("document.querySelector('.ready-section > button').click();true")
     wait("!!document.querySelector('.daily-review button.primary')")
     assert evaluate("document.querySelector('.daily-review').textContent.includes('fixture@example.org')")
     evaluate("document.querySelector('.daily-review button.primary').click();true")
@@ -89,7 +94,7 @@ def test_mods_selection_preview_questions_and_current_tap_contract(reader, clien
     assert evaluate("window.__calls.filter(call=>call.path.endsWith('/daily/submit')).length") == 1
     evaluate("location.hash='#/today/job-one';true")
     wait("!!document.querySelector('.pane-detail .preview-page .pv-section')")
-    assert evaluate("!!document.querySelector('.pane-list .today-row')")
+    assert evaluate("!!document.querySelector('.pane-list .home-card')")
     assert evaluate("!!document.querySelector('.pane-detail a[href=\"#/preview/job-one\"]')")
     evaluate("document.querySelector('.pv-submit').click();true")
     wait("document.querySelector('#dialog').open")
@@ -98,10 +103,8 @@ def test_mods_selection_preview_questions_and_current_tap_contract(reader, clien
     assert evaluate("window.__calls.find(call=>call.path.endsWith('/approve-submit')).body") == dict(
         by=client, **{'from': 'preview'}, fill_digest='displayed-fill', seen='displayed-preview')
     evaluate("location.hash='#/questions';true")
-    wait("document.querySelectorAll('.question-group').length===1")
-    assert evaluate("document.querySelector('.question-group').open") is False
-    evaluate("document.querySelector('.question-group summary').click();true")
-    assert evaluate("document.querySelector('.question-group').open") is True
+    wait("document.querySelectorAll('.company-card').length===1")
+    assert evaluate("document.querySelectorAll('.company-card .question-item').length") == 2
     evaluate("document.querySelector('[data-mod-tab]').click();true")
     wait("document.querySelector('#main').textContent.includes('My job search notes')")
     evaluate("location.hash='#/inbox';true")
