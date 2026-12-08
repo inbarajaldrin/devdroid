@@ -884,6 +884,11 @@ button.home-row { width: 100%; text-align: left; background: none; border: 0; bo
 .stage-reply { background: #f3edfc; color: #7952a5; }
 .stage-new { background: var(--fill); color: var(--fg2); }
 .posting-stage a { white-space: nowrap; }
+.posting-stage:has(.stage-links) { flex-wrap: wrap; row-gap: 4px; }
+.posting-stage:has(.stage-links) > .grow { flex: 1 1 60%; min-width: 0; overflow-wrap: anywhere; }
+.posting-stage .stage-links { display: flex; gap: 12px; align-items: center; white-space: nowrap; }
+.posting-stage .stage-links .btn.link { padding: 0; font-size: 12px; }
+.question-item .reply-to { margin: 2px 0 6px; }
 .actionbar { position: sticky; bottom: 90px; padding: 12px 0; border: 0; background: var(--bg); z-index: 13; }
 .actionbar .inner { display: flex; gap: 10px; padding: 0; max-width: 780px; margin: auto; }
 .actionbar .inner > .btn { flex: 1; }

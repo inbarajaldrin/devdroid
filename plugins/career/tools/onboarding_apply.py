@@ -266,16 +266,24 @@ def _build(home, expected_revision, steps, *, by=None):
             has_followups = 'followups' in preferences
             followups = preferences.pop('followups', None)
             if has_followups:
-                if (not isinstance(followups,dict) or set(followups) != {'calendar'}
-                        or not isinstance(followups['calendar'],dict)
-                        or not set(followups['calendar']).issubset({'mode','account','calendar_id','private'})):
-                    raise Refused('FOLLOWUP_PREFERENCE','Choose a calendar mode and its exact private calendar data.')
+                if (not isinstance(followups,dict) or not followups or not set(followups) <= {'calendar','assessments'}
+                        or 'calendar' in followups and (not isinstance(followups['calendar'],dict)
+                        or not set(followups['calendar']).issubset({'mode','account','calendar_id','private'}))
+                        or 'assessments' in followups and (not isinstance(followups['assessments'],dict)
+                        or set(followups['assessments']) != {'agent_may_take'}
+                        or type(followups['assessments']['agent_may_take']) is not bool)):
+                    raise Refused('FOLLOWUP_PREFERENCE','Choose a calendar mode and its exact private calendar data, and whether the agent may take assessments.')
                 if by not in PERSON_BY:
                     raise Refused('PERSON_APPROVAL','Name the personal surface reviewing this calendar configuration.')
                 from followups import calendar_preference
                 stamp = state.get('updated_at') or datetime.fromtimestamp(state_path.stat().st_mtime,timezone.utc).isoformat()
-                chosen = calendar_preference(dict(followups['calendar'],by=by,confirmed_at=stamp))
-                settings['followups'] = _merge(settings.get('followups',{}),{'calendar':chosen})
+                chosen = {}
+                if 'calendar' in followups:
+                    chosen['calendar'] = calendar_preference(dict(followups['calendar'],by=by,confirmed_at=stamp))
+                if 'assessments' in followups:
+                    # Off by default: only this personal choice lets the agent offer to take an assessment.
+                    chosen['assessments'] = dict(followups['assessments'],by=by,confirmed_at=stamp)
+                settings['followups'] = _merge(settings.get('followups') or {},chosen)
             settings['mail'] = _cadence(preferences, settings.get('mail', {}))
             if settings['mail'].get('enabled') and not settings['mail'].get('account'):
                 pending.append({'code':'MAIL_ACCOUNT_REQUIRED', 'message':'Choose the sign-in mail account before polling.'})

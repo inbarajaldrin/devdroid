@@ -1303,6 +1303,7 @@
   function pageTitle(title, subtitle) {
     return h('header', {class: 'page-heading'}, h('h1', null, title), subtitle ? h('p', null, subtitle) : null);
   }
+  const NEEDS_YOU_MAIL = ['interview', 'assessment', 'needs_answer'];
   function applicationGroup(p) {
     const a = p.application;
     if (!a) return null;
@@ -1358,10 +1359,13 @@
     const run = S.context?.run;
     if (run?.at) latest.append(h('button', {type: 'button', class: 'home-row', onclick: () => showRun(run)}, h('span', {class: 'grow'},
       `Run ${dayOf(run.at)} · ${run.today?.items?.length ?? 0} jobs`), h('span', {class: 'small'}, 'Read')));
-    const events = all.flatMap(p => (p.application.timeline || []).filter(e => e.kind === 'email').map(e => ({p, e})))
-      .sort((a, b) => String(b.e.at).localeCompare(String(a.e.at)));
-    latest.append(...events.slice(0, 3).map(({p, e}) => h('a', {class: 'home-row', href: appliedHash(p.id)},
-      h('span', {class: 'grow'}, `${p.company}: ${e.subject || noDash(e.text || 'Reply')}`), h('span', {class: 'small muted'}, dayOf(e.at)))));
+    // Replies (Q20): interviews, assessments and anything needing an answer from the last month first, then newest.
+    const month = Date.now() - 30 * 86400000;
+    const firstUp = e => NEEDS_YOU_MAIL.includes(e.category) && Date.parse(e.at || e.date) >= month;
+    const events = all.flatMap(p => (p.application.mail || []).filter(e => e.category !== 'confirmation').map(e => ({p, e})))
+      .sort((a, b) => (firstUp(b.e) - firstUp(a.e)) || String(b.e.at || b.e.date).localeCompare(String(a.e.at || a.e.date)));
+    latest.append(...events.slice(0, 3).map(({p, e}) => h('a', {class: 'home-row', href: postingHash(p.id)},
+      h('span', {class: 'grow'}, `${p.company}: ${noDash(e.subject || e.text || 'Reply')}`), h('span', {class: 'small muted'}, dayOf(e.at || e.date)))));
     if (!run?.at && !events.length) latest.append(h('p', {class: 'muted'}, 'Replies and run summaries will appear here.'));
     const needs = h('section', {class: 'home-card'}, h('h2', null, 'Needs you'),
       homeLink('ready to send', ready.length, '#/questions', 'Questions'),
@@ -1383,7 +1387,7 @@
         'aria-valuemax': target || Math.max(1, today), 'aria-valuenow': Math.min(today, target || today)}, meterFill(target ? Math.min(100, today / target * 100) : 0)),
       h('p', {class: 'small muted'}, `${today}${target ? ' of ' + target : ' sent · target not set'} · ${streak}-day streak`));
     const week = Date.now() - 7 * 86400000;
-    const replies = events.filter(({e}) => e.category !== 'viewed' && Date.parse(e.at) >= week).length;
+    const replies = events.filter(({e}) => e.category !== 'viewed' && Date.parse(e.at || e.date) >= week).length;
     const stats = h('section', {class: 'home-card'}, h('h2', null, 'Stats'), h('div', {class: 'stats-grid'},
       [[submitted.length, 'sent'], ...['waiting', 'active', 'closed'].map(kind => [all.filter(p => applicationGroup(p) === kind).length, kind])]
         .map(([n, label]) => h('a', {href: '#/applied', class: 'stat'}, h('b', {class: 'num'}, n), h('span', null, label)))),
@@ -1405,13 +1409,13 @@
     dlg.onclose = null; dlg.showModal();
   }
 
-  function showEmail(p) {
-    const mail = p.application?.mail?.[0];
+  function showEmail(p, chosen) {
+    const mail = chosen || p.application?.reply || p.application?.mail?.[0];
     if (!mail) return;
     const dlg = $('#dialog');
     dlg.replaceChildren(h('div', {class: 'dlg stack'}, h('h2', {id: 'dialog-title'}, mail.subject || 'Email received'),
-      h('p', {class: 'muted'}, [mail.sender, mail.date || mail.at].filter(Boolean).join(' · ')),
-      h('p', null, mail.text || 'A message was recorded for this application.'),
+      h('p', {class: 'muted'}, [mail.sender, dayOf(mail.at) ? stamp(mail.at) : mail.date].filter(Boolean).join(' · ')),
+      h('p', null, mail.text && mail.text !== mail.subject ? mail.text : 'Only the subject and sender were recorded; the message itself is in your mailbox.'),
       safeUrl(mail.url) ? extLink(mail.url, 'Open original email') : h('button', {type: 'button', class: 'btn', onclick: () => {
         dlg.close(); chatToggle(true); $('#chat-input').value = `Open the saved email about ${p.title} at ${p.company}. Message: ${mail.message_id || mail.thread_id || mail.subject}`;
         $('#chat-input').dispatchEvent(new Event('input'));
@@ -1975,7 +1979,7 @@
           days != null ? (days === 0 ? 'today' : `${days} d ago`) : null].filter(Boolean).join(' · ')),
         h('span', { class: 'chips' }, stateChip(a),
           a.viewed ? h('span', {class: 'chip accent'}, 'Viewed') : null,
-          a.has_reply ? h('span', {class: 'chip reply'}, 'Email received') : null,
+          a.reply ? h('span', {class: 'chip reply'}, 'Email received') : null,
           last && !/^submitted\b/i.test(last) ? h('span', { class: 'small muted' }, noDash(last) + (dayOf(a.last_event.at) ? `, ${dayOf(a.last_event.at)}` : '')) : null)));
   }
 
@@ -2257,13 +2261,17 @@
       // One plain line per stage (U14); internal history entries never show here.
       const sent = `Sent${a.submitted_at ? ' ' + dayOf(a.submitted_at) : ''}`;
       text = state === 'new' ? `${a.label}${a.last_activity_at ? ' · ' + dayOf(a.last_activity_at) : ''}` :
-        a.sent && a.state === 'submitted' ? sent + (p.submission?.confirmed_at ? ' · confirmation received' : '') : sent + ' · ' + a.label;
-      if (a.viewed && !a.has_reply && state === 'sent') text += ' · viewed';
+        a.sent && a.state === 'submitted' ? sent + (a.confirmation_received || p.submission?.confirmed_at ? ' · confirmation received' : '') : sent + ' · ' + a.label;
+      if (a.viewed && !a.reply && state === 'sent') text += ' · viewed';
       if (['submitting', 'unconfirmed'].includes(a.state)) { state = 'filling'; text = a.label; }
       link = h('a', {href: previewHash(p.id)}, 'What was sent');
-      if (a.has_reply) {
-        text = a.mail[0]?.subject || 'Email received';
-        link = h('button', {type: 'button', class: 'btn link', onclick: () => showEmail(p)}, 'Open email');
+      if (a.reply) {
+        // U14 reply stage: "Reply 20 Dec: interview request", with the email and what was sent.
+        if (state === 'sent') state = 'reply';
+        const day = dayOf(a.reply.at || a.reply.date);
+        text = `Reply${day ? ' ' + day : ''}: ${noDash(a.reply.subject || 'email received')}`;
+        link = h('span', {class: 'stage-links'}, h('button', {type: 'button', class: 'btn link', onclick: () => showEmail(p, a.reply)}, 'Open email'),
+          h('a', {href: previewHash(p.id)}, 'What was sent'));
       }
     } else if (p.status === 'ready') {
       state = ACTION_OF(p) === 'hold' ? 'filling' : 'waiting';
@@ -3017,6 +3025,10 @@
       const label = h('div', {class: 'question-label'}, h('span', null, q.question || q.title));
       item.append(label);
       if (q.apply_error) item.append(h('p', {class: 'small warn-line', role: 'alert'}, `Not applied yet: ${q.apply_error}`));
+      // A drafted email reply says who receives it; Send on this card is the request to send it (Q20).
+      const offer = q.applies_to?.followup;
+      if (offer?.kind === 'reply') item.append(h('p', {class: 'small muted reply-to'},
+        `To ${[...arr(offer.recipients?.to), ...arr(offer.recipients?.cc)].join(', ')} · ${offer.subject}`));
       // A reviewer flag reads: question, the flag, the draft, then Approve under the draft (mockup questions-v5).
       const approve = q.review_field ? h('button', {type: 'button', class: 'btn small', 'aria-pressed': String(!!d.approve), onclick: event => {
         d.approve = !d.approve; event.currentTarget.setAttribute('aria-pressed', String(d.approve)); update();
@@ -3080,6 +3092,7 @@
       S.busy = true; update();
       body.querySelectorAll('input, textarea, button').forEach(node => { node.disabled = true; });
       const errors = [];
+      let followup = null;
       for (const {q, answer, note} of selected) {
         try {
           if (q.review_field) {
@@ -3095,6 +3108,7 @@
             const saved = await api(`/questions/${encodeURIComponent(q.id)}/answer`, {method: 'POST', body: {by: BY, ...(answer ? {answer} : {note_only: true}), ...(note ? {note} : {})}});
             upsertQuestion(saved);
             if (saved.apply_error) throw new Error(saved.apply_error);
+            if (saved.followup?.delivery) followup = saved.followup;
           }
           S.drafts.delete(q.id);
         } catch (error) { errors.push(`${q.title}: ${error.message}`); }
@@ -3102,7 +3116,11 @@
       S.busy = false;
       render({data: true, detail: true});
       if (errors.length) toast(errors.join('\n'), 'error', 9000);
-      else toast('Sent');
+      else if (followup) {
+        const d = followup.delivery;
+        toast(d.ok ? (followup.kind === 'reply' ? 'Approved. Your agent sends the reply now.' : 'Approved. Your agent has it now.') :
+          d.error?.message || 'Approved. Your agent has not been told yet.', d.ok ? undefined : 'error', 9000);
+      } else toast('Sent');
       refreshAll({quiet: true});
     });
     // Notes sent as questions wait under their company until the agent answers.

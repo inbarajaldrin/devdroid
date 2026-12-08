@@ -745,7 +745,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         parts = [p for p in urllib.parse.urlsplit(self.path).path.split("/") if p]
         if self.review_only and (parts in (["mail", "poll"], ["signins", "open"], ["daily", "submit"]) or
-                parts and (parts[0] in ('phone', 'phone-pair') or parts[-1] in ('submit', 'confirm', 'resolve-uncertain'))):
+                parts and (parts[0] in ('phone', 'phone-pair') or parts[-1] in ('submit', 'confirm', 'resolve-uncertain', 'execute', 'create-calendar'))):
             return self._json(409, dict(code='REVIEW_COPY', error='Websites, phone changes and sending are paused in this review copy.'))
         if len(parts)==2 and parts[0]=='company-agents':
             try:
@@ -1157,6 +1157,11 @@ class Handler(BaseHTTPRequestHandler):
         by = str(body.get("by") or "phone")[:40]
         try:
             with _write_lock:      # ask.py also takes its own file lock, shared with the CLI
+                offer = action == "answer" and bool((ask.read_q(self.qpaths, qid).get("applies_to") or {}).get("followup"))
+                if offer:
+                    # Approving a reply, calendar entry or assessment is a current request: its origin is the
+                    # authenticated mount, never a label in the body.
+                    by = self._followup_origin
                 note = ask.clean_note(body.get("note")) if action == "answer" else None
                 has_answer = str(body.get("answer") if body.get("answer") is not None else "").strip() != ""
                 note_only = body.get('note_only', False)
@@ -1174,6 +1179,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(e.status, str(e))
         except (OSError, json.JSONDecodeError) as e:
             return self._error(500, f"question store: {e}")
+        if offer and (q.get("followup") or {}).get("state") in ("pending", "requested") and "delivery" not in q["followup"]:
+            from followups import deliver_approval
+            delivery = deliver_approval(self.files_root, q, type(self).action_dispatcher)
+            with _write_lock, ask.locked(self.qpaths):
+                q = ask.read_q(self.qpaths, qid)
+                q.setdefault("followup", {})["delivery"] = delivery
+                ask.write_q(self.qpaths, q)
         if action == "answer" and self.deliver:
             # The event is already on the record; delivery to the asking session is best-effort and off the request
             # thread. Anything it cannot deliver stays listed by `ask.py pending`. Never WhatsApp.

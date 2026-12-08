@@ -30,7 +30,7 @@ Neither command installs a service or writes the user's actual preferences.
 draft messages. `mail.max_pages` bounds work per invocation (1–100 pages,
 default 10); remaining pages retain their cursor for another invocation.
 `mail.immediate_categories` is an explicitly selected list from `interview`,
-`assessment`, `needs_answer`, `rejection`, `viewed`, `update`; an omitted list
+`assessment`, `needs_answer`, `rejection`, `viewed`, `update`, `confirmation`; an omitted list
 selects no immediate pings. Notification delivery uses the existing notification
 setting and destination. No message is sent during setup or import.
 
@@ -58,7 +58,8 @@ State files:
 Completion timestamps do not advance on failure. Summary publication is
 checkpointed before notification delivery; uncertain delivery stays visible and
 is never automatically replayed. Summary mail is ordered with interviews,
-assessments and items needing answers first, then rejections and viewed notices.
+assessments and items needing answers first, then rejections, viewed notices,
+other updates and application receipts.
 Category hints come from untrusted subject/snippet text and change no application
 status or authority. Bodies and attachments are not fetched. Reply drafting,
 sending, calendar work and assessments follow the user's requests; the scheduled
