@@ -95,7 +95,9 @@ def test_combined_preview_apply_hashes_final_union_and_writes_only_canonical_con
     assert not target.exists() and not (Path.home() / '.opencli').exists()
     adapter = plan['adapters']
     assert adapter['conversion']['files']['workday/career.json'] != adapter['files']['workday/career.json']
-    assert adapter['files'] == adapter['company_conversion']['files']
+    # Postings no adapter routes get an empty starter adapter for their worker; the rest is the company union.
+    starters = {row['adapter'] for row in adapter['site_bindings']['new_adapters']}
+    assert {k:v for k,v in adapter['files'].items() if k.split('/')[0] not in starters} == adapter['company_conversion']['files']
     assert plan['registration_needs'] == [{'account':'jobs', 'site':'nvidia', 'domains':['nvidia.jobs.example'], 'required_for':['form']}]
     result = migrate(plan, confirmation=plan['digest'], operations=operations)
     canonical = yaml.safe_load((target / 'companies.yml').read_text())
@@ -331,7 +333,8 @@ def test_company_binding_keeps_first_use_template_and_unsupported_helpers_pendin
     template = next(row for row in adapter['conversion']['binding_templates'] if row['source'] == 'workday_page.py')
     assert template['engine_only'] and template['reader_sha256'] == adapter['conversion']['files']['workday/page-reader.js']
     assert any(row.get('name') == 'Beta' for row in adapter['company_conversion']['binding_pending'])
-    assert any(row.get('source') == 'apply_unknown.py' for row in adapter['unresolved_base_pending'])
+    # An unported helper is kept as notes in its adapter (Q13b), not executed and not a command.
+    assert any(row.get('source') == 'apply_unknown.py' and row['notes'] == 'unknown/NOTES.md' for row in adapter['notes_only'])
     assert plan['registration_needs'] == [{'account':'jobs','site':'alpha','domains':['alpha.jobs.example.invalid'],
                                             'required_for':['form','formfill','submit']}]
     with pytest.raises(Refused):
