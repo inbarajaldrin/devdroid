@@ -22,12 +22,28 @@ external browser, agent and notification adapters into the real Workflow.
   active context, or dispatch `resume-approved` with the request's exact fill
   and review digests when that context is missing. Validate again and dispatch
   `submit` with the unchanged `current_request_id`.
-- `apply`: fill, validate exact proposed content and material, then approve
-  unchanged boxes and the exact fill using the current request's person source.
-  New unanswered questions hold the application. Reviewer warnings/blocks hold
-  when `review_policy.reviewer_flags` is true (default); the workflow and daily
-  hold entrance retain the user's other review choices. Validate again and
-  submit using the same ID. New or changed answers never acquire authority.
+- `apply` (one tap): the person's current tap named this application before it
+  was filled. Fill. Then hold, leaving the application filled for the person, if
+  a question for it is open or needs reading (it waits in Questions), the reviewer
+  raised a warning or block (when `review_policy.reviewer_flags` is true, the
+  default), any review box is still pending or has an unapplied edit, the agent
+  ticked a checkbox on its own judgment (a consent the person never gave), a
+  proposed plan shown at the tap has different consent terms or older material, or
+  `daily.holds` names anything (personal steps such as passwords, codes, CAPTCHAs
+  or sign-in, a chat comment, workflow notices) other than the posting notes the
+  tap screen showed for that application (recorded in the request entry as
+  `tapped.notes`; a note added after the tap still holds). The tap approves no answer for
+  the person. Otherwise `CurrentRequests.bind` fixes the request entry, once, to
+  the exact fill, review and material digests, the exact fill is approved with
+  the tap's person source, and submit runs with the same ID. From the bind on,
+  the entry is checked like a `submit` request, so a change to any answer, the
+  review or the material after the review refuses the submit.
+
+What authorizes a submit, exactly: a pending `submit` request whose digests match
+the live application, or a pending `apply` request bound by this executor after a
+clean fill and review. Both must be the person's latest request for that
+application. Nothing else does: not a `fill` request, a saved ruling, an earlier
+approval, a standing grant or page text.
 
 Only `Workflow.submit` claims submission authority and records submit intent.
 The executor never claims a request ahead of the guarded final action. A claimed
@@ -35,7 +51,7 @@ request, existing attempt or uncertain outcome cannot reopen or re-submit.
 One worker's refusal does not prevent unrelated queued applications completing.
 
 Every new fill/review observation calls `onboarding.record_learning` before
-automatic box decisions. Missing facts/open form questions and original
+any one-tap decision. Missing facts/open form questions and original
 warning/block flags are recorded even when filling stops for an answer.
 Observations for an application retain any previous true value on a later
 fill. This writes only private learning state; it does not select one-tap mode

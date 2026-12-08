@@ -1,8 +1,14 @@
 """Current person actions: exact preview, private request, immediate coordinator event."""
 from copy import deepcopy
 
-from current_requests import CurrentRequests, fingerprint
+from current_requests import CurrentRequests, consent_terms, fingerprint
 from runtime import PERSON_BY, Refused, locked, read_json, slug
+
+
+def posting_notes(rec):
+    """The posting's own notes, exactly as daily.holds lists them."""
+    return list(dict.fromkeys(str(value) for value in (rec.get('preview_notes') or []) +
+                              ((rec.get('summary_ai') or {}).get('flags') or [])))
 
 
 def _person(by):
@@ -33,7 +39,7 @@ def _dispatcher(workflow, dispatcher):
 
 
 def preview(workflow, ids=None):
-    """The seen token binds selected IDs, mode, material and the concrete proposed content."""
+    """The seen token binds selected IDs, mode, material and any proposed content shown."""
     if ids is None:
         from batch import load
         ids = [item['id'] for item in load(workflow.root)['items']
@@ -62,7 +68,7 @@ def preview(workflow, ids=None):
     return dict(shown, seen=fingerprint(shown))
 
 
-def _deliver(workflow, request, event, dispatch, *, needs_preview=False):
+def _deliver(workflow, request, event, dispatch):
     requests = CurrentRequests(workflow.root)
     ids = list(request['applications'])
     applications = []
@@ -83,12 +89,20 @@ def _deliver(workflow, request, event, dispatch, *, needs_preview=False):
         return dict(request_id=request['id'], applications=[dict(id=pid, state='held') for pid in ids],
                     state='delivery_failed', delivery=receipt)
     return dict(request_id=request['id'], applications=[dict(id=pid, state='queued') for pid in ids],
-                state='needs_preview' if needs_preview else 'queued',
-                mode='one_tap' if request['intent'] == 'apply' else 'two_tap',
-                needs_preview=needs_preview, delivery=receipt)
+                state='queued', mode='one_tap' if request['intent'] == 'apply' else 'two_tap', delivery=receipt)
 
 
 def today(workflow, ids, *, by='web', seen=None, dispatcher=None):
+    """The Today or Home tap: the person's current request naming exactly these applications.
+
+    Two taps: a `fill` request; it never submits. One tap (saved review_mode
+    one_tap, and the tap sends the `seen` token of the one-tap screen it was made
+    on): an `apply` request. That request is the only authority for an automatic
+    submit, and only for these applications, each after its own fill passes the
+    reviewer with nothing held (see work_requests._perform). Proposed answer
+    previews (plan.json) are shown when they exist but are not needed and never
+    become the content that is sent: what is sent is the filled and reviewed form.
+    """
     _person(by)
     ids = _ids(workflow, ids)
     dispatch = _dispatcher(workflow, dispatcher)
@@ -99,10 +113,15 @@ def today(workflow, ids, *, by='web', seen=None, dispatcher=None):
         for item in shown['items']:
             if item['record'].get('status') not in ('new', 'enriched', 'approved', 'skipped'):
                 raise Refused('STATE', 'Use the application preview to submit a filled application.')
-        one_tap = shown['mode'] == 'one_tap' and seen is not None and all(item['approved_content'] for item in shown['items'])
-        applications = ([dict(id=item['id'], approved_content=item['approved_content'], material_digest=item['material_digest'])
-                         for item in shown['items']] if one_tap else [dict(id=pid) for pid in ids])
+        one_tap = shown['mode'] == 'one_tap' and seen is not None
         requests = CurrentRequests(workflow.root)
+        # What the tap covered for each application: the posting's own notes shown with it
+        # (pay, deadline, authorization notes), and a proposed plan's consent terms and
+        # material when a plan was shown. All of it is inside the seen token.
+        applications = ([dict(id=item['id'], tapped=dict(notes=posting_notes(item['record']),
+                              material_digest=item['material_digest'] if item['approved_content'] else None,
+                              terms=consent_terms(item['approved_content']) if item['approved_content'] else None))
+                         for item in shown['items']] if one_tap else [dict(id=pid) for pid in ids])
         request = requests.issue(workflow, applications, by=by, intent='apply' if one_tap else 'fill')
         try:
             for pid in ids:
@@ -111,8 +130,7 @@ def today(workflow, ids, *, by='web', seen=None, dispatcher=None):
             for pid in ids:
                 requests.finish(request['id'], pid, state='cancelled', reason='Application selection did not complete')
             raise
-        return _deliver(workflow, request, 'apply-request', dispatch,
-                        needs_preview=shown['mode'] == 'one_tap' and not one_tap)
+        return _deliver(workflow, request, 'apply-request', dispatch)
 
 
 def submit(workflow, items, batch_digest, *, by='web', dispatcher=None):

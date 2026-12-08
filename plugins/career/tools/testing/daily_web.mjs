@@ -15,11 +15,10 @@ try {
     if (mode === 'apply-one-tap') {
       assert.match(await evaluate("document.querySelector('.today-plans').innerText"), /person@example.org/);
       assert.match(await evaluate("document.querySelector('.today-plans').innerText"), /Exact proposed fixture terms/);
-      assert.match(await evaluate("document.querySelector('.today-apply').innerText"), /Apply and submit 1 as previewed/);
+      assert.match(await evaluate("document.querySelector('.today-apply').innerText"), /Apply to 1/);
     }
     await evaluate("document.querySelector('.today-apply').click();true");
-    await wait(mode === 'apply-no-preview' ? "/Request [a-f0-9]{32}: needs_preview/.test(document.body.innerText)" :
-      "/Request [a-f0-9]{32}: queued/.test(document.body.innerText)");
+    await wait("/Request [a-f0-9]{32}: queued/.test(document.body.innerText)");
     console.log(JSON.stringify({ok: true, mode}));
   } else if (mode === 'single') {
     await command('Page.navigate', {url: origin + '/web/#/preview/job-one'});

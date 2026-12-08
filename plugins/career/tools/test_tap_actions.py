@@ -74,13 +74,16 @@ def test_agent_cannot_mint_a_current_request(system, action):
 
 
 @pytest.mark.parametrize('seen,plan', [(None, False), (None, True), ('current', False)])
-def test_one_tap_without_displayed_concrete_plan_becomes_two_tap_fill(system, seen, plan):
+def test_one_tap_needs_the_tap_screen_token_not_an_answer_plan(system, seen, plan):
     settings(system, review_mode='one_tap')
     if plan: write_json(system.adir('job-one') / 'plan.json', {'approved_content': {}, 'material_digest': 'missing'})
     shown = tap_actions.preview(system, ['job-one'])
     result = tap_actions.today(system, ['job-one'], seen=shown['seen'] if seen else None, dispatcher=Dispatch(system))
-    assert result['state'] == 'needs_preview' and result['mode'] == 'two_tap'
-    assert CurrentRequests(system.root).read(result['request_id'])['intent'] == 'fill'
+    assert result['state'] == 'queued' and result['mode'] == ('one_tap' if seen else 'two_tap')
+    request = CurrentRequests(system.root).read(result['request_id'])
+    assert request['intent'] == ('apply' if seen else 'fill')
+    # Nothing is bound at the tap: the filled and reviewed form is bound later.
+    assert not request['applications']['job-one'].get('fill_digest')
 
 
 def plan(system):
@@ -92,15 +95,16 @@ def plan(system):
     return content
 
 
-def test_one_tap_only_authorizes_exact_server_owned_displayed_plan(system):
+def test_one_tap_with_a_displayed_plan_still_binds_nothing_at_the_tap(system):
     settings(system, review_mode='one_tap')
     content = plan(system)
     shown = tap_actions.preview(system, ['job-one'])
     assert shown['items'][0]['approved_content'] == content
     result = tap_actions.today(system, ['job-one'], seen=shown['seen'], dispatcher=Dispatch(system))
     request = CurrentRequests(system.root).read(result['request_id'])
-    assert request['intent'] == 'apply' and request['applications']['job-one']['approved_content'] == content
-    assert result['mode'] == 'one_tap' and not result['needs_preview']
+    # A shown plan is a guide only; the request is bound to the reviewed fill later.
+    assert request['intent'] == 'apply' and 'approved_content' not in request['applications']['job-one']
+    assert result['mode'] == 'one_tap' and result['state'] == 'queued'
 
 
 @pytest.mark.parametrize('change', ['plan', 'material', 'mode'])

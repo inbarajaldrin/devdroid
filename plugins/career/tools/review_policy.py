@@ -25,12 +25,26 @@ def selection(root):
     return RoleCatalog(root, read_json(root / 'settings.json', {})).get('reviewer')
 
 
-def needs_approval(box, policy, reviewer_enabled, threshold):
-    """Evaluate optional holds using current choices, including on existing previews."""
+def drafted_text_hold(settings, reviewer_enabled):
+    """Whether a long drafted answer waits for the person's own approval of that draft.
+
+    Two taps: yes, at review_min_words words or more (25 by default). One tap: the
+    person trusts the agent's drafting, so drafted text goes through the reviewer
+    role instead; a reviewer flag on it still holds. Without an enabled reviewer
+    nothing would read the draft, so the hold stays in one-tap mode too.
+    """
+    return (settings or {}).get('review_mode', 'two_tap') != 'one_tap' or not reviewer_enabled
+
+
+def needs_approval(box, policy, reviewer_enabled, threshold, *, drafts=True):
+    """Evaluate optional holds using current choices, including on existing previews.
+
+    drafts is drafted_text_hold(...) for the current settings.
+    """
     held_flags = any(flag.get('source') == 'workflow' or reviewer_enabled and policy['reviewer_flags']
                      for flag in box.get('flags', []))
     return policy['box_approval'] and bool(box.get('requires_person') or box.get('removed') or held_flags or
-        policy['grounding'] and box.get('draft_note') or box.get('custom') and
+        policy['grounding'] and box.get('draft_note') or drafts and box.get('custom') and
         box.get('source') not in ('reused', 'person answer') and len(str(box.get('value', '')).split()) >= threshold)
 
 

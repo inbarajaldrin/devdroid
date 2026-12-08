@@ -13,6 +13,19 @@
   const text=el=>(el?.innerText || el?.textContent || '').replace(/\s+/g,' ').trim();
   const humanAction=/\b(?:password|passphrase|passcode|captcha|authenticator|otp|totp|2fa|mfa|two factor|one time|security question)\b|\b(?:verification|authentication|confirmation|security|login|access|email|sms|sign in|\d+ digit)\s+(?:code|token)\b|\bverification number\b|\bcode\b.{0,80}\b(?:sent|emailed|texted)\b|\bcode\s+from\s+your\b|^(?:code|pin)$/i;
   const authenticationText=value=>humanAction.test(String(value || '').replace(/[_-]/g,' ').replace(/\s+/g,' ').replace(/^[\s*?!.:]+|[\s*?!.:]+$/g,''));
+  // A list of country dial codes labelled only "Code" (Meta's phone prefix) is picked, never typed.
+  // Same rule as field_policy.dial_code_choice: a combobox or select whose known options, or else
+  // whose chosen value, are dial codes. A text box named "Code" stays a human step.
+  const dialCode=/^\+\d{1,4}(?:[ -]\d{1,4})?(?:\s+\S.*)?$|^\S.*\(\+\d{1,4}(?:[ -]\d{1,4})?\)$/;
+  const plainLabel=value=>String(value || '').replace(/[_-]/g,' ').replace(/\s+/g,' ').replace(/^[\s*?!.:]+|[\s*?!.:]+$/g,'');
+  const dialCodeChoice=field=>{
+    if(!['combobox','select'].includes(field.type))return false;
+    const options=(field.options || []).filter(option=>typeof option==='string').map(option=>option.trim())
+      .filter(option=>!/^(?:select|choose|please (?:select|choose))\b.*$|^[\s\-–—]*$/i.test(option));
+    if(options.length)return options.every(option=>dialCode.test(option));
+    return dialCode.test(String(field.value || '').trim().replace(/^code\s+/i,''));
+  };
+  const authenticationFor=(field,values)=>values.some(value=>authenticationText(value) && !(/^code$/i.test(plainLabel(value)) && dialCodeChoice(field)));
   const labelText=el=>{
     const read=node=>{
       if(node.nodeType===Node.TEXT_NODE)return node.textContent;
@@ -226,7 +239,7 @@
         choice:{label:name,open_selector:key,search_selector:search?selector(search):null,clear_selector:null,requires_search:false,
           search:open && search?search.value || '':'',query:'',expanded:open,live,loading,ready:open && !loading,inspected,selected_key:'',selection_known:known,
           popup:popup && popup!==list?'dialog':'listbox',close:popup && popup!==list?'toggle':'escape'}};
-      const authentication=[field.name,field.context,...field.options].some(authenticationText);
+      const authentication=authenticationFor(field,[field.name,field.context,...field.options]);
       field.human_only ||= authentication || humanStops.includes(field.name);
       popupSelects.push(field);
     }
@@ -349,7 +362,7 @@
     field.context+=' '+precedingContext(answer?answer.question.container:autocomplete?autocomplete.question.container:shell || el);
     const accessible=el.getAttribute('aria-label') || (el.getAttribute('aria-labelledby') || '').split(/\s+/).map(id=>text(ref(el,id))).join(' ').trim();
     if(accessible && field.visible_name && accessible.replace(/[\s*]+/g,' ').trim().toLowerCase()!==field.visible_name.replace(/[\s*]+/g,' ').trim().toLowerCase())unread(el,'Visible and accessible labels disagree: '+field.visible_name);
-    const authentication=[field.name,field.visible_name,field.context,...(field.options || []),el.name,el.id,el.autocomplete].some(authenticationText);
+    const authentication=authenticationFor(field,[field.name,field.visible_name,field.context,...(field.options || []),el.name,el.id,el.autocomplete]);
     field.human_only ||= authentication || userStopped(el) || humanStops.includes(field.name);
     if(authentication && !['checkbox','radio','multiselect'].includes(field.type)){
       field.value='';

@@ -105,7 +105,7 @@ def test_web_daily_preview_and_personal_tap(system, tmp_path, mode):
             else:
                 assert len(requests) == 1 and requests[0]['by'] == ('phone' if mode == 'apply-phone' else 'web')
                 assert list(requests[0]['applications']) == (['job-one'] if mode.startswith('apply') or mode == 'single' else ['job-one', 'job-two'])
-                assert requests[0]['intent'] == ('apply' if mode == 'apply-one-tap' else 'fill' if mode.startswith('apply') else 'submit')
+                assert requests[0]['intent'] == ('apply' if mode in ('apply-one-tap', 'apply-no-preview') else 'fill' if mode.startswith('apply') else 'submit')
             if not mode.startswith('apply'):
                 assert bool(system.record('job-one')['ruling'].get('submit_digest')) == (mode in ('approve', 'single'))
                 assert bool(system.record('job-two')['ruling'].get('submit_digest')) == (mode == 'approve')

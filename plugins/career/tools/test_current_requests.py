@@ -57,11 +57,16 @@ def test_new_tap_supersedes_pending_request_but_never_a_claimed_attempt(tmp_path
     with pytest.raises(Refused):requests.issue(workflow,shown,by='phone')
 
 
-def test_one_tap_binds_the_proposed_content_before_fill(tmp_path):
+def test_one_tap_binds_the_filled_reviewed_content_once_after_fill(tmp_path):
+    from current_requests import fingerprint
     workflow=Application();requests=CurrentRequests(tmp_path)
-    shown={'id':'one','approved_content':workflow.approval_content(workflow.fill('one')),'material_digest':'exact-material'}
-    record=requests.issue(workflow,[shown],by='web',intent='apply')
+    record=requests.issue(workflow,[{'id':'one'}],by='web',intent='apply')
+    # The tap names the application before it is filled; it cannot submit yet.
+    with pytest.raises(Refused):requests.validate(workflow,record['id'],'one')
+    workflow.reviews['one']['fill_digest']=fingerprint(workflow.fill('one'))
+    requests.bind(workflow,record['id'],'one')
     requests.validate(workflow,record['id'],'one')
+    with pytest.raises(Refused):requests.bind(workflow,record['id'],'one')
     workflow.fills['one']['rows'].append({'name':'New vague question','value':''})
     with pytest.raises(Refused):requests.validate(workflow,record['id'],'one')
 
@@ -79,13 +84,16 @@ def test_claimed_final_action_is_bound_to_one_browser_and_consumed_once(tmp_path
 
 @pytest.mark.parametrize('change',['native-proof','review'])
 def test_one_tap_claim_freezes_full_live_evidence_in_addition_to_displayed_content(tmp_path,change):
+    from current_requests import fingerprint
     workflow=Application();requests=CurrentRequests(tmp_path)
     workflow.approval_content=lambda fill:dict(rows=copy.deepcopy(fill['rows']),terms=fill['submission_terms'])
     shown=dict(id='one',approved_content=workflow.approval_content(workflow.fill('one')),material_digest='exact-material')
-    record=requests.issue(workflow,[shown],by='phone',intent='apply')
-    # Live native/upload evidence can be collected while executing the requested
-    # proposal. It becomes exact when the final action is claimed.
+    record=requests.issue(workflow,[{'id':'one'}],by='phone',intent='apply')
+    # Live native/upload evidence is collected while filling. The reviewed fill is
+    # bound after review and the claim freezes it again.
     workflow.fills['one']['native_proof']={'receipt_id':'current-owned-upload'}
+    workflow.reviews['one']['fill_digest']=fingerprint(workflow.fill('one'))
+    requests.bind(workflow,record['id'],'one')
     claimed=requests.claim(workflow,record['id'],'one',browser={'tab':'owned-tab'})
     execution=claimed['applications']['one']['execution']
     assert execution['fill_digest']==requests.snapshot(workflow,'one')['fill_digest']

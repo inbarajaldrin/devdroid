@@ -107,13 +107,10 @@ return `202 {request_id, applications, state}`; the client displays the request
 state and refreshes application state through the ordinary API. These are
 current user actions; loading screens or mods sends no application action.
 
-In one-tap mode, selected applications without an answer plan show **Prepare
-answer preview**. Clicking it requests `POST /postings/<id>/propose` for each
-selected missing plan, then reloads Today to display the concrete answers.
-Preparation creates no current application request. **Apply and submit as
-previewed** is a separate action after reviewing those answers. If no observed
-form template matches, use a guided two-tap application first; new or unsupported
-questions still require review during the actual fill.
+In one-tap mode, Today's **Apply to N** and Home's **Apply to these N** fill and
+send each named application. Proposed answer plans (`POST /postings/<id>/propose`)
+are shown when they exist, as a guide only; they are not needed and are never the
+content that is sent.
 
 The single application's `POST /postings/<id>/approve-submit` sends the displayed
 `fill_digest` and `seen` token and returns the same request receipt. CLI `submit`
@@ -123,14 +120,31 @@ current-submit entrance. Agent execution uses the opaque current request ID;
 a saved ruling or earlier approval does not dispatch a submission.
 
 Today issues a `fill` request in two-tap mode, picks exactly those IDs and
-immediately delivers `apply-request`. One-tap requires a server-owned
-application `plan.json` with `approved_content` (the complete output of
-`Workflow.approval_content` for that proposed application) and its current
-`material_digest`. The client shows this content and sends its `GET /today`
-seen token. The request then binds that exact proposed content with intent
-`apply`. Without a matching displayed concrete plan, it requests filling only,
-returns `state: needs_preview`, and uses two taps for that request. A changed
-seen token is refused; future answers never inherit blanket authority.
+immediately delivers `apply-request`. In one-tap mode (saved `review_mode`
+`one_tap`, and the tap sends the `seen` token of the screen it was made on) it
+issues an `apply` request instead. What authorizes each submit:
+
+- Two taps: the second tap (`POST /daily/submit` or the single application's
+  `approve-submit`) issues a `submit` request holding the exact fill, review and
+  material digests the person was shown.
+- One tap: the tap's `apply` request names the applications before they are filled.
+  For each one, after its fill the engine (`work_requests._perform`) submits only if
+  no question is open for it, the reviewer raised no warning or block, no answer is
+  still pending the person's decision, the agent ticked no consent box on its own,
+  no personal step (password, code, CAPTCHA, sign-in) is open and no comment waits
+  in chat. The posting's own notes shown with it at the tap (pay, deadline,
+  authorization notes) are covered by the tap; a note added later holds. If a
+  proposed plan was shown at the tap, its consent terms and material must also
+  still match. It then fixes the request entry,
+  once, to that exact filled and reviewed form (`CurrentRequests.bind`); from there it
+  is checked like a `submit` request. Anything held stays filled and waits in
+  Questions or under Ready to send.
+
+Either way the claim, the guarded final page check and the click compare the live
+fill, review and material with the request entry, and the page with the reviewed
+rows and terms, so any change after the review refuses the submit. A changed seen
+token is refused. A fill request, a saved ruling, an earlier approval or a standing
+grant never submits; each batch needs its own tap.
 
 `tap_actions.today`, `tap_actions.submit`, `tap_actions.single` and `daily.submit`
 take an optional `dispatcher(event, payload, *, current_request_id)` callable.

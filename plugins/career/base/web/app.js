@@ -345,12 +345,13 @@
     let shown = null, sequence = 0, preparing = false;
     function displayPreview(doc) {
       shown = doc && Array.isArray(doc.items) ? doc : null;
-      const oneTap = shown?.mode === 'one_tap' && shown.items.length && shown.items.every(item => item.approved_content);
+      // One tap fills and sends each selected application. What is sent is the filled form the
+      // reviewer passed; a proposed answer preview is only a guide and is never needed.
       plans.replaceChildren(...(shown?.mode === 'one_tap' ? [
-        h('h3', null, 'Proposed applications'),
+        h('p', {class: 'small'}, 'Fills and sends each one. Anything unclear or flagged waits for you in Questions.'),
         ...shown.items.map(item => item.approved_content ? todayPlan(item) : h('article', null,
           h('h4', null, `${item.record.company}: ${item.record.title}`),
-          h('p', null, 'Prepare an answer preview, or use a guided two-tap application to observe the form first.'))),
+          h('p', null, 'No answer preview yet. You can prepare one to see the likely answers first.'))),
         shown.items.some(item => !item.approved_content) ? h('button', {type: 'button', class: 'btn today-propose', disabled: preparing,
           onclick: async event => {
             if (preparing) return;
@@ -361,15 +362,15 @@
             for (const id of pending) {
               try {
                 const plan = await api('/postings/' + encodeURIComponent(id) + '/propose', {method: 'POST', body: {}});
-                results.push(h('p', null, plan.state === 'proposed' ? `${id}: answer preview prepared. Review the displayed answers before applying.` :
-                  `${id}: ${plan.reason || 'This application needs a form preview or answers.'} Use a guided two-tap application first; new or unsupported questions require review.`));
+                results.push(h('p', null, plan.state === 'proposed' ? `${id}: answer preview prepared.` :
+                  `${id}: ${plan.reason || 'No answer preview for this one.'} Applying still works; new questions wait for you in Questions.`));
               } catch (error) { results.push(h('p', {class: 'error', role: 'alert'}, `${id}: ${error.message}`)); }
             }
             preparing = false;
             status.replaceChildren(...results);
             await refreshSelection();
           }}, 'Prepare answer preview') : null] : []).filter(Boolean));
-      button.textContent = oneTap ? `Apply and submit ${selected().length} as previewed` : `Apply to ${selected().length}`;
+      button.textContent = `Apply to ${selected().length}`;
       button.disabled = preparing || !selected().length;
     }
     async function refreshSelection() {

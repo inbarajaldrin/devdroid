@@ -55,11 +55,19 @@ def prepared(search, pid='job-one', *, approve=True):
 
 def issue(workflow, intent, pids=('job-one',)):
     requests = CurrentRequests(workflow.root)
-    if intent == 'fill': entries = [dict(id=pid) for pid in pids]
-    else:
-        entries = [requests.snapshot(workflow, pid) for pid in pids]
-        if intent == 'apply': entries = [{key:item[key] for key in ('id', 'approved_content', 'material_digest')} for item in entries]
+    if intent in ('fill', 'apply'): entries = [dict(id=pid) for pid in pids]
+    else: entries = [requests.snapshot(workflow, pid) for pid in pids]
+    if intent == 'apply':
+        # Only the one-tap screen issues apply requests, in one-tap mode.
+        write_json(workflow.root / 'settings.json', {**read_json(workflow.root / 'settings.json'), 'review_mode': 'one_tap'})
     return requests.issue(workflow, entries, intent=intent, by='phone')['id']
+
+
+def prebind(workflow, request_id):
+    """Forge a bound one-tap entry before the fill; the executor must refuse it."""
+    request = CurrentRequests(workflow.root).read(request_id)
+    request['applications']['job-one']['fill_digest'] = 'a-forged-preview'
+    write_json(workflow.root / '.private/current-requests' / (request_id + '.json'), request)
 
 
 def execute(search, request_id, **kwargs):
@@ -141,10 +149,7 @@ def test_one_tap_unknowns_and_new_review_flags_hold_instead_of_inventing_authori
         review = workflow.review('job-one')
         review['boxes'][0]['flags'].append(dict(source='reviewer', severity='warn', text='Fixture reviewer flag'))
         write_json(workflow.adir('job-one') / 'review.json', review)
-    else:
-        request = CurrentRequests(workflow.root).read(request_id)
-        request['applications']['job-one']['approved_content']['rows'][0]['value'] = 'a-different-proposal@example.org'
-        write_json(workflow.root / '.private/current-requests' / (request_id + '.json'), request)
+    else: prebind(workflow, request_id)
     result = execute(search, request_id)
     assert result['state'] == 'held', result
     assert not workflow.browser.clicks and not workflow.record('job-one')['ruling'].get('submit_digest')
@@ -435,9 +440,7 @@ def test_disabling_reviewer_holds_does_not_authorize_changed_application_content
     write_json(workflow.root / 'settings.json', {**read_json(workflow.root / 'settings.json'),
                                                'review_policy': {'reviewer_flags': False}})
     request_id = issue(workflow, 'apply')
-    request = CurrentRequests(workflow.root).read(request_id)
-    request['applications']['job-one']['approved_content']['rows'][0]['value'] = 'unapproved-proposal@example.org'
-    write_json(workflow.root / '.private/current-requests' / (request_id + '.json'), request)
+    prebind(workflow, request_id)
     result = execute(search, request_id)
     assert result['state'] == 'held' and not workflow.browser.clicks
 
