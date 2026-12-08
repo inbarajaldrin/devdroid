@@ -287,6 +287,6 @@ def test_configured_kinds_keep_native_fixed_routes_and_question_entry_uses_quest
         assert workflow.receipt('Private event detail.',kind=kind)['phone']['state']=='accepted'
     assert questions.notify('Question text stays local.',root=root)
     assert read_json(root/'data/notifications.json')[-1]['kind']=='question'
-    assert [reply['fixture']['requests'][0]['payload']['career']['route'] for reply in boundary.replies]==['today','today','applied','questions']
+    assert [reply['fixture']['requests'][0]['payload']['career']['route'] for reply in boundary.replies]==['today','questions','applied','questions']
     assert workflow.receipt('Not selected by the user.',kind='chat')['phone']['state']=='filtered'
     assert len(boundary.calls)==4
