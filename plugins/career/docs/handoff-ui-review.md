@@ -48,6 +48,10 @@ Fixes from the review against the real data:
 | 85ec797 | Full description unfolds in place on the posting page, with Show less |
 | 7444e06 | One focus ring around the paste bar |
 | b68f225, 9fe769c | Settings home rebuilt as mockup settings-v2 on-page controls; each control saves on its own |
+| 2f0a39d | Settings home has no footer (WhatsApp connection and Continue setup removed at Aldrin's request); setup stays at `#/setup` |
+| 12e809f | A pasted or forwarded job without details shows its link's site and "Getting details…" until the agent fills it in (display only) |
+
+The wide-screen layout is on hold: Aldrin has more layout thoughts, so leave it as it is until he confirms.
 
 ## Tests
 
