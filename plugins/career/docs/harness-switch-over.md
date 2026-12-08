@@ -13,18 +13,28 @@ carry, service changes, shell installation, employer calls or final submissions.
 
 | Source | Destination |
 | --- | --- |
-| `Career/harness/profile.yml`, `settings.json`, `companies.yml` | Files of the same name in `~/.devdroid/career/` |
+| `Career/harness/profile.yml`, `settings.json`, `companies.yml` | Files of the same name in `~/.devdroid/career/` (`companies.yml` rewritten with each company's `login`, `adapter` and `adapter_company`) |
 | `Career/base/cv/`, `_templates/` | `resume/legacy/`, `resume/templates/` |
 | `Career/harness/answers/`, screening rules, application answer index | `answers/` |
+| `Career/harness/narrative.md` (claims), `harness/tools/cv-facts.forbidden.yml` (banned phrases) | `answers/narrative.md`, `answers/forbidden-phrases.yml` |
 | `Career/harness/WRITING.md`, `STATE.md` | `writing.md`, `rulings.md` |
-| `Career/harness/data/` (except competition projects), `Career/applications/` | `data/`, `data/applications/` |
+| `Career/harness/daily-run/prompt.md` (the old run agent's brief) | `roles/harness/daily-run-prompt.md` (reference only; not a role override) |
+| `Career/harness/data/` (except competition projects), `Career/applications/`, `harness/sources/` | `data/`, `data/applications/`, `data/sources/` |
+| Job postings in `harness/data/postings/` | `data/postings/`, each with `site`, `login`, `adapter` (and `adapter_company`); competition records stay behind |
 | Completed `harness/data/chat/thread.jsonl` messages | `data/chat.json`; raw bytes, including any torn tail, also backed up |
+| `harness/data/gmail-watch-state.json` (mail watcher) | `.private/mail.json`: announced IDs, `last_ok`, `last_run` (Q16) |
 | `Career/harness/.private/` | `.private/`; imported service templates retained in `.private/imported-services/` |
 | Personal `roles/`, `mods/` | User home `roles/`, `mods/` |
-| Converted site knowledge | Private staging, then `~/.opencli/clis/<site>/` |
+| Harness site code: `tools/apply*.py`, `tools/*_page.py`, `tools/opencli_adapters/`, `companies.yml`, `platforms.yml` | Private staging, then `~/.opencli/clis/<site>/`: commands, help text, `NOTES.md` |
+| Harness site guides `tools/apply.md`, `tools/apply_<site>.md` | `~/.opencli/clis/<site>/harness-apply*.md`, read with the adapter's notes |
+| `harness/volume.yml`, the launchd agents that ran `daily-run/run.sh` and `run_gmail_watch.sh` | `settings.json`: `daily_target`, `daily_run`, `mail` (see below) |
 | Every original file, including unknown evidence and non-job projects | `.private/backups/<attempt>/source/` |
 
-Competitions, portfolio and LinkedIn profile projects remain in `~/Documents/Career`.
+Competitions (`competitions.yml`, competition records and assets), the portfolio
+(`base/portfolio`, `base/content-library`), the GitHub profile project, YouTube tools
+and LinkedIn profile tools remain in `~/Documents/Career` (Q13). The old harness
+code, web app, iPhone app, tests, caches and launchd definitions are retired: the
+installed plugin replaces them, and they stay in the source and in the backup.
 After verified health, only mapped job data, the retired jobs code/clients, and
 `applications/` become read-only archives. Competition data inside the harness
 retains its original permissions. Nothing is deleted. Opaque dependency symlinks are retained as link metadata in
@@ -116,11 +126,29 @@ import writes and where each value came from. Confirming the plan digest confirm
   pdflatex log beside that PDF. Its `\input` files are written in place into
   `resume/imported/<name>.tex`; the originals stay in `resume/legacy/`.
 - `resume_mode` is never derived; it is the person's CV strategy.
+- `review_mode` (`one_tap` or `two_tap`) is never derived. A moved user keeps the tap
+  mode they chose; the two-tap learning start is for new users.
+- `daily_run` (`at`, `timezone`, `interval_seconds`): from the launchd agent in
+  `~/Library/LaunchAgents/` whose program runs the source's `harness/daily-run/run.sh`
+  (read only, never loaded or changed). Its `StartCalendarInterval` gives `at`;
+  launchd uses this computer's time zone, so that is the `timezone`; the interval is
+  86400. Without `at` the new scheduler counts 24 hours from its first run instead
+  of keeping the clock time. The import never turns the run on: `enabled` and the
+  stage switches stay as they are until the person turns them on in Settings (or
+  names them in the choice).
+- `mail` (`interval_seconds`): from the launchd agent that ran the source's
+  `harness/tools/run_gmail_watch.sh` (`StartInterval`). The person's own choice
+  replaces it.
 
 `--choices FILE` (updater `CAREER_MIGRATION_CHOICES`; review copies take the same flag)
 is a JSON object with any of `daily_target`, `resume_pdf`, `resume` (paths inside the
-source folder), `resume_mode` and `locations` (`{posting id: location text}`). A value
-overrides the derived one; `null` declines it. The object is part of the plan digest.
+source folder), `resume_mode`, `review_mode`, `daily_run` (`at`, `timezone`,
+`interval_seconds`, `retry_seconds`, `enabled` and the stage switches), `mail` (`at`,
+`timezone`, `interval_seconds`, `retry_seconds`, `enabled`, `query`,
+`immediate_categories`) and `locations` (`{posting id: location text}`). A value
+overrides the derived one (for `daily_run` and `mail`, key by key); `null` declines
+it. The object is part of the plan digest. The mail account is `--mail-account`
+(below), not a choice key.
 
 `record_transformations.locations` lists postings whose saved location is only a
 degree's fields of study in the posting text (for example "Robotics, Computer
@@ -140,10 +168,15 @@ belong to other families ("Leave it empty / Fill it", "Change to: ...") stay as
 they were, as do answered and dismissed ones.
 
 Aldrin's choices for the switch-over (the eleven locations are read from each
-posting's saved page header):
+posting's saved page header; one tap and mail once a day are his choices, Q7a and
+Q10; the 07:00 Phoenix run is the old launchd time, written out so it does not
+depend on the machine's zone):
 
 ```json
 {"resume_mode": "as-is",
+ "review_mode": "one_tap",
+ "daily_run": {"at": "07:00", "timezone": "America/Phoenix", "interval_seconds": 86400},
+ "mail": {"enabled": true, "interval_seconds": 86400},
  "locations": {
   "akoncagua-ai--ai-ml-engineer-intern-winter-spring-2027-masters-or-phd--20261114": "Lakeland, FL",
   "bosch-group--robot-learning-research-intern-pittsburgh-pa-15222-indeed-com--20261117": "Pittsburgh, PA",
@@ -188,8 +221,12 @@ freshness checks and staged application. Changing a saved catalog requires a new
 confirmation; changed source, reader or core fingerprints invalidate stale proof.
 Omitting the option retains the converter's default catalog lookup. No catalog
 records are generated by migration. Exact safe-refusal evidence remains valid
-safety evidence, with deferred readability; it does not establish operability or
-permit cutover. Each required binding must be verified with capability `operable`.
+safety evidence, with deferred readability; it does not establish operability.
+Bindings not yet proved `operable` are listed in the preview's
+`adapters.deferred_live_checks` and carried in the receipt. They do not hold the data
+move: they are the proving run's work (Q15), done with the person after the move,
+while the old daily run stays the fallback. No check is ever marked proved by the
+import.
 
 After the person confirms the exact standalone preview, apply with its digest:
 
@@ -201,6 +238,136 @@ After the person confirms the exact standalone preview, apply with its digest:
 `/devdroid:update apply --plan FILE --yes` calls the same transaction after runtime
 health. A changed source or changed operations file requires a fresh preview.
 This maintenance confirmation never approves an application or a mail send.
+
+## Aldrin's move, step by step
+
+Follow this on the switch-over day, with Aldrin present. Do not edit the plugin while
+a preview or apply runs: the plan records the core code's hashes, so an edit between
+preview and apply ends in `MIGRATION_STALE` (start again with a fresh preview).
+
+1. Keep the harness daily run paused (`com.aldrin.career-daily-run` was unloaded on
+   2026-12-08). Install the release, then set the paths. `SIGN_IN_SCRIPT` must name
+   the installed sign-in entry: the converter reads the harness's OpenCLI JavaScript
+   with sign-in's syntax parser (it never runs it).
+
+   ```sh
+   umask 077
+   CAREER_TOOLS="$HOME/.claude/plugins/.../career/tools"     # the installed release
+   CAREER_PYTHON="/absolute/python-with-career-requirements"
+   export SIGN_IN_SCRIPT="$HOME/.devdroid/browser/runtime/scripts/sign-in.mjs"
+   CAREER_SOURCE="$HOME/Documents/Career"
+   PRIVATE="$HOME/.devdroid/career-switch-over"   # private, outside the new home
+   mkdir -p "$PRIVATE"
+   ```
+
+2. Write `$PRIVATE/choices.json` with Aldrin's choices above, and
+   `$PRIVATE/operations.json` with the reviewed commands. Each command prints one
+   JSON object (`{"ok": true}` on verified success); `{source}`, `{home}`,
+   `{attempt}`, `{evidence}` and `{registration_needs}` are replaced as literal
+   argv text. `carry` must echo `registrations` equal to the preview's
+   `registration_needs`. The placeholders below are the scripts the updating agent
+   writes and Aldrin reviews; none exists in the plugin.
+
+   ```json
+   {"quiesce":  ["/bin/bash", "PRIVATE/quiesce.sh", "{source}"],
+    "carry":    ["/bin/bash", "PRIVATE/carry.sh", "{registration_needs}"],
+    "switch":   ["/bin/bash", "PRIVATE/switch.sh", "{home}"],
+    "health":   ["/bin/bash", "PRIVATE/health.sh", "{home}"],
+    "rollback": ["/bin/bash", "PRIVATE/rollback.sh", "{attempt}"]}
+   ```
+
+   `quiesce.sh` boots out `com.aldrin.career-serve`, `-gmail-watch` and
+   `-phone-deploy`, checks all four labels are gone and no harness browser or
+   writer is running. `carry.sh` runs the sign-in `migrate` and `carry --offline`
+   commands below for the `jobs` login and prints the registrations it proved.
+   `switch.sh` bootstraps the new server, scheduler and phone services from the
+   installed plugin; `health.sh` checks them without final actions; `rollback.sh`
+   boots out the new labels and keeps all new evidence. Readiness uses the plugin's
+   `screens.readiness` unless a `readiness` command is given.
+
+3. Preview, read it with Aldrin, then gate and apply:
+
+   ```sh
+   "$CAREER_PYTHON" "$CAREER_TOOLS/migration.py" preview --source "$CAREER_SOURCE" \
+     --operations "$PRIVATE/operations.json" --choices "$PRIVATE/choices.json" \
+     --mail-account MAIL_ACCOUNT > "$PRIVATE/plan.json"
+   "$CAREER_PYTHON" "$CAREER_TOOLS/migration.py" ready --plan "$PRIVATE/plan.json"
+   "$CAREER_PYTHON" "$CAREER_TOOLS/migration.py" apply --plan "$PRIVATE/plan.json" \
+     --confirm "$(jq -r .digest "$PRIVATE/plan.json")"
+   ```
+
+   `MAIL_ACCOUNT` is the sign-in Google account connected for Gmail reads
+   (`sign-in list`); the harness watcher read the same mailbox through `gws`.
+
+4. What the preview and the new home should show (from the full run on a copy of his
+   data, 2026-12-08; differences mean the source changed since, so read them):
+
+   | What | Harness | New home |
+   | --- | --- | --- |
+   | Job postings | 355 (+121 competition records, which stay) | 355 in `data/postings/` |
+   | Postings with `site` and `adapter` | 0 | 355: 176 from `companies.yml`, 137 by the harness routing rules, 14 by `apply_ats`, 28 on 24 new starter adapters |
+   | Questions (open) | 321 (73) | 321 (73); 16 "Approve this answer?" questions become drafts |
+   | Application folders, files | 128 folders in 65 company folders, 1313 files | same; old form schemas move to each folder's `history/imported/` |
+   | Chat messages | 97 | 97 in `data/chat.json` |
+   | Mail watcher | 38 handled messages, `last_ok` 2026-12-08T11:30:59Z | `.private/mail.json`: same 38 IDs, window starts at that `last_ok` |
+   | CV (`base/cv`), templates | 72 files, 2 templates | `resume/legacy/`, `resume/templates/`, plus `resume/imported/two-page.tex` |
+   | Companies | 73 (`ats` only) | 73, each with `login`, `adapter`, `adapter_company` |
+   | OpenCLI adapters | harness `tools/` | 59 folders, 602 files in `~/.opencli/clis/` (35 converted, 24 starters) |
+   | Helpers kept as notes | | 18 items (`adapters.notes_only`) |
+   | Live checks for the proving run | | 44 (`adapters.deferred_live_checks`): Workday 21, Lever 5, SmartRecruiters 4, two each for Amazon, Jobtoolz, LinkedIn, Meta, RealHand, Workable, one each for BambooHR and Indeed |
+   | `jobs` login registrations | | 21 site keys with exact domains |
+   | Settings | none | `daily_target` 100, `review_mode` one_tap, `resume_mode` as-is, `daily_run` 07:00 America/Phoenix (off until turned on), `mail` on, once a day |
+
+   Every one of the 3,864 source files is accounted for: 2,329 copied or imported,
+   50 converted into adapter code or notes, 1 into settings, 630 stay in
+   `~/Documents/Career` (non-job projects and competition records), 649 retired
+   (harness code, apps, tests, caches, service definitions), 205 old form schemas
+   kept in application history. All 3,864 are byte-identical in the backup. The app
+   then shows Home "73 questions to answer", "237 new jobs to approve", sent 43
+   (waiting 37, active 1, closed 5), matching the harness records.
+
+5. After `apply` reports `ok`:
+   - `"$CAREER_PYTHON" "$CAREER_TOOLS/schedule.py" --home ~/.devdroid/career --deadlines`
+     shows mail at its next daily time, and the daily run once it is turned on.
+   - In Settings > Agents, Aldrin chooses app, model and reasoning effort for each
+     role (Q19a). Until the worker role is chosen, an Apply is held with
+     `ROLE_INCOMPLETE`; the import never chooses them.
+   - The daily run stays off until he turns it on (Settings > Schedule); it then
+     runs at 07:00 Phoenix time.
+   - Postings bound to a starter adapter (`origin: "new adapter"`) apply through the
+     shared engine; their worker writes what it learns into that adapter.
+
+6. The proving run (Q15), fill only, headed real Chrome in the `jobs` login: the
+   preview's `adapters.deferred_live_checks` lists each unproved read/fill/guard
+   check by site. Prove Workday, SmartRecruiters, Figure Greenhouse, LinkedIn and
+   Indeed first. The harness stays the fallback until the checklist is met.
+
+### Rehearsing the move on a copy
+
+The full transaction can run on a copy without touching the real home, OpenCLI
+folder or services. `migration.py` finds the home (`~/.devdroid/career`), the
+pointer, `~/.opencli/clis` and `~/Library/LaunchAgents` through `HOME`, so a scratch
+`HOME` holds all of them. Keep the real sign-in runtime for the syntax parser:
+
+```sh
+SCRATCH=/absolute/scratch                    # becomes HOME for the run
+mkdir -p "$SCRATCH/Library/LaunchAgents"     # copies of the old agents, paths pointed at the copy
+export SIGN_IN_SCRIPT="$HOME/.devdroid/browser/runtime/scripts/sign-in.mjs"
+export SIGN_IN_HOME="$HOME/.devdroid/browser"
+HOME="$SCRATCH" "$CAREER_PYTHON" "$CAREER_TOOLS/migration.py" preview --source /copy/of/Career ...
+```
+
+Use stand-in operations that only record their call and print `{"ok": true}`
+(`carry` echoes `{registration_needs}` back as `registrations`; a `readiness`
+command prints `{"ok": true, "ready": true, "protocol": 1, "web_ready": true,
+"phone_ready": true}`). To rehearse rollback, make `health` print `{"ok": false}`
+once: the receipt ends `rolled_back`, the published home moves to
+`<attempt>/retained-home`, the published adapters move to `<attempt>/adapters-after`,
+and the source keeps every byte and mode. To look at the result, copy the new home,
+add a `.private/review-copy.json` marker naming the copy, and serve it with
+`--review-copy` and the same scratch `HOME` (so the app reads the published adapters).
+`review_workspace.py` copies are quicker but convert no adapters and bind no sites,
+so their Apply is held with `WORKER_APPLICATION`.
 
 ## Operations interface
 
@@ -251,9 +418,31 @@ verifies source and backup bytes and native material bytes, compares collection
 counts, invokes AST-only `site_adapter_import.convert` into private staging, checks
 its complete file/hash receipt, and gates readiness before carry and switch.
 The preview includes conversion receipts and existing OpenCLI target hashes/modes;
-changed personal adapter files require a fresh preview. Pending conversion items
+changed personal adapter files require a fresh preview. A harness helper the
+converter cannot turn into a command is kept as knowledge (Q13b): it is listed under
+"Not ported from the harness" in its adapter's `NOTES.md`, with its source file and
+reason, and in the preview's `adapters.notes_only`. The worker reads those notes with
+the adapter and does that step in the form itself. Other pending conversion items
+(failed code conversion, a missing browser origin, a site guide with no adapter)
 stop the switch. Existing OpenCLI files are backed up
 before publication; failure retains the published versions and restores originals.
+
+Each job posting is bound to its adapter in the preview's
+`record_transformations.sites` (`bound`: `{posting id: {site, adapter,
+adapter_company, origin}}`), and the import writes `site`, `login`, `adapter` and
+`adapter_company` into the record. In order: the posting's application address
+(`posting.apply_url`, else `url`) is routed by the harness's own rules, read as data
+from `detect_ats` in `harness/tools/apply.py` (only literal `in` and `re.search`
+tests that return a literal name; no harness code runs), else by the posting's saved
+`apply_ats`, when an adapter of that name was converted. A posting whose company has
+a `companies.yml` row takes that row's login, adapter and company layer when the row
+agrees with the route (or there is no route). A route to a search platform (LinkedIn,
+Indeed, Handshake) uses that platform's login. Otherwise the site is the company's
+slug. A posting no harness adapter routes gets a new adapter named after its company
+(`new_adapters` lists them): the import stages an empty starter adapter
+(`career.json`, `NOTES.md`) so the engine reads and fills its form and the worker
+learns the site into that folder (Q21). Without a site every application request is
+held with `WORKER_APPLICATION`.
 
 Site and company converters share one private staging root. Their combined receipt
 hashes the final file union; company layers may update an existing platform
@@ -341,11 +530,11 @@ The old launchd daily label is `com.aldrin.career-daily-run`, with
 `com.aldrin.career-phone-deploy`. Preserve their definitions and verify absence
 before switching. The new scheduler invokes the installed Python environment
 and installed `tools/schedule.py --watch`, with `CAREER_HOME=$HOME/.devdroid/career`
-and the real OS HOME. Retain 07:00 and its timezone in `settings.daily_run`
-(`"at": "07:00", "timezone": "America/Phoenix", "interval_seconds": 86400`; the
-imported settings carry neither, and a daily run without `at` counts 24 hours from
-its first run instead of keeping 07:00). Aldrin's mail choice is once a day
-(`settings.mail.interval_seconds: 86400`). Before bootstrapping, check
+and the real OS HOME. The import writes 07:00 and its timezone into
+`settings.daily_run` (`"at": "07:00", "timezone": "America/Phoenix",
+"interval_seconds": 86400`, from his choices file and the old launchd agent) and his
+mail choice, once a day (`settings.mail`: `enabled: true`, `interval_seconds: 86400`,
+the `--mail-account` and the watcher's position). Before bootstrapping, check
 `python3 tools/schedule.py --home "$CAREER_HOME" --deadlines` shows the next
 07:00; the watcher computes that deadline and the independent mail/scan deadlines.
 Its launchd `RunAtLoad`/`KeepAlive` start the watcher rather than an unconditional

@@ -87,7 +87,8 @@ def test_source_reader_or_core_drift_invalidates_catalog_and_saved_plan(catalog_
         (code / 'tools/site-state.js').write_text('different core normalization contract\n')
     fresh = migration.preview(source, binding_catalog=catalog)
     assert fresh['adapters']['conversion']['binding_checks'][0]['status'] != 'verified'
-    assert not fresh['adapters']['complete']
+    # An unproved live check is listed for the proving run; it never counts as proved.
+    assert fresh['adapters']['deferred_live_checks'][0]['status'] != 'verified'
     with pytest.raises(Refused) as error:
         migration.migrate(plan, confirmation=plan['digest'], operations=operations)
     assert error.value.code == 'MIGRATION_STALE' and not effects and not target.exists()
@@ -102,12 +103,9 @@ def test_safe_refusal_retains_evidence_but_cannot_establish_operability(catalog_
     receipt = plan['adapters']
     observed = receipt['conversion']['binding_checks'][0]
     assert observed['status'] == 'verified' and observed['readability'] == 'deferred'
-    assert observed['fixture_evidence'] == evidence and not receipt['complete']
-    assert any(row.get('code') == 'DEFERRED_LIVE_CAPABILITY' for row in receipt['unresolved_base_pending'])
-    # This is a pure fixture gate: it must refuse before even the injected readiness callback.
-    with pytest.raises(Refused) as error:
-        migration.check_readiness(plan, operations=operations)
-    assert error.value.code == 'MIGRATION_ADAPTERS' and not effects and not target.exists()
+    assert observed['fixture_evidence'] == evidence
+    # Safe-refusal evidence does not prove operability: the check stays listed for the proving run (Q15).
+    assert observed in receipt['deferred_live_checks'] and not effects and not target.exists()
 
 
 @pytest.mark.parametrize('catalog', [[], 'catalog', 7, {'bindings':[float('nan')]}, {'bindings':{1,2}}])

@@ -16,7 +16,7 @@ import tempfile
 from pathlib import Path
 
 from runtime import Refused, assert_writable
-from site_adapters import OPENCLI_VERSION, identifier, inside
+from site_adapters import OPENCLI_VERSION, identifier, inside, pending_site
 from site_helper_port import port_helpers
 from site_helper_extensions import helper_tree
 from site_core_replacements import replacement
@@ -38,6 +38,18 @@ ARROW = re.compile(r'^\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>')
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def _unported_notes(rows):
+    """Notes for helpers kept as knowledge instead of commands (Q13b); the worker reads them with the adapter."""
+    text = ('\n## Not ported from the harness\n\n'
+            'These harness helpers did not become commands. Their original code is kept in the import\'s private backup '
+            '(and as inert JSON in a `migration/` file of the adapter that read it). When an application needs one of these '
+            'steps, do it in the form yourself, then add what you learned to this file or as a command.\n\n')
+    for row in rows:
+        reason = row.get('reason') or row.get('code') or 'Not ported'
+        text += '- ' + row['source'] + ': ' + ', '.join(row['definitions']) + '. ' + reason.rstrip('.') + '.\n'
+    return text
 
 
 def _command_metadata(text):
@@ -63,13 +75,16 @@ def plan_import(source_tools):
         relative = str(file.relative_to(root))
         inside(root, relative)
         files.append(dict(path=relative, sha256=digest(file.read_bytes()), kind='opencli' if file.suffix == '.js' else 'python'))
+    # Site guides written beside the helpers (apply.md, apply_<site>.md) become adapter notes (Q13b).
+    for file in sorted(root.glob('apply*.md')):
+        files.append(dict(path=file.name, sha256=digest(file.read_bytes()), kind='notes'))
     source=Source(root)
     dependencies=set()
     js_dependencies={}
     for row in files:
         if row['kind']=='python':
             dependencies.update(source.closure(Path(row['path']).stem))
-        else:
+        elif row['kind']=='opencli':
             relative=Path(row['path'])
             if len(relative.parts)<3:
                 raise Refused('ADAPTER_SOURCE','OpenCLI site modules must live in a site directory.')
@@ -456,6 +471,8 @@ def convert(source_tools, destination_clis, *, domains=None, binding_catalog=Non
 
     for row in plan['files']:
         relative = Path(row['path'])
+        if row['kind'] == 'notes':
+            continue
         if row['kind'] == 'opencli':
             if len(relative.parts) < 3:
                 raise Refused('ADAPTER_SOURCE', 'OpenCLI site modules must live in a site directory.')
@@ -682,6 +699,18 @@ def convert(source_tools, destination_clis, *, domains=None, binding_catalog=Non
         reader_sha256=sites.get(check['site'],{}).get('reader',{}).get('sha256')) for check in bindings]
     bindings=apply_catalog(bindings,binding_catalog)
 
+    for row in plan['files']:
+        if row['kind'] != 'notes':
+            continue
+        stem = Path(row['path']).stem
+        site = 'application-routing' if stem == 'apply' else stem.removeprefix('apply_').replace('_', '-')
+        if site not in sites:
+            pending.append(dict(site=site, source=row['path'], reason='No adapter was created for this site guide'))
+            continue
+        name = 'harness-' + row['path']
+        put(site, name, _redact_paths(inside(root, row['path']).read_text(), root))
+        sites[site]['sources'].append(row['path'])
+        sites[site].setdefault('extra_notes', []).append(name)
     for site, state in sites.items():
         notes = ('# ' + site + '\n\nSite commands use the jobs sign-in login and its site permissions. '
                  'A fill grant never authorizes submission; submit goes through the career current-request guard.\n\n'
@@ -690,6 +719,9 @@ def convert(source_tools, destination_clis, *, domains=None, binding_catalog=Non
             notes += '\nData helpers: ' + '; '.join(name+': '+', '.join(helpers) for name, helpers in state['data_helpers'].items())+'\n'
         if state.get('cautions'):
             notes += '\n'+ '\n\n'.join(state['cautions'])+'\n'
+        unported = [row for row in pending if row.get('definitions') and pending_site(row) == site]
+        if unported:
+            notes += _unported_notes(unported)
         if state.get('field_rules'):
             put(site,'field-rules.json',json.dumps(state['field_rules'],ensure_ascii=False,indent=2)+'\n')
             notes += '\nField binding rules are in field-rules.json. Computed @keys require their named site helper; never guess a personal value.\n'
