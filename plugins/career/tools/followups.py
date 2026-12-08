@@ -522,7 +522,7 @@ class Followups:
                      'attachments': materials, 'wire_sha256': hashlib.sha256(wire).hexdigest()})
 
     def _calendar_preference(self):
-        followups = read_json(self.root / 'settings.json', {}).get('followups', {})
+        followups = read_json(self.root / 'settings.json', {}).get('followups') or {}
         _require(isinstance(followups, dict), 'FOLLOWUP_PREFERENCE')
         return calendar_preference(followups.get('calendar', {'mode':'offer'}))
 
@@ -761,3 +761,213 @@ class Followups:
             record.update(state=state, receipt=deepcopy(receipt), finished_at=now())
             write_json(self._request_path(request_id), record)
             return record
+
+
+# ── offers: a recorded reply becomes something the person approves in Questions ──────────────
+#
+# The agent drafts; the person's approval in the app (or personally in a terminal) is the
+# current request. Approving issues the exact followup request and nothing else: the
+# coordinator then executes that one issued ID. Offers never send, create or take anything.
+
+OFFER_KINDS = ('reply', 'calendar', 'assessment')
+CALENDAR_CHOICES = ('Add to calendar', 'Not now')
+ASSESSMENT_CHOICES = ('Let the agent take it', 'I will take it myself')
+
+
+def assessments_preference(root):
+    """The person's saved choice; absent means the agent never offers to take an assessment."""
+    followups = read_json(Path(root) / 'settings.json', {}).get('followups') or {}
+    value = followups.get('assessments') if isinstance(followups, dict) else None
+    return (isinstance(value, dict) and value.get('agent_may_take') is True
+            and value.get('by') in PERSON_BY and _text(value.get('confirmed_at')))
+
+
+def _offer_paths(root):
+    import questions
+    return questions, questions.Paths.for_workspace(root)
+
+
+def _company(root, posting_id):
+    record = read_json(Path(root) / 'data/postings' / (posting_id + '.json'), {}) if isinstance(posting_id, str) else {}
+    return record.get('company') or 'Reply'
+
+
+def _short(text, limit):
+    text = ' '.join(str(text or '').split())
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + '…'
+
+
+def _open_offer(questions, paths, kind, key):
+    # Open, or waiting on the agent after the person asked for a rewrite.
+    for q in questions.list_q(paths):
+        offer = (q.get('applies_to') or {}).get('followup') or {}
+        if (offer.get('kind') == kind and offer.get('key') == key and
+                (q.get('status') == 'open' or q.get('status') == 'answered' and q.get('needs_reading') and not q.get('applied'))):
+            return q
+    return None
+
+
+def _when(value):
+    """'Tue 15 Dec, 10:00' for a dateTime, 'Tue 15 Dec' for a date; the raw text when unreadable."""
+    try:
+        if 'T' in value:
+            stamp = datetime.fromisoformat(value.replace('Z', '+00:00'))
+            return f"{stamp:%a} {stamp.day} {stamp:%b}, {stamp:%H:%M}"
+        stamp = datetime.fromisoformat(value)
+        return f"{stamp:%a} {stamp.day} {stamp:%b}"
+    except (TypeError, ValueError, AttributeError):
+        return str(value or '')
+
+
+def _post_offer(root, *, kind, key, posting_id, title, question, context, offer, question_kind='text',
+                options=None, draft=None):
+    """Add one open Questions item, or refresh the open one for the same source (a redraft)."""
+    questions, paths = _offer_paths(root)
+    offer = dict(offer, kind=kind, key=key, version=1)
+    existing = _open_offer(questions, paths, kind, key)
+    if existing is None:
+        q = questions.add(paths, topic='application', title=_short(title, questions.MAX_TITLE),
+                          question=_short(question, questions.MAX_QUESTION), kind=question_kind, options=options,
+                          posting_id=posting_id, context=context, applies_to={'followup': offer}, by='agent')
+    else:
+        q = questions.reply(paths, existing['id'], text=_short(question, questions.MAX_QUESTION), kind=question_kind,
+                            options=options, context=context, applies_to={'followup': offer}, by='agent')
+    if draft is not None:
+        with questions.locked(paths):
+            q = questions.read_q(paths, q['id'])
+            q['draft_answer'] = draft
+            q.pop('needs_reading', None)
+            questions.write_q(paths, q)
+    return q
+
+
+def _known_observation(followups, observation):
+    source = followups._source(observation)
+    return source, digest([source['account'], source['message_id']])
+
+
+def offer_reply(root, observation, *, posting_id, sender, recipients, subject, draft, attachments=()):
+    """Put the agent's drafted reply in Questions for the person to edit and approve."""
+    followups = Followups(root)
+    source, key = _known_observation(followups, observation)
+    _require(_text(draft), 'FOLLOWUP_INPUT', 'Supply the drafted reply text.')
+    # Previewing now proves the reply can thread and freezes nothing: approval previews again.
+    followups.preview_reply(source, sender=sender, recipients=recipients, subject=subject,
+                            content=draft, attachments=list(attachments))
+    headers = source['headers']
+    company = _company(followups.root, posting_id)
+    offer = {'posting_id': posting_id, 'account': source['account'], 'message_id': source['message_id'],
+             'source_version': source['source_version'], 'sender': sender, 'recipients': deepcopy(recipients),
+             'subject': subject, 'attachments': list(attachments),
+             'about': {'from': (headers.get('from') or [''])[0], 'subject': (headers.get('subject') or [''])[0]}}
+    return _post_offer(root, kind='reply', key=key, posting_id=posting_id, draft=draft,
+                       title=f"{company}: reply to {offer['about']['subject'] or 'their email'}",
+                       question='Your reply to ' + (parseaddr(offer['about']['from'])[0] or parseaddr(offer['about']['from'])[1] or 'their email'),
+                       context=None, offer=offer)
+
+
+def offer_calendar(root, plan_id, *, posting_id):
+    """Offer the previewed event, as the person's calendar choice says (offer, create or off)."""
+    followups = Followups(root)
+    plan = followups.plan(plan_id)
+    _require(plan.get('action') == 'create-calendar-event', 'FOLLOWUP_PLAN')
+    preference = followups._calendar_preference()
+    if preference['mode'] == 'off':
+        return {'offered': False, 'reason': 'The person turned calendar entries off.'}
+    if preference['mode'] == 'create':
+        try:
+            followups._automatic_calendar(plan)
+            return {'offered': False, 'reason': 'The person chose automatic private entries; use create-calendar.'}
+        except Refused:
+            pass  # Outside the automatic scope (attendees, notifications, another calendar): ask.
+    event = plan['display']['event']
+    start, end = event.get('start') or {}, event.get('end') or {}
+    when = _when(start.get('dateTime') or start.get('date'))
+    if end.get('dateTime') and start.get('dateTime') and end['dateTime'][:10] == start['dateTime'][:10]:
+        when += ' to ' + _when(end['dateTime']).rsplit(', ', 1)[-1]
+    zone = start.get('timeZone')
+    lines = [event.get('summary'), when + (f' ({zone})' if zone else ''),
+             event.get('location'), 'Calendar: ' + plan['display']['calendar_id'],
+             'Invites sent: ' + {'none': 'none', 'all': 'everyone on the event', 'externalOnly': 'guests outside your organisation'}[plan['display']['send_updates']]]
+    offer = {'posting_id': posting_id, 'plan_id': plan['id'], 'plan_digest': plan['digest'],
+             'account': plan['source']['account'], 'message_id': plan['source']['message_id']}
+    company = _company(followups.root, posting_id)
+    return _post_offer(root, kind='calendar', key=plan['id'], posting_id=posting_id,
+                       title=f"{company}: add to calendar?", question=f"Add {event.get('summary')} to your calendar?",
+                       context='\n'.join(line for line in lines if line), offer=offer,
+                       question_kind='choice', options=list(CALENDAR_CHOICES))
+
+
+def offer_assessment(root, observation, *, posting_id, context):
+    """Offer "let the agent take it" only when the person chose to allow that."""
+    followups = Followups(root)
+    if not assessments_preference(followups.root):
+        return {'offered': False, 'reason': 'The person has not chosen to let the agent take assessments.'}
+    source, key = _known_observation(followups, observation)
+    _assessment_input('Take this assessment for me', 'web', context)
+    headers = source['headers']
+    company = _company(followups.root, posting_id)
+    offer = {'posting_id': posting_id, 'account': source['account'], 'message_id': source['message_id'],
+             'source_version': source['source_version'], 'assessment': deepcopy(context)}
+    subject = (headers.get('subject') or [''])[0]
+    return _post_offer(root, kind='assessment', key=key, posting_id=posting_id,
+                       title=f"{company}: assessment", question=f"{company} sent an assessment. Who takes it?",
+                       context='\n'.join(x for x in (subject and 'Email: ' + subject, context.get('summary')) if x),
+                       offer=offer, question_kind='choice', options=list(ASSESSMENT_CHOICES))
+
+
+def approve_offer(root, q, by):
+    """The person's answer in Questions is the current request for this one offer.
+
+    Records `q['followup']` with what was issued; the caller notifies the coordinator.
+    """
+    _require(by in PERSON_BY, 'CURRENT_REQUEST_REQUIRED', 'Approve this in the app or personally in a terminal.')
+    offer = (q.get('applies_to') or {}).get('followup') or {}
+    _require(offer.get('version') == 1 and offer.get('kind') in OFFER_KINDS, 'FOLLOWUP_INPUT')
+    followups = Followups(root)
+    answer = q.get('answer') or ''
+    # One answer event is one person action; a later re-answer is a fresh action.
+    nonce = f"question {q['id']} answer {len(q.get('events') or [])} at {q.get('answered_at')}"
+    if offer['kind'] == 'reply':
+        observation = followups._read_json(followups._path('observations', offer['key'] + '.json'))
+        _require(isinstance(observation, dict) and observation.get('source_version') == offer['source_version'],
+                 'FOLLOWUP_STALE', 'The email changed after the draft; ask your agent to draft again.')
+        plan = followups.preview_reply(observation, sender=offer['sender'], recipients=offer['recipients'],
+                                       subject=offer['subject'], content=answer, attachments=offer.get('attachments', []))
+        request = followups.request(plan['id'], by=by, displayed_digest=plan['digest'], request_nonce=nonce)
+        q['followup'] = {'kind': 'reply', 'plan_id': plan['id'], 'request_id': request['id'], 'state': request['state']}
+        return 'Reply approved. Your agent sends exactly this text.'
+    if offer['kind'] == 'calendar':
+        if answer != CALENDAR_CHOICES[0]:
+            q['followup'] = {'kind': 'calendar', 'state': 'declined'}
+            return 'Calendar entry not added'
+        plan = followups.plan(offer['plan_id'])
+        request = followups.request(plan['id'], by=by, displayed_digest=offer['plan_digest'], request_nonce=nonce)
+        q['followup'] = {'kind': 'calendar', 'plan_id': plan['id'], 'request_id': request['id'], 'state': request['state']}
+        return 'Calendar entry approved. Your agent adds it.'
+    if answer != ASSESSMENT_CHOICES[0]:
+        q['followup'] = {'kind': 'assessment', 'state': 'yours'}
+        return 'Kept for you to take'
+    _require(assessments_preference(followups.root), 'FOLLOWUP_PREFERENCE',
+             'Letting the agent take assessments is turned off.')
+    observation = followups._read_json(followups._path('observations', offer['key'] + '.json'))
+    record = followups.record_assessment(observation, request='Take this assessment for me', by=by,
+                                         context=offer['assessment'])
+    q['followup'] = {'kind': 'assessment', 'assessment_id': record['id'], 'state': 'requested'}
+    return 'Your agent takes this assessment.'
+
+
+def deliver_approval(root, q, dispatcher=None):
+    """Tell the coordinator once about an approved offer. Delivery is news, never authority."""
+    receipt = q.get('followup') or {}
+    if not (receipt.get('request_id') or receipt.get('assessment_id')):
+        return None
+    payload = {'question_id': q['id'], 'posting_id': q.get('posting_id'), **receipt}
+    try:
+        dispatch = dispatcher or Orchestrator(root).event
+        # current_request_id names application work requests only; the followup ID travels in the payload.
+        return dispatch('followup-' + receipt['kind'], payload, current_request_id=None)
+    except (Refused, OSError) as error:
+        return {'ok': False, 'state': 'delivery_failed', 'error': {
+            'code': error.code if isinstance(error, Refused) else 'COORDINATOR_DELIVERY',
+            'message': 'Your agent was not told yet. The request is saved; ask your agent to send it.'}}

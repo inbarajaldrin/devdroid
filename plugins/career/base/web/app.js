@@ -3012,6 +3012,10 @@
       const label = h('div', {class: 'question-label'}, h('span', null, q.question || q.title));
       item.append(label);
       if (q.apply_error) item.append(h('p', {class: 'small warn-line', role: 'alert'}, `Not applied yet: ${q.apply_error}`));
+      // A drafted email reply says who receives it; Send on this card is the request to send it (Q20).
+      const offer = q.applies_to?.followup;
+      if (offer?.kind === 'reply') item.append(h('p', {class: 'small muted reply-to'},
+        `To ${[...arr(offer.recipients?.to), ...arr(offer.recipients?.cc)].join(', ')} · ${offer.subject}`));
       // A reviewer flag reads: question, the flag, the draft, then Approve under the draft (mockup questions-v5).
       const approve = q.review_field ? h('button', {type: 'button', class: 'btn small', 'aria-pressed': String(!!d.approve), onclick: event => {
         d.approve = !d.approve; event.currentTarget.setAttribute('aria-pressed', String(d.approve)); update();
@@ -3075,6 +3079,7 @@
       S.busy = true; update();
       body.querySelectorAll('input, textarea, button').forEach(node => { node.disabled = true; });
       const errors = [];
+      let followup = null;
       for (const {q, answer, note} of selected) {
         try {
           if (q.review_field) {
@@ -3090,6 +3095,7 @@
             const saved = await api(`/questions/${encodeURIComponent(q.id)}/answer`, {method: 'POST', body: {by: BY, ...(answer ? {answer} : {note_only: true}), ...(note ? {note} : {})}});
             upsertQuestion(saved);
             if (saved.apply_error) throw new Error(saved.apply_error);
+            if (saved.followup?.delivery) followup = saved.followup;
           }
           S.drafts.delete(q.id);
         } catch (error) { errors.push(`${q.title}: ${error.message}`); }
@@ -3097,7 +3103,11 @@
       S.busy = false;
       render({data: true, detail: true});
       if (errors.length) toast(errors.join('\n'), 'error', 9000);
-      else toast('Sent');
+      else if (followup) {
+        const d = followup.delivery;
+        toast(d.ok ? (followup.kind === 'reply' ? 'Approved. Your agent sends the reply now.' : 'Approved. Your agent has it now.') :
+          d.error?.message || 'Approved. Your agent has not been told yet.', d.ok ? undefined : 'error', 9000);
+      } else toast('Sent');
       refreshAll({quiet: true});
     });
     // Notes sent as questions wait under their company until the agent answers.

@@ -136,6 +136,46 @@ These are sign-in command receipts, not cryptographic signatures. No OAuth token
 password or scope is stored by this module. Exact reply content is stored privately
 as the person's preview; it is not copied to generic logs or dependency receipts.
 
+## Offers in Questions
+
+A recorded reply reaches the person through the existing Questions item kinds
+(U16/U17), grouped under the posting's company. The agent drafts; the app tap is
+the current request. Module functions (CLI `followups offer-reply|offer-calendar|offer-assessment`):
+
+| Function | Question | The person's Send |
+| --- | --- | --- |
+| `offer_reply(root, observation, posting_id=, sender=, recipients=, subject=, draft=)` | Text item with the draft as plain filled text, Edit / Done / Undo / Rewrite, and a "To … · subject" line | Previews the edited text and issues `request(by=<mount>)` for exactly that reply |
+| `offer_calendar(root, plan_id, posting_id=)` | Choice: Add to calendar / Not now, with the event in plain words | Issues `request` for the previewed plan; Not now records nothing else |
+| `offer_assessment(root, observation, posting_id=, context=)` | Choice: Let the agent take it / I will take it myself | Records `record_assessment(by=<mount>)` for the worker |
+
+`offer_reply` previews once to prove the reply threads, then stores only the
+reply inputs; approval previews the person's final text again. Offering again for
+the same message refreshes the open item (a redraft after Rewrite). The calendar
+choice decides whether an offer appears: `off` offers nothing; `create` offers
+only an event outside the automatic private scope, and `create-calendar` handles
+the rest. `offer_assessment` offers nothing unless settings hold
+`followups.assessments = {agent_may_take: true, by, confirmed_at}`, which only
+the setup mail step writes from a personal surface.
+
+`approve_offer` runs from the question's effect. It refuses any answer whose
+source is not `web`, `phone` or `terminal-person`, so an agent answering through
+the questions CLI records an error, not a request. The HTTP answer route takes the
+origin from the authenticated mount, never the body. The request nonce is the
+question ID plus its answer event, so a transport retry returns the same request
+and a later answer is a fresh one. After approval the server sends one
+`followup-reply|calendar|assessment` coordinator event (payload only, no
+`current_request_id`); the coordinator executes that one request ID. A review copy
+records the request, returns its paused receipt and refuses `execute` and
+`create-calendar`.
+
+Imported watcher replies (`replies[]` on harness records) and observed mail both
+feed `presentation.mail_items`: newest first, a `reply` (anything beyond a receipt
+or a "viewed" notice) for the posting status line, and `has_reply` (a step
+forward; a rejection hint changes nothing until the person confirms it) for
+Applied's Active group. Imported "reply, move to rejected?" questions
+(`applies_to.gmail_reply`) log the reply on the chosen application and set the
+chosen status.
+
 ## Assessments and the guarded tool broker
 
 `assessment(source, request=..., by=..., context=...)` records the explicit user

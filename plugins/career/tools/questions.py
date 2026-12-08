@@ -885,12 +885,45 @@ def _effect(paths: Paths, q: dict) -> str:
         rel = upsert_form_answer(paths, pid, str(to["form_question"]), body, q["id"], by)
         remember_fact(paths, pid, str(to["form_question"]), body, by, to.get("country"))
         return f"{rel}: ### {to['form_question']} set"
+    if to.get("gmail_reply"):
+        return _record_reply(paths, to["gmail_reply"], ans, by)
+    if to.get("followup"):
+        from followups import approve_offer
+        try:
+            return approve_offer(paths.profile.parent, q, by)
+        except Refused as error:
+            raise AskError(str(error)) from error
     if to.get("ruling") == "approve":
         pid = q.get("posting_id") or to.get("posting_id")
         if ans not in ("Yes", "Confirmed"):
             return f"answer {ans}: no ruling change; {pid} stays in the inbox"
         return approve_posting(paths, pid, by, q["id"])
     return "saved with the question; nothing else to write"
+
+
+REPLY_STATUSES = ("interview", "offer", "rejected")
+
+
+def _record_reply(paths: Paths, target: dict, ans: str, by: str) -> str:
+    """The person's pick logs a watcher reply on its application and, when chosen, moves its status."""
+    outcomes, reply = target.get("outcomes"), target.get("reply")
+    chosen = outcomes.get(ans) if isinstance(outcomes, dict) else None
+    if not isinstance(chosen, dict) or not isinstance(reply, dict) or not isinstance(reply.get("gmail_id"), str):
+        raise AskError("Pick one of the shown outcomes for this reply.")
+    pid, status = chosen.get("posting_id"), chosen.get("status")
+    if not pid:
+        return "reply kept with the question; no application changed"
+    if status is not None and status not in REPLY_STATUSES:
+        raise AskError(f"unknown reply outcome status: {status!r}")
+    def fn(rec):
+        replies = rec.setdefault("replies", [])
+        if not any(isinstance(r, dict) and r.get("gmail_id") == reply["gmail_id"] for r in replies):
+            replies.append(reply)
+        if status and rec.get("status") != status:
+            rec.setdefault("history", []).append({"at": now_iso(), "event": f"status {rec.get('status')} -> {status} after a reply, chosen by {by}"})
+            rec["status"] = status
+    _update_record(paths, pid, fn)
+    return f"reply logged on {pid}" + (f"; status {status}" if status else "")
 
 
 def _check_yaml(text: str, key: str, value) -> None:

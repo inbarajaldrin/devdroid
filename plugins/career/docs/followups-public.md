@@ -24,6 +24,9 @@ Use the installed `tools/career.py --home WORKSPACE followups OPERATION`.
 | `create-calendar` | exact plan ID; only the current recorded private-calendar preference can authorize automatic creation |
 | `assessment` | `--input-file` with `{observation,request,context}` |
 | `assessment-request` | exact assessment assistance request ID |
+| `offer-reply` | `--input-file` with `{observation,posting_id,sender,recipients,subject,draft,attachments?}`: the agent's draft becomes a Questions item |
+| `offer-calendar` | `--input-file` with `{plan_id,posting_id}`: ask to add a previewed event, as the calendar choice allows |
+| `offer-assessment` | `--input-file` with `{observation,posting_id,context}`: offered only when the person allowed the agent to take assessments |
 
 `recipients` explicitly contains the `to`, `cc` and `bcc` lists. `observation` is the
 complete returned record, including its source version. The input files supply

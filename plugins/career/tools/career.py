@@ -138,7 +138,8 @@ def main(argv=None, *, action_dispatcher=None):
     accept.add_argument("--query", required=True)
     command = commands.add_parser('followups', help='Preview mail followups and execute exact issued requests')
     followups = command.add_subparsers(dest='operation', required=True)
-    for operation in ('read', 'record', 'draft', 'preview-reply', 'preview-calendar', 'assessment', 'record-assessment'):
+    for operation in ('read', 'record', 'draft', 'preview-reply', 'preview-calendar', 'assessment', 'record-assessment',
+                      'offer-reply', 'offer-calendar', 'offer-assessment'):
         followups.add_parser(operation).add_argument('--input-file', type=Path, required=True)
     for operation in ('plan', 'create-calendar', 'request'):
         selected = followups.add_parser(operation)
@@ -268,6 +269,10 @@ def main(argv=None, *, action_dispatcher=None):
             if operation == 'execute':
                 from work_requests import execute_followup
                 result=execute_followup(root,args['request_id'])
+            elif operation.startswith('offer-'):
+                # The agent's draft or proposal goes to Questions; the person's answer there is the request.
+                import followups as offers
+                result = getattr(offers, operation.replace('-', '_'))(root, **args)
             else:
                 result = getattr(followup, method)(**args)
         except (OSError, ValueError, TypeError) as error:
