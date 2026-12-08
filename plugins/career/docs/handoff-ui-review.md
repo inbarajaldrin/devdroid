@@ -99,3 +99,29 @@ isolated test home refuses paths under `~/Library`), for example a clone at
   so it installs beside the paired app, a pairing route the review server
   allows (it refuses `/phone*`), and a phone deploy. Safari on the iPhone,
   over the tailnet address, already shows the same screens.
+
+## Build to the switch-over (Claude lead, 2026-12-08)
+
+Opus sub-agents worked in their own worktrees on `career-lead-<name>` branches.
+Each branch was merged into `career-update-path` with `--no-ff`, so `git log --merges`
+shows them. Verification ran against copies of the harness data, never the live folder.
+No new tests were added (working rule of 2026-12-08).
+
+| Merge | Branch | What |
+| --- | --- | --- |
+| 203422b | importer | Approve-draft questions become U17 drafts; degree-clause locations fixed; daily target, CV (`resume`, `resume_pdf`) and `--choices FILE` in the preview |
+| 2978f59 | workers | One full agent per company; adapter folder, help and notes in each assignment; Claude workers' effort and 400k auto-compact window through a per-worker settings folder; Workers at once wired to the queue |
+| 1c7e6d1 | schedule | Exact daily-run and mail times from Settings (timezone, DST, catch-up once); `--dry-run`/`--deadlines`; loadable Linux unit; Home's next run matches the watcher |
+| a4e6882 | cv | CV facts read without a model and confirmed in setup; LaTeX conversion that compiles; Word CVs; TeX builds in dotted paths |
+| bc4ce85 | followups | Replies on Home, Applied and the status line; reply drafts, calendar and assessment offers as Questions items; sending only on the current request |
+| 641ee6d | mods | Mod interface v3 (wording on every screen, theme, layout slots, `job` and `deck` blocks, `posting.apply`); swipe mode as an example mod; phone alert routing and docs |
+| 5a9bbdb | move | Full move proven on a copy (3,864 files accounted for); every posting and company bound to a site adapter; 07:00 Phoenix and once-a-day mail carried; runbook updated |
+| 654c951 | engine | Real engine on local copies of the five check sites: Greenhouse and LinkedIn Easy Apply fill; reCAPTCHA badge, LinkedIn dialog and drawn-control fixes |
+| 2522439 | switchprep | `docs/switch-over-day.md`, the day's ordered checklist and kit |
+| 1afeb03 | reconcile | `dev` (signin-keystore) merged in, both sign-in entrances kept, checksums regenerated |
+| 6cce28d | widgets | Popup selects (Workday "Select One", Indeed country), Workday knowledge in the converted adapter, "code ... sent" match bounded to 80 characters |
+| 6a5d7f5 | polish | profile.yml keeps its comments; coordinator effort; alert wording; reviewer note under drafts; no Send card on answered follow-ups |
+| 99a97d6 | dayready | Indeed's smartapply origin proved through the `indeed-apply` site; read-only widget captures and updated day checklist |
+
+The lead review instance (`~/.local/share/career-review/`, port 7495) now serves
+`workspace-2`, imported with the integrated importer and Aldrin's choices file.
