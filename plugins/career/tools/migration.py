@@ -92,7 +92,12 @@ def _mappings(source, harness, files):
              ('harness/answers', 'answers'), ('harness/field-rules.json', 'field-rules.json'), ('harness/screening_rules.yaml', 'answers/screening_rules.yaml'),
              ('applications/ANSWERS_INDEX.json', 'answers/ANSWERS_INDEX.json'),
              ('applications/ANSWERS_INDEX.md', 'answers/ANSWERS_INDEX.md'),
-             ('harness/.private', '.private'), ('harness/roles', 'roles'), ('harness/mods', 'mods')]
+             ('harness/.private', '.private'), ('harness/roles', 'roles'), ('harness/mods', 'mods'),
+             # Job knowledge kept beside the harness code: claims, banned phrases, the run agent's old brief, job sources.
+             ('harness/narrative.md', 'answers/narrative.md'),
+             ('harness/tools/cv-facts.forbidden.yml', 'answers/forbidden-phrases.yml'),
+             ('harness/daily-run/prompt.md', 'roles/harness/daily-run-prompt.md'),
+             ('harness/sources', 'data/sources')]
     if not harness:
         pairs = [(name, name) for name in ('data', 'profile.yml', 'settings.json', 'companies.yml',
                   'writing.md', 'rulings.md', 'resume', 'answers', 'roles', 'mods', '.private', 'field-rules.json')]
@@ -216,6 +221,8 @@ def preview(source, *, destination=None, require_phone=True, operations=None, ma
             raise Refused('MIGRATION_OPTIONS', 'Location corrections name postings the source does not have: ' + ', '.join(sorted(unknown)))
         plan['record_transformations'] = {'statuses':changes, 'fresh_pick_required':True, 'legacy_approvals_are_history':True,
                                           'locations':locations,
+                                          'competitions_retained':sorted(rec['id'] for rec in records if _is_competition(rec)),
+                                          'sites':(plan.get('adapters') or {}).get('site_bindings') or {'bound': {}, 'new_adapters': [], 'rules': []},
                                           'questions':_question_transformations(source, source, {r['id']:r for r in records},
                                                                                 Workspace(source).records('questions')
                                                                                 if (source / 'harness/data/questions').is_dir() else [])}
@@ -388,25 +395,29 @@ def _base_binding_state(base, company, stage, site_mapping, *, material=None, co
         if key in covered:
             raise Refused('MIGRATION_BINDINGS', 'A source/company binding must be unambiguous.')
         covered.add(key)
-    unresolved = []
+    unresolved, notes_only = [], []
+    from site_adapter_import import pending_site
     for item in pending:
         required = [index for index,row in enumerate(canonical) if row.get('adapter') == item.get('site')]
         if (item.get('reason') == 'Missing verified domain' and required and
                 all((item.get('source'), item.get('site'), index) in covered for index in required)):
             continue
+        site = pending_site(item)
+        # Q13b: a helper that cannot be code stays as knowledge in its adapter's notes; the worker does that step.
+        if (item.get('definitions') and item.get('reason') != 'Missing verified domain' and site
+                and (stage / site / 'career.json').is_file()
+                and '## Not ported from the harness' in (stage / site / 'NOTES.md').read_text()):
+            notes_only.append(dict(item, notes=site + '/NOTES.md'))
+            continue
         unresolved.append(item)
+    # Live read/fill/guard checks are the proving run's work (Q15): recorded, never treated as proved.
     checks = (base or {}).get('binding_checks', [])
-    if any(check.get('status') != 'verified' for check in checks):
-        unresolved.append({'reason':'Unproved base visible read/fill/guard checks', 'binding_checks':checks})
-    deferred = [check for check in checks if check.get('status') == 'verified' and
-                (check.get('capability') != 'operable' or check.get('readability') == 'deferred')]
-    if deferred:
-        unresolved.append({'code':'DEFERRED_LIVE_CAPABILITY',
-                           'reason':'Safety evidence does not prove an operable application capability.',
-                           'binding_checks':deferred})
+    deferred = [check for check in checks if check.get('status') != 'verified' or
+                check.get('capability') != 'operable' or check.get('readability') == 'deferred']
     if base and base.get('complete') is not True and not pending and not checks:
         unresolved.append({'reason':'Base converter did not prove completion.'})
-    return {'unresolved_base_pending':unresolved, 'resolved_base_bindings':proofs}
+    return {'unresolved_base_pending':unresolved, 'resolved_base_bindings':proofs,
+            'notes_only':notes_only, 'deferred_live_checks':deferred}
 
 
 def _convert_adapters(material, tools, stage, config, settings, companies_present, *, templates=None, site_mapping=None,
@@ -445,10 +456,15 @@ def _convert_adapters(material, tools, stage, config, settings, companies_presen
                     raise Refused('MIGRATION_COMPANIES', 'Canonical company bindings must match their complete source mapping.')
             if 'settings' not in company and _site_settings(settings):
                 raise Refused('MIGRATION_COMPANIES', 'Legacy site settings require an explicit cleaned settings receipt.')
+    staged = _staged_files(stage)
+    postings = _site_bindings(material, _source_postings(material),
+                              {'company_conversion': company, 'files': staged})
+    starters = _starter_adapters(stage, postings)
     final = _staged_files(stage)
     declared = dict(base['files'] if base else {})
     if company:
         declared.update(company['files'])
+    declared.update(starters)
     if declared != final:
         raise Refused('MIGRATION_BYTES', 'Combined company/site file hashes differ from private staging.')
     registrations = []
@@ -497,6 +513,7 @@ def _convert_adapters(material, tools, stage, config, settings, companies_presen
              'source_selections':len(source_selections or []), 'source_selections_sha256':digest(source_selections),
              'intake_channel_choices':len(intake_choices), 'source_channel_holds':len(channel_holds)}
     return {'conversion':base, 'company_conversion':company, 'files':final, **bindings, 'audit':audit,
+            'site_bindings':postings,
             'source_selections':source_selections,
             'intake_channel_choices':intake_choices, 'source_channel_holds':channel_holds,
             'binding_pending':binding_pending, 'complete':complete,
@@ -672,12 +689,63 @@ def _misparsed_location(rec):
     return bool(found) and all(found)
 
 
+DAILY_STAGES = ('gather', 'intake', 'scan', 'filter', 'curate', 'mail', 'remind')
+DAILY_RUN_KEYS = {'at', 'timezone', 'interval_seconds', 'retry_seconds', 'enabled', *DAILY_STAGES}
+MAIL_KEYS = {'at', 'timezone', 'interval_seconds', 'retry_seconds', 'enabled', 'query', 'immediate_categories'}
+CHOICE_KEYS = ('daily_target', 'resume_pdf', 'resume', 'resume_mode', 'review_mode', 'locations', 'daily_run', 'mail')
+
+
+def _launch_agents(script):
+    """Installed launchd agents that run this source's script (read only; never loaded or changed)."""
+    import plistlib
+    rows = []
+    for path in sorted((Path.home() / 'Library/LaunchAgents').glob('*.plist')):
+        try:
+            with path.open('rb') as stream:
+                value = plistlib.load(stream)
+        except Exception:  # An unreadable agent proposes nothing; it is never repaired here.
+            continue
+        if isinstance(value, dict) and str(script) in [str(arg) for arg in value.get('ProgramArguments') or []]:
+            rows.append((path, value))
+    return rows
+
+
+def _schedule_origins(material):
+    """The harness's own run and mail times, from the launchd agents that ran its scripts."""
+    from schedule import local_zone
+    found = {}
+    for path, agent in _launch_agents(material / 'daily-run/run.sh'):
+        when = agent.get('StartCalendarInterval')
+        if (isinstance(when, dict) and set(when) == {'Hour', 'Minute'} and type(when['Hour']) is int
+                and type(when['Minute']) is int and 0 <= when['Hour'] < 24 and 0 <= when['Minute'] < 60):
+            found['daily_run'] = dict(value={'at': '%02d:%02d' % (when['Hour'], when['Minute']), 'timezone': local_zone(),
+                                             'interval_seconds': 86400},
+                                      origin=str(path), reason='launchd ran the harness daily run at this local time '
+                                      'every day; the timezone is this computer\'s, which launchd uses.')
+    for path, agent in _launch_agents(material / 'tools/run_gmail_watch.sh'):
+        interval = agent.get('StartInterval')
+        if type(interval) is int and interval > 0:
+            found['mail'] = dict(value={'interval_seconds': interval}, origin=str(path),
+                                 reason='launchd ran the harness mail watcher this often.')
+    return found
+
+
 def _choices(choices):
     """Explicit importer choices; a present null declines the derived proposal."""
     if choices is None:
         return {}
-    if not isinstance(choices, dict) or set(choices) - {'daily_target', 'resume_pdf', 'resume', 'resume_mode', 'locations'}:
-        raise Refused('MIGRATION_OPTIONS', 'Import choices take daily_target, resume_pdf, resume, resume_mode and locations only.')
+    if not isinstance(choices, dict) or set(choices) - set(CHOICE_KEYS):
+        raise Refused('MIGRATION_OPTIONS', 'Import choices take ' + ', '.join(CHOICE_KEYS) + ' only.')
+    for key, allowed in (('daily_run', DAILY_RUN_KEYS), ('mail', MAIL_KEYS)):
+        value = choices.get(key)
+        if value is None:
+            continue
+        if not isinstance(value, dict) or set(value) - allowed:
+            raise Refused('MIGRATION_OPTIONS', key + ' takes ' + ', '.join(sorted(allowed)) + '.')
+        if any(type(value[flag]) is not bool for flag in value if flag == 'enabled' or flag in DAILY_STAGES):
+            raise Refused('MIGRATION_OPTIONS', key + ' switches are true or false.')
+        from schedule import cadence
+        cadence({name: value[name] for name in ('at', 'timezone', 'interval_seconds', 'retry_seconds') if name in value})
     target = choices.get('daily_target')
     if target is not None and (type(target) is not int or target < 1):
         raise Refused('MIGRATION_OPTIONS', 'Choose a positive daily target, or null for none.')
@@ -688,6 +756,8 @@ def _choices(choices):
     from onboarding import CV_STRATEGIES
     if choices.get('resume_mode') is not None and choices['resume_mode'] not in CV_STRATEGIES:
         raise Refused('MIGRATION_OPTIONS', 'Choose a CV strategy: ' + ', '.join(CV_STRATEGIES) + '.')
+    if choices.get('review_mode') is not None and choices['review_mode'] not in ('one_tap', 'two_tap'):
+        raise Refused('MIGRATION_OPTIONS', 'Choose one_tap or two_tap; a moved user keeps the tap mode they chose.')
     locations = choices.get('locations', {})
     if not isinstance(locations, dict) or any(not isinstance(k, str) or not isinstance(v, str) or not v.strip() or len(v) > 200
                                               for k, v in locations.items()):
@@ -771,7 +841,16 @@ def _settings_choices(source, material, harness, files, mappings, records, choic
             if driver in known:
                 plan['resume'] = dict(value=driver, origin=log,
                                       reason='The LaTeX log beside that PDF names the document it was built from.')
-    for key in ('daily_target', 'resume_pdf', 'resume', 'resume_mode'):
+    if harness:
+        plan.update(_schedule_origins(material))
+    for key in ('daily_run', 'mail'):
+        if choices.get(key) is not None:
+            derived = (plan.get(key) or {}).get('value') or {}
+            plan[key] = dict(value={**derived, **choices[key]}, origin='explicit choice',
+                             **({'derived': plan[key]} if key in plan else {}))
+        elif key in choices:
+            plan.pop(key, None)
+    for key in ('daily_target', 'resume_pdf', 'resume', 'resume_mode', 'review_mode'):
         if key in choices:
             plan[key] = dict(value=choices[key], origin='explicit choice')
             if choices[key] is None:
@@ -812,8 +891,12 @@ def _apply_settings_choices(stage, plan, raw):
         else:
             target = _mapped_relative(plan, Path(row['value']))
         settings['resume'] = target.as_posix()
-    if chosen.get('resume_mode', {}).get('value') is not None:
-        settings['resume_mode'] = chosen['resume_mode']['value']
+    for key in ('resume_mode', 'review_mode'):
+        if chosen.get(key, {}).get('value') is not None:
+            settings[key] = chosen[key]['value']
+    for key in ('daily_run', 'mail'):
+        if chosen.get(key, {}).get('value'):
+            settings[key] = {**(settings.get(key) or {}), **chosen[key]['value']}
     write_json(stage / 'settings.json', settings)
 
 
@@ -885,6 +968,174 @@ def _question_transformations(root, source, records, questions):
             if family:
                 families[family] = families.get(family, 0) + 1
     return {'drafts':converted, 'kept':kept, 'other_open_legacy_choices':families}
+
+
+def _routing_rules(material):
+    """The harness's own application routing (detect_ats in tools/apply.py), read from its syntax tree as data.
+
+    Only `if <literal> in url` and `if re.search(<literal>, url)` tests (joined by `or`) that return a literal
+    name are kept; anything else is skipped. No harness code runs.
+    """
+    import ast
+    path = material / 'tools/apply.py'
+    if not path.is_file():
+        return []
+    try:
+        tree = ast.parse(path.read_text(encoding='utf-8'))
+    except (SyntaxError, UnicodeError, OSError):
+        return []
+    function = next((node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'detect_ats'), None)
+    rules = []
+    for node in function.body if function else []:
+        if (not isinstance(node, ast.If) or len(node.body) != 1 or not isinstance(node.body[0], ast.Return)
+                or not isinstance(node.body[0].value, ast.Constant) or not isinstance(node.body[0].value.value, str)):
+            continue
+        tests = node.test.values if isinstance(node.test, ast.BoolOp) and isinstance(node.test.op, ast.Or) else [node.test]
+        matches = []
+        for test in tests:
+            if (isinstance(test, ast.Compare) and len(test.ops) == 1 and isinstance(test.ops[0], ast.In)
+                    and isinstance(test.left, ast.Constant) and isinstance(test.left.value, str)):
+                matches.append({'contains': test.left.value})
+            elif (isinstance(test, ast.Call) and isinstance(test.func, ast.Attribute) and test.func.attr == 'search'
+                    and isinstance(test.func.value, ast.Name) and test.func.value.id == 're' and test.args
+                    and isinstance(test.args[0], ast.Constant) and isinstance(test.args[0].value, str)):
+                try:
+                    re.compile(test.args[0].value)
+                except re.error:
+                    break
+                matches.append({'regex': test.args[0].value})
+            else:
+                break
+        else:
+            rules.append({'name': node.body[0].value.value, 'any': matches})
+    return rules
+
+
+def _route(rules, url):
+    text = (url or '').lower() if isinstance(url, str) else ''
+    for rule in rules:
+        if any(('contains' in m and m['contains'] in text) or ('regex' in m and re.search(m['regex'], text))
+               for m in rule['any']):
+            return rule['name']
+    return None
+
+
+def _is_competition(rec):
+    return rec.get('kind') == 'competition' or isinstance(rec.get('competition'), dict)
+
+
+def _site_bindings(material, records, adapters):
+    """Bind each job posting to its OpenCLI adapter and sign-in site, from the person's own harness data.
+
+    Precedence: the posting's application URL routed by the harness's own rules (or the posting's recorded
+    apply_ats), then its companies.yml row. A company row is used whole when it agrees with that route.
+    """
+    if not adapters or not records:
+        return {'bound': {}, 'new_adapters': [], 'rules': []}
+    from site_company_import import _slug
+    conversion = adapters.get('company_conversion') or {}
+    rows = {row['name']: row for row in (conversion.get('companies') or {}).get('companies', [])
+            if isinstance(row, dict) and row.get('adapter') and row.get('login')}
+    platforms = {row['adapter']: row['login'] for row in conversion.get('platform_mapping', [])
+                 if isinstance(row, dict) and row.get('adapter') and row.get('login')}
+    names = {relative.split('/')[0] for relative in adapters.get('files', {}) if relative.endswith('/career.json')
+             and relative.count('/') == 1}
+    rules = _routing_rules(material)
+    bound, unmapped = {}, []
+    for rec in records:
+        if _is_competition(rec) or rec.get('site'):
+            continue
+        posting = rec.get('posting') if isinstance(rec.get('posting'), dict) else {}
+        url = posting.get('apply_url') or rec.get('url')
+        route = _route(rules, url)
+        origin = 'harness application routing'
+        if route not in names:
+            route, origin = (posting.get('apply_ats'), 'posting apply_ats') if posting.get('apply_ats') in names else (None, None)
+        row = rows.get(rec.get('company'))
+        if row and route in (None, row['adapter']):
+            bound[rec['id']] = {'site': row['login'], 'adapter': row['adapter'], 'adapter_company': row.get('adapter_company'),
+                                'origin': 'companies.yml'}
+        elif route:
+            site = platforms.get(route) or (row['login'] if row else _slug(str(rec.get('company') or route).split('(')[0].strip()))
+            bound[rec['id']] = {'site': site, 'adapter': route, 'adapter_company': None, 'origin': origin}
+        else:
+            # No harness adapter knows this site: the company's own adapter is created by its worker (Q21).
+            name = _slug(str(rec.get('company') or 'company').split('(')[0].strip())
+            host = urlsplit(url).hostname if isinstance(url, str) and '://' in url else None
+            if name in names:
+                bound[rec['id']] = {'site': name, 'adapter': name, 'adapter_company': None, 'origin': 'adapter of the same name'}
+                continue
+            bound[rec['id']] = {'site': name, 'adapter': name, 'adapter_company': None, 'origin': 'new adapter'}
+            unmapped.append({'id': rec['id'], 'company': rec.get('company'), 'host': host, 'status': rec.get('status'),
+                             'adapter': name, 'reason': 'No harness adapter routes this application address; '
+                             'its worker creates this adapter on the first application.'})
+    return {'bound': bound, 'new_adapters': unmapped, 'rules': rules}
+
+
+def _source_postings(material):
+    """Harness posting records (read only), for binding each posting to its adapter."""
+    if material.name != 'harness' or not (material / 'data/postings').is_dir():
+        return []
+    from workspace import Workspace
+    return Workspace(material.parent).records('postings')
+
+
+def _starter_adapters(stage, postings):
+    """An empty adapter for each site no harness adapter knew, so its worker has a folder to learn into (Q21)."""
+    from site_adapters import OPENCLI_VERSION
+    files = {}
+    hosts = {}
+    for row in postings.get('new_adapters', []):
+        hosts.setdefault(row['adapter'], set()).update([row['host']] if row.get('host') else [])
+    for name in sorted(hosts):
+        folder = stage / name
+        if folder.exists():
+            continue
+        folder.mkdir(mode=0o700)
+        manifest = dict(version=1, opencli=OPENCLI_VERSION, site=name,
+                        platform=dict(version=1, commands={}, notes=['NOTES.md'],
+                                      capabilities={'form': {'status': 'core-at-observed-application-origin',
+                                                             'registration': 'on-first-application'}}),
+                        companies={}, applications={})
+        notes = ('# ' + name + '\n\nNo harness adapter knew this site, so the import made this empty adapter. '
+                 'The shared engine reads and fills the form; add commands and notes here as you learn the site.\n')
+        if hosts[name]:
+            notes += '\nApplication addresses seen in the imported postings: ' + ', '.join(sorted(hosts[name])) + '\n'
+        for relative, text in (('career.json', json.dumps(manifest, indent=2) + '\n'), ('NOTES.md', notes),
+                               ('package.json', '{"type":"module","private":true}\n')):
+            write_text(folder / relative, text)
+            files[name + '/' + relative] = hashlib.sha256(text.encode()).hexdigest()
+    return files
+
+
+def _bind_sites(stage, plan):
+    """Write the previewed site bindings into the imported postings."""
+    bound = ((plan.get('record_transformations') or {}).get('sites') or {}).get('bound') or {}
+    for pid, binding in bound.items():
+        path = stage / 'data/postings' / (pid + '.json')
+        rec = read_json(path)
+        if not isinstance(rec, dict) or rec.get('id') != pid:
+            raise Refused('MIGRATION_RECORD', 'A previewed site binding names a posting the import does not have: ' + pid)
+        rec.update(site=binding['site'], login=binding['site'], adapter=binding['adapter'])
+        if binding.get('adapter_company'):
+            rec['adapter_company'] = binding['adapter_company']
+        metadata = rec.setdefault('career_import', {'version': 1})
+        metadata['site_binding'] = binding['origin']
+        write_json(path, rec)
+
+
+def _retain_competitions(stage, plan):
+    """Competitions stay in the original folder (Q13); their records are not active job data."""
+    for pid in (plan.get('record_transformations') or {}).get('competitions_retained', []):
+        path = stage / 'data/postings' / (pid + '.json')
+        if path.is_file():
+            path.unlink()
+
+
+def _import_counts(plan):
+    counts = dict(plan['counts'])
+    counts['postings'] -= len((plan.get('record_transformations') or {}).get('competitions_retained', []))
+    return counts
 
 
 def _harness_records(root):
@@ -1048,6 +1299,7 @@ def _native(stage, plan, raw):
     source = Path(plan['source'])
     intents = _legacy_intents(raw)
     _convert_legacy_drafts(stage, source, raw)
+    _retain_competitions(stage, plan)
     for path in (stage / 'data/postings').glob('*.json'):
         rec = _harness_record(source, read_json(path), intents, (plan.get('choices') or {}).get('locations'))
         # Absolute artifact links become portable; raw records stay byte-exact in the backup.
@@ -1270,7 +1522,7 @@ def _migrate(plan, source, destination, operations):
         verified = _verify(source, raw, plan['files'])
         mapped = _native(stage, plan, raw)
         from workspace import Workspace
-        if Workspace(stage).inspect()['counts'] != plan['counts']:
+        if Workspace(stage).inspect()['counts'] != _import_counts(plan):
             raise Refused('MIGRATION_COUNTS', 'Imported record counts differ from the preview.')
         if 'adapters' in plan:
             material = source / 'harness' if plan['layout'] == 'harness' else source
@@ -1291,6 +1543,7 @@ def _migrate(plan, source, destination, operations):
             if receipt['complete'] is not True:
                 raise Refused('MIGRATION_ADAPTERS', 'Site/company conversion has pending or changed evidence; retain and resolve it before switching.')
             _apply_company_config(stage, receipt, settings)
+            _bind_sites(stage, plan)
         _watcher(stage, plan)
         journal['readiness'] = _readiness(operations, context, plan['require_phone'])
         save()
@@ -1334,7 +1587,7 @@ def _migrate(plan, source, destination, operations):
         save()
         write_json(destination / '.private/backups' / attempt.name / 'receipt.json', journal)
         return {'ok': True, 'workspace': str(destination), 'attempt': str(attempt),
-                'receipt': str(attempt / 'receipt.json'), 'counts': plan['counts'],
+                'receipt': str(attempt / 'receipt.json'), 'counts': _import_counts(plan), 'source_counts': plan['counts'],
                 'source_retained': True, 'source_archive': str(source)}
     except BaseException as error:
         journal['failure'] = {'type': type(error).__name__, 'code': getattr(error, 'code', 'MIGRATION_FAILED')}
@@ -1532,7 +1785,7 @@ def main(argv=None):
     parser.add_argument('--binding-catalog', type=Path, help='Reviewed JSON fixture proof catalog included in the preview')
     parser.add_argument('--web-only', action='store_true', help='Explicitly confirm no existing paired phone needs switching')
     parser.add_argument('--choices', type=Path, help='JSON import choices shown in the preview: daily_target, resume_pdf, '
-                        'resume, resume_mode (null declines a derived proposal) and locations {posting id: text}')
+                        'resume, resume_mode, review_mode, daily_run, mail (null declines a derived proposal) and locations {posting id: text}')
     args = parser.parse_args(argv)
     if args.action == 'preview':
         if not args.source:
