@@ -47,6 +47,16 @@ def test_daily_module_warning_hold_and_stale_no_writes(system):
     assert all(p.read_bytes() == content for p, content in before.items())
 
 
+def test_a_link_pasted_in_the_app_needs_no_channel_setup_until_turned_off(system):
+    url = 'https://careers.example.org/job/pasted-role'
+    event = intake.add(system, url, channel='app', fetcher=lambda u: dict(url=u, status=200))
+    assert event['state'] == 'accepted' and system.record(event['posting_id'])['intake_channel'] == 'app'
+    intake.configure(system, 'app', enabled=False)
+    with pytest.raises(Refused) as error:
+        intake.add(system, url + '-two', channel='app', fetcher=lambda _: pytest.fail('disabled channel fetched'))
+    assert error.value.code == 'INTAKE_DISABLED'
+
+
 def test_intake_module_channels_and_known_variant(system):
     url = 'https://careers.example.org/job/job-one?utm_source=forwarded'
     with pytest.raises(Refused) as error:

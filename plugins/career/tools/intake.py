@@ -86,11 +86,16 @@ def status(workflow):
                          for name, config in channels.items()}, 'events': events}
 
 
+def _enabled(workflow, channel):
+    # A link the person pastes into the app themselves is its own permission; they can still turn 'app' off.
+    config = read_json(workflow.root / 'settings.json', {}).get('intake_channels', {}).get(channel, {})
+    return config.get('enabled') is True or (channel == 'app' and config.get('enabled') is not False)
+
+
 def add(workflow, url, *, fetcher=None, channel='forwarded', evidence=None):
     channel = slug(channel)
     url = safe_url(url)
-    config = read_json(workflow.root / 'settings.json', {}).get('intake_channels', {}).get(channel, {})
-    if config.get('enabled') is not True:
+    if not _enabled(workflow, channel):
         raise Refused('INTAKE_DISABLED', 'Explicitly enable this intake channel first; quotas grant no permission.')
     fetcher = fetcher or check_link
     result = fetcher(url)
@@ -102,7 +107,7 @@ def add(workflow, url, *, fetcher=None, channel='forwarded', evidence=None):
     from index import norm_url
     with locked(workflow.root, blocking=False), locked(workflow.root / '.application', blocking=False):
         # Permission is checked again after a possibly slow network read.
-        if read_json(workflow.root / 'settings.json', {}).get('intake_channels', {}).get(channel, {}).get('enabled') is not True:
+        if not _enabled(workflow, channel):
             raise Refused('INTAKE_DISABLED', 'This intake channel was disabled during the check.')
         keys = {norm_url(url), norm_url(final)}
         duplicate = None

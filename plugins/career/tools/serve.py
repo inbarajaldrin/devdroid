@@ -945,7 +945,9 @@ class Handler(BaseHTTPRequestHandler):
                 elif parts[0] == 'intake':
                     import intake
                     result = (intake.configure(workflow, body.get('channel'), enabled=body.get('enabled'), quota=body.get('quota'))
-                              if len(parts) == 2 else intake.add(workflow, body.get('url'), channel=body.get('channel', 'forwarded')))
+                              if len(parts) == 2 else intake.add(workflow, body.get('url'), channel=body.get('channel', 'forwarded'),
+                                                                 # A review copy never reaches the web; it records the link unchecked.
+                                                                 fetcher=(lambda url: dict(url=url, status=200)) if self.review_only else None))
                 else:
                     import mail
                     result = mail.poll(workflow.root)

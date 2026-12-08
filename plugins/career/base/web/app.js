@@ -1269,17 +1269,32 @@
     const date = new Intl.DateTimeFormat(undefined, {weekday: 'long', month: 'short', day: 'numeric'}).format(new Date());
     const next = S.context?.next_run;
     const heading = pageTitle('Job Search', `${date} · ${next ? 'next run ' + stamp(next) : 'No run scheduled'}`);
-    const input = h('input', {type: 'url', placeholder: 'Paste a job link', 'aria-label': 'Job link', required: true});
+    // Paste bar (U6): the person's own paste is the permission. The typed link and focus survive data refreshes.
+    const input = h('input', {type: 'url', inputmode: 'url', placeholder: 'Paste a job link', 'aria-label': 'Job link',
+      autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', value: S.pasteDraft || ''});
     const add = h('button', {type: 'submit', class: 'btn link'}, 'Add');
-    const message = h('p', {class: 'small', role: 'status'});
-    const paste = h('form', {class: 'paste-bar', onsubmit: async event => {
-      event.preventDefault(); if (!input.value.trim()) return;
-      add.disabled = true;
+    const message = h('p', {class: 'small paste-message', role: 'status'}, S.pasteError || '');
+    const say = text => { S.pasteError = text; message.textContent = text; message.classList.toggle('warn-line', !!text); };
+    message.classList.toggle('warn-line', !!S.pasteError);
+    input.addEventListener('input', () => { S.pasteDraft = input.value; if (S.pasteError) say(''); });
+    const paste = h('form', {class: 'paste-bar', novalidate: true, onsubmit: async event => {
+      event.preventDefault();
+      const url = input.value.trim();
+      if (!url) { say(''); input.focus(); return; }
+      if (!/^https:\/\/[^\s/]+\.[^\s]+$/i.test(url)) { say('Paste the full job link, starting with https://'); input.focus(); return; }
+      if (add.disabled) return;
+      add.disabled = true; add.textContent = 'Adding…'; say('');
       try {
-        await api('/intake', {method: 'POST', body: {url: input.value.trim(), channel: 'forwarded'}});
-        input.value = ''; message.textContent = 'Added. Your agent will prepare this application.'; refreshAll({quiet: true});
-      } catch (error) { message.textContent = error.message; }
-      add.disabled = false;
+        const event = await api('/intake', {method: 'POST', body: {url, channel: 'app'}});
+        S.pasteDraft = ''; input.value = '';
+        add.disabled = false; add.textContent = 'Add'; input.blur();
+        toast(event.state === 'duplicate' ? 'Already in Jobs' : 'Added to Jobs');
+        refreshAll({quiet: true});
+      } catch (error) {
+        add.disabled = false; add.textContent = 'Add';
+        say(error.data?.code === 'REVIEW_COPY' ? 'This review copy cannot check links on the web, so nothing was added.' : error.message);
+        input.focus();
+      }
     }}, input, add);
     const all = S.postings.filter(p => p.application);
     const ready = S.context?.settings?.review_mode === 'one_tap' ? [] : S.postings.filter(readyToSend);
