@@ -1,0 +1,31 @@
+% A CV converted to LaTeX by Job Search. This file is yours: edit it freely.
+% Layout macros used below:
+%   \cvcenter{text}                     a centred line
+%   \cvline{indent}{text}               a line or paragraph
+%   \cvright{indent}{left}{right}       text with a right-aligned part (dates, grades)
+%   \cvheading{title} / \cvheadingrule{title}   a section title, without or with a rule
+%   \cvitem{indent}{mark width}{mark}{text}     a bullet point
+%   \cvpair{label width}{label}{text}   a label column beside its text
+%   \cvspace{length}                    extra vertical space
+\documentclass{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{textcomp}
+\usepackage{geometry}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0pt}
+\pagestyle{empty}
+\newcommand{\cvbasesize}[2]{\AtBeginDocument{\fontsize{#1}{#2}\selectfont}}
+\newcommand{\cvspace}[1]{\par\vspace{#1}}
+\newcommand{\cvcenter}[1]{\par{\centering #1\par}}
+\newcommand{\cvline}[2]{\par\noindent\hspace*{#1}#2\par}
+\newcommand{\cvright}[3]{\par\noindent\hspace*{#1}#2\hfill #3\par}
+\newcommand{\cvheading}[1]{\par\noindent #1\par}
+\newcommand{\cvheadingrule}[1]{\par\noindent\rlap{\rule[-3.5pt]{\linewidth}{0.4pt}}#1\par}
+\newcommand{\cvitem}[4]{\par\noindent\hangindent=\dimexpr#1+#2\relax\hangafter=1\hspace*{#1}\makebox[#2][l]{#3}#4\par}
+\newcommand{\cvpair}[3]{\par\noindent\parbox[t]{#1}{#2}\parbox[t]{\dimexpr\linewidth-#1\relax}{#3}\par}
+%%CAREER_BODY%%
+\end{document}

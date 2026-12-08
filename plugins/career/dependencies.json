@@ -44,5 +44,26 @@
       "env": "TEXT_SCRIPT",
       "fallback": ".devdroid/text/runtime/scripts/text.cjs"
     }
-  ]
+  ],
+  "documentTools": [
+    {
+      "program": "pdftotext",
+      "package": "Poppler",
+      "neededFor": "reading a PDF CV",
+      "install": "Install Poppler, which provides pdftotext, pdftohtml and pdftoppm (on a Mac with Homebrew: brew install poppler)."
+    },
+    {
+      "program": "pdftohtml",
+      "package": "Poppler",
+      "neededFor": "converting a PDF CV to LaTeX",
+      "install": "Install Poppler, which provides pdftotext, pdftohtml and pdftoppm (on a Mac with Homebrew: brew install poppler)."
+    },
+    {
+      "program": "pdflatex",
+      "package": "TeX Live or MacTeX",
+      "neededFor": "making a PDF from a LaTeX CV",
+      "install": "Install a TeX distribution that provides pdflatex, such as MacTeX on a Mac or TeX Live on Linux."
+    }
+  ],
+  "documentToolsPolicy": "Optional. Setup finds these on PATH and pins their bytes; it never installs them. Text and Word CVs are read without them."
 }

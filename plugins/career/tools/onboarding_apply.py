@@ -190,8 +190,9 @@ def _build(home, expected_revision, steps, *, by=None):
                 raise Refused('ONBOARDING_RESUME', 'The saved resume differs; retain it before applying.')
             put(destination, data, kind='bytes')
             settings['resume_source'] = str(root / destination)
-            if source.suffix.lower() == '.pdf':
-                settings['resume_pdf'] = str(root / destination)
+            if source.suffix.lower() in ('.pdf', '.docx'):
+                if source.suffix.lower() == '.pdf':
+                    settings['resume_pdf'] = str(root / destination)
                 if not settings.get('resume'):
                     pending.append({'code': 'RESUME_TEXT_REQUIRED', 'message': 'Supply extracted UTF-8 CV material before filling.'})
             else:
@@ -347,7 +348,8 @@ def _build(home, expected_revision, steps, *, by=None):
         # configuration proposal's digest format.
         import cv_setup
         future_role={'role':drafter,'command_digest':cv_setup._digest(staged.settings.get('agent_commands',{}).get(drafter.get('app')))}
-        if any(receipt['context'].get('role') != future_role for receipt in cv_receipts):
+        # Facts read without a model (cv_setup.read) record no drafter and depend on none.
+        if any('role' in receipt['context'] and receipt['context']['role'] != future_role for receipt in cv_receipts):
             raise Refused('CV_SETUP_ROLE_CHANGED','The staged drafter choices differ from the reviewed CV proposals.')
     if selected:
         put('settings.json', settings)

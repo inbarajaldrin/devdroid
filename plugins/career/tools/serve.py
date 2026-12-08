@@ -767,6 +767,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200,result)
             except Refused as error:return self._json(409,dict(code=error.code,error=str(error)))
             except (OSError,ValueError,TypeError,KeyError):return self._error(400,'Supply documented company actor arguments.')
+        if parts==['cv-setup','upload']:
+            try:
+                import cv_setup
+                size=int(self.headers.get('Content-Length') or 0)
+                if not 0<size<=32*1024*1024:return self._error(400,'Choose a nonempty CV of at most 32 MB.')
+                name=urllib.parse.unquote(self.headers.get('X-File-Name') or '')
+                return self._json(200,cv_setup.upload(self.files_root,name=name,data=self.rfile.read(size)))
+            except Refused as error:return self._json(409,dict(code=error.code,error=str(error)))
+            except (OSError,ValueError,TypeError):return self._error(400,'Send the CV file bytes with its name.')
         if len(parts)==2 and parts[0]=='cv-setup':
             try:
                 import cv_setup
@@ -780,7 +789,8 @@ class Handler(BaseHTTPRequestHandler):
                     if set(body)!={'selection','revision'}:return self._error(400,'Select the displayed CV receipts and current revision.')
                     result=onboarding.select_cv(self.files_root,body['selection'],expected_revision=body['revision'],by=by)
                 elif operation=='suggest':result=cv_setup.suggest(self.store.workflow(),**body)
-                elif operation in ('tools','extract','guidance'):result=getattr(cv_setup,operation)(self.files_root,**body)
+                elif operation in ('tools','extract','guidance','read','convert','candidates','status'):
+                    result=getattr(cv_setup,operation)(self.files_root,**body)
                 else:return self._error(404,'Unknown CV setup action')
                 return self._json(200,result)
             except Refused as error:return self._json(409,dict(code=error.code,error=str(error)))
@@ -1188,8 +1198,9 @@ class Handler(BaseHTTPRequestHandler):
             root, sub = self.files_root.resolve(), rel
         if not sub:
             return self._error(400, "bad path")
-        if root == self.files_root.resolve() and not sub.startswith("data/postings/media/"):
-            return self._error(403, "only posting media and application artifacts may be served")
+        # resume/latex/ holds the CV's LaTeX version and its PDF, shown in setup.
+        if root == self.files_root.resolve() and not sub.startswith(("data/postings/media/", "resume/latex/")):
+            return self._error(403, "only posting media, application artifacts and the LaTeX CV may be served")
         target = (root / sub).resolve()
         try:
             target.relative_to(root)
