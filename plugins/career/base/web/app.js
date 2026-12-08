@@ -1642,7 +1642,7 @@
         icon(doc.submitted ? 'checkCircle' : /^Everything/.test(doc.status_line || '') ? 'seal' : /^On hold/.test(doc.status_line || '') ? 'clock' : 'question'),
         doc.submitted ? 'What was sent' : noDash(doc.status_line || 'Application preview')),
       line ? h('div', { class: `datebox ${line.hard ? d.level : ''}` }, h('div', { class: `main ${line.hard ? 'hard' : 'soft'}` }, icon(levelIcon(d.level)), line.text)) : null,
-      (doc.warnings || []).length ? h('div', { class: 'card warn-card' }, h('div', { class: 'warn-title' }, icon('alert'), 'Read before you submit'),
+      !doc.submitted && (doc.warnings || []).length ? h('div', { class: 'card warn-card' }, h('div', { class: 'warn-title' }, icon('alert'), 'Read before you submit'),
         h('ul', { class: 'bullets' }, doc.warnings.map((w) => h('li', null, noDash(w))))) : null,
       (doc.open_comments || []).length ? h('div', { class: 'card pv-open' }, h('div', { class: 'warn-title' }, icon('clock'), 'Your comment: being fixed'),
         doc.open_comments.map((c) => h('div', { class: 'ff-your pre' }, c.text))) : null,
@@ -1652,7 +1652,7 @@
       sec.groups.map((g) => h('div', { class: `pv-group ${g.title ? 'block' : ''}` },
         g.title ? h('h3', null, g.title) : null,
         g.fields.map((f) => formField(p, doc, f))))));
-    if (!sections.length) sections.push(h('div', { class: 'card muted' }, 'Nothing was filled for this posting yet.'));
+    if (!sections.length) sections.push(h('div', { class: 'card muted' }, doc.submitted ? 'The filled form was not saved for this application.' : 'Nothing was filled for this posting yet.'));
     const info = doc.info_notes || [];
     if (info.length) {
       sections.push(h('details', { class: 'card pv-info', open: S.previewInfoOpen, ontoggle: (e) => { S.previewInfoOpen = e.currentTarget.open; } }, h('summary', null, `Reviewer notes (${info.length})`),
@@ -1663,7 +1663,7 @@
       h('div', { class: 'pv-shots' }, shots.map((sh, i) => h('button', { type: 'button', class: 'pv-shot', 'aria-label': `Open ${sh.caption}`,
         onclick: () => openViewer(shots.map((x) => ({ rel: x.file, caption: x.caption })), i, { tall: true, fresh: true }) },
       remoteImg(sh.file, sh.caption, '', true), h('span', { class: 'cap' }, sh.caption))))) : null;
-    main.replaceChildren(h('div', { class: 'single stack preview-page' }, back, head, sections, strip, previewFooter(p, doc), appCommentRow(p)));
+    main.replaceChildren(h('div', { class: 'single stack preview-page' }, back, head, sections, strip, previewFooter(p, doc)));
   }
 
   // One field drawn like the employer's form: label (asterisk when required), then a read-only control. Only a field
