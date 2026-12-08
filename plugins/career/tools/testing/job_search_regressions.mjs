@@ -15,9 +15,13 @@ try {
         window.holdContext=false; window.heldContext=await reply.clone().json();
         await new Promise(resolve=>window.releaseContext=resolve);
       }
+      if(window.holdAnswer && url.endsWith('/questions/${ids.unmarked}/answer')){
+        window.holdAnswer=false;window.heldAnswer=await reply.clone().json();
+        await new Promise(resolve=>window.releaseAnswer=resolve);
+      }
       return reply;
     };`});
-  await command('Page.navigate', {url: origin + '/web/#/you'});
+  await command('Page.navigate', {url: origin + '/web/#/settings'});
   await wait(`!!document.querySelector('input[aria-label="Daily target"]') && !document.querySelector('#btn-refresh').classList.contains('spin')`);
   await read('window.holdContext=true; true');
   await click('#btn-refresh');
@@ -37,7 +41,15 @@ try {
   await click(`${row} .opt`);
   await click(`${row} .note-toggle`);
   await set(`${row} .question-note`, 'Please keep this answer if applying fails.');
+  await read('window.holdAnswer=true;true');
   await read(`document.querySelector(${JSON.stringify(row)}).closest('.company-card').querySelector('.company-send').click(); true`);
+  await wait('!!window.heldAnswer');
+  await route('#/settings');await wait(`!!document.querySelector('input[aria-label="Daily target"]')`);
+  await set('input[aria-label="Daily target"]','18');
+  await read('window.releaseAnswer();true');
+  await wait(`document.querySelector('#toasts').innerText.includes('could not be applied')`);
+  assert.equal(await read(`document.querySelector('input[aria-label="Daily target"]').value`),'18','An unrelated completed Send must not discard an unsaved setting');
+  await route('#/questions');
   await wait(`document.querySelector(${JSON.stringify(row)})?.innerText.includes('could not be applied')`);
   assert.equal(await read(`document.querySelector(${JSON.stringify(row+' .question-note')}).value`), 'Please keep this answer if applying fails.');
   assert.equal(await read(`document.querySelector(${JSON.stringify(row+' .opt[aria-pressed=true]')})?.textContent`), 'Yes');

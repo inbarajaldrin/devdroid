@@ -1018,6 +1018,10 @@
       if (shown !== S.route.id) { history.replaceState(null, '', questionHash(shown)); S.route.id = shown; }
     }
     const routeChanged = !prev || prev.tab !== S.route.tab || prev.id !== S.route.id;
+    if (!routeChanged && S.route.tab === 'settings' && opts.data && !opts.preferencesSaved && $('.settings-card[data-dirty]')) {
+      S.repaint = true; updateChrome(); return;
+    }
+    if (opts.preferencesSaved) S.repaint = false;
     if (routeChanged) window.scrollTo(0, 0);
     if (S.route.tab === 'preview' && prev && prev.tab !== 'preview') S.previewBack = routeHash(prev);
     if (routeChanged && prev) setTimeout(() => { if (['preview', 'today'].includes(S.route.tab) && S.route.id) refreshPreview(S.route.id); checkFresh(); }, 0);
@@ -3379,7 +3383,7 @@
       event.preventDefault();
       try {
         const chosen = Object.fromEntries(fields.map(field => [field.key, field.read()]));
-        if (await savePreferences(section, chosen, button, message, revision)) render({data: true});
+        if (await savePreferences(section, chosen, button, message, revision)) render({data: true, preferencesSaved: true});
       } catch (error) { message.textContent = error.message; }
     }}, h('h2', null, title), ...fields.map(field => field.node), h('div', {class: 'btn-row'}, button, message));
     return form;
@@ -3446,7 +3450,7 @@
       const profile = structuredClone(S.context.profile), revision = S.context.revision;
       const message = preferenceMessage('personal'), save = h('button', {type: 'submit', class: 'btn primary'}, 'Save personal info');
       const form = h('form', {class: 'settings-card stack', 'data-settings-section': 'personal', onsubmit: async event => {
-        event.preventDefault(); if (await savePreferences('personal', {profile}, save, message, revision)) render({data: true});
+        event.preventDefault(); if (await savePreferences('personal', {profile}, save, message, revision)) render({data: true, preferencesSaved: true});
       }}, objectFields(profile, () => { message.textContent = ''; }), h('div', {class: 'btn-row'}, save, message));
       const key = h('input', {placeholder: 'New fact', 'aria-label': 'New fact name'});
       const val = h('input', {placeholder: 'Value', 'aria-label': 'New fact value'});
