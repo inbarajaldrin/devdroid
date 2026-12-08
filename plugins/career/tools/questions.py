@@ -770,7 +770,8 @@ def _effect(paths: Paths, q: dict) -> str:
                 if existing and not q.get("setup_written_digest") and not to.get("replace"):
                     raise AskError("Existing data is retained. Setup does not overwrite it; use a separate correction Question.")
                 if kind == "profile":
-                    write_text(paths.profile, yaml.safe_dump(value, sort_keys=False))
+                    from profile_yaml import rewrite
+                    write_text(paths.profile, rewrite(paths.profile.read_text() if paths.profile.exists() else '', value))
                 else:
                     if not isinstance(value.get("companies"), list):
                         raise AskError("Targets need a companies list; you can also supply title_filter/location_filter.")
@@ -821,9 +822,11 @@ def _effect(paths: Paths, q: dict) -> str:
         key = str(to["profile_key"])
         value = _boolean_profile_value(ans) if _boolean_profile_target(q.get('kind'), to) else ans
         if key.startswith("standard_answers."):
-            profile = yaml.safe_load(paths.profile.read_text()) or {}
+            from profile_yaml import rewrite
+            text = paths.profile.read_text()
+            profile = yaml.safe_load(text) or {}
             profile.setdefault("standard_answers", {})[key[len("standard_answers."):]] = value
-            _write_text(paths.profile, yaml.safe_dump(profile, sort_keys=False))
+            _write_text(paths.profile, rewrite(text, profile))
             return "standard answer corrected"
         only_clear = q.get("kind") == "confirm" and ans == "Confirmed"
         text = paths.profile.read_text(encoding="utf-8")

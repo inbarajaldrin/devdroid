@@ -1,4 +1,4 @@
-/** APNs transport: generic alerts only. Credentials and device tokens never reach argv/logs. */
+/** APNs transport: generic alerts that name only the kind of update. Credentials and device tokens never reach argv/logs. */
 import fs from 'node:fs';
 import path from 'node:path';
 import http2 from 'node:http2';
@@ -7,6 +7,11 @@ import {pathToFileURL} from 'node:url';
 
 const authorities = {development:'https://api.sandbox.push.apple.com', production:'https://api.push.apple.com'};
 const routes = new Set(['today','questions','applied']);
+// What each alert says on the lock screen: the kind of update only, never a company, job, name or answer.
+const bodies = {question:'A question is waiting.', 'application-review':'An application is ready to send.',
+  submission:'An application was sent.', mail:'A company replied.', 'daily-summary':"Today's summary is ready.",
+  chat:'Your agent replied.'};
+const alert = kind => ({title:'Job Search', body:Object.hasOwn(bodies,kind)?bodies[kind]:'Job Search has updates.'});
 const reasons = new Set(['BadDeviceToken','DeviceTokenNotForTopic','Unregistered','ExpiredProviderToken',
   'InvalidProviderToken','MissingProviderToken','TooManyProviderTokenUpdates','BadTopic','TopicDisallowed',
   'MissingTopic','BadPriority','BadExpirationDate','BadMessageId','PayloadEmpty','PayloadTooLarge',
@@ -65,6 +70,7 @@ function validate(command) {
   for(const row of command.requests) {
     if(!row||!uuid(row.id)||ids.has(row.id)||typeof row.device_token!=='string'||
         !/^(?:[a-f0-9]{2}){1,512}$/.test(row.device_token)||!routes.has(row.route)||
+        (row.kind!==undefined&&(typeof row.kind!=='string'||!/^[a-z][a-z0-9-]{0,63}$/.test(row.kind)))||
         typeof row.enrollment_id!=='string'||!/^[a-f0-9]{48}$/.test(row.enrollment_id))fail('APNS_COMMAND');
     ids.add(row.id);
   }
@@ -89,7 +95,7 @@ export async function deliver(command,{connect=(origin,options)=>http2.connect(o
     // Bound concurrent streams without retrying a timed-out or ambiguous request.
     for(let start=0;start<command.requests.length;start+=4) {
       results.push(...await Promise.all(command.requests.slice(start,start+4).map(row=>new Promise(resolve=>{
-        const payload={aps:{alert:{title:'Career',body:'Career has updates. Open the app to view them.'},
+        const payload={aps:{alert:alert(row.kind),
           ...(command.sound?{sound:'default'}:{})},career:{version:1,route:row.route,enrollment_id:row.enrollment_id}};
         const headers={':method':'POST',':path':'/3/device/'+row.device_token,':authority':new URL(origin).host,
           authorization:'bearer '+jwt,'apns-topic':command.topic,'apns-push-type':'alert','apns-priority':'5',

@@ -3125,6 +3125,23 @@
     return proposedAnswer(q) ? (q.kind === 'confirm' ? 'Confirmed' : proposedAnswer(q)) : null;
   }
   // Long agent text stays short by default (U9); Show all opens it in place.
+  // A draft carried over from the old review boxes keeps its reviewer's note (career_import.agent_note): one short
+  // muted line under the draft, its first sentence, with More for the rest.
+  function reviewerNote(q) {
+    const full = (str(q.career_import?.agent_note) || '').replace(/^warn:\s*/i, '').trim();
+    if (!full) return null;
+    const firstLine = full.split('\n')[0], first = firstLine.match(/^.*?[.!?](?=\s|$)/)?.[0] || firstLine;
+    const text = h('span', {class: 'reviewer-note-text'}, first);
+    const line = h('p', {class: 'small muted reviewer-note'}, text);
+    if (first === full && first.length <= 90) return line;
+    const more = h('button', {type: 'button', class: 'btn link small', 'aria-expanded': 'false', onclick: () => {
+      const open = more.getAttribute('aria-expanded') !== 'true';
+      text.textContent = open ? full : first; line.classList.toggle('open', open);
+      more.setAttribute('aria-expanded', String(open)); more.textContent = open ? 'Less' : 'More';
+    }}, 'More');
+    line.append(more);
+    return line;
+  }
   function longText(text, cls) {
     const body = h('div', {class: cls}, text);
     const plain = typeof text === 'string' ? text : text.textContent;
@@ -3213,6 +3230,8 @@
           }
         };
         item.append(field); draw();
+        const remark = reviewerNote(q);
+        if (remark) item.append(remark);
       }
       if (approve) item.append(approve);
       const note = h('textarea', {class: 'question-note', rows: 2, placeholder: 'Add a note', 'aria-label': `Note for ${q.title}`, hidden: !d.comment});
@@ -3390,9 +3409,12 @@
       if (q.status === 'open') {
         const company = h('div'); renderCompanyQuestions(company, companyOfQuestion(q)); section.append(company);
       } else {
+        // An approved follow-up is done: answering it again would request a second send, so its card shows only
+        // while the approval still has to be retried.
+        const done = !!q.applies_to?.followup && q.status === 'answered' && !(q.apply_error && !q.applied);
         section.append(pageTitle(q.title), threadView(q, conversation(q), draftOf(q.id), true),
           ...(q.needs_reading ? [h('p', {class: 'small muted'}, 'Waiting for the agent’s reply')] : []),
-          companyQuestionCard(companyOfQuestion(q), [q]));
+          ...(done ? [] : [companyQuestionCard(companyOfQuestion(q), [q])]));
       }
       pane.replaceChildren(section); return;
     }

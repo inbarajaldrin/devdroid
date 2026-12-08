@@ -889,6 +889,11 @@ button.home-row { width: 100%; text-align: left; background: none; border: 0; bo
 .posting-stage .stage-links { display: flex; gap: 12px; align-items: center; white-space: nowrap; }
 .posting-stage .stage-links .btn.link { padding: 0; font-size: 12px; }
 .question-item .reply-to { margin: 2px 0 6px; }
+/* The reviewer's note under a carried-over draft: one muted line until More opens it. */
+.question-item > p.reviewer-note { display: flex; align-items: baseline; gap: 8px; margin: 5px 0 0; font-size: 12px; }
+.reviewer-note .reviewer-note-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reviewer-note.open .reviewer-note-text { white-space: pre-wrap; }
+.reviewer-note .btn.link { flex: none; padding: 0; font-size: 12px; font-weight: 500; }
 .actionbar { position: sticky; bottom: 90px; padding: 12px 0; border: 0; background: var(--bg); z-index: 13; }
 .actionbar .inner { display: flex; gap: 10px; padding: 0; max-width: 780px; margin: auto; }
 .actionbar .inner > .btn { flex: 1; }

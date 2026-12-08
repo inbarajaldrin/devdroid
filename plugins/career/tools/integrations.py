@@ -300,6 +300,44 @@ class Agents:
         write_json(folder / '.claude/settings.json', launch)
         return folder, home
 
+    def _coordinator_effort(self, root, effort):
+        """Carry the coordinator's chosen effort in the workspace's local Claude settings.
+
+        /ask passes --effort only to Codex, and the coordinator must keep the workspace
+        as its working folder, so it cannot get a private launch folder like a named
+        worker. Claude reads `effortLevel` from the local project settings of the
+        folder it runs in (`.claude/settings.local.json`), and that beats a person's
+        saved per-model level in user settings. The key, not CLAUDE_CODE_EFFORT_LEVEL in
+        an env block, is used so `--effort` still wins for every other launch: the
+        roles career starts with their own flag and a person's own sessions there.
+        The key takes low to xhigh; `max` cannot be saved in settings, so for `max`
+        the key career wrote earlier is removed and Claude uses the model's default.
+        Only the key career wrote is ever changed or removed; other settings stay.
+        """
+        folder = root / '.claude'
+        path, mine = folder / 'settings.local.json', root / '.private/coordinator-effort.json'
+        if folder.is_symlink() or path.is_symlink():
+            return
+        try:
+            current = read_json(path, {})
+            written = read_json(mine, {}).get('effortLevel')
+        except (ValueError, OSError):
+            return
+        if not isinstance(current, dict):
+            return
+        wanted = effort if effort in CLAUDE_EFFORTS[:4] else None
+        if wanted is None and (written is None or current.get('effortLevel') != written):
+            return
+        if current.get('effortLevel') == wanted:
+            return
+        if wanted is None:
+            current.pop('effortLevel', None)
+        else:
+            current['effortLevel'] = wanted
+        folder.mkdir(exist_ok=True, mode=0o700)
+        write_json(path, current)
+        write_json(mine, {'effortLevel': wanted} if wanted else {})
+
     def _message(self, root, message, *, role='coordinator', identity=None, context_env=None, journal=None):
         from roles import RoleCatalog
         settings = read_json(root / 'settings.json', self.settings)
@@ -365,6 +403,8 @@ class Agents:
                 folder, home = root, None
                 if named and provider == 'claude':
                     folder, home = self._claude_launch_folder(root, identity, saved, session, selected, context_env)
+                elif provider == 'claude' and not owner.get('host'):
+                    self._coordinator_effort(root, selected['reasoning_effort'])
                 argv = ['python3', ask, '--prompt-file', str(prompt), '--no-wait', '--raw',
                         '--cwd', str(folder), '--model', selected['model'], '--effort', selected['reasoning_effort'],
                         '--outcome', str(outcome), '--metadata', str(metadata)]
