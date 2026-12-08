@@ -2137,13 +2137,16 @@
     const inner = h('div', { class: 'detail-inner stack' },
       h('div', null, backButton(listHash(), listName()), postingHeader(p)),
       h('dl', {class: 'job-facts'}, facts.map(([key, value]) => [h('dt', null, key), h('dd', null, value || 'Not stated')])),
-      h('div', {class: 'posting-links'}, safeUrl(b.apply_url || p.url) ? extLink(b.apply_url || p.url, 'Open link') : null,
+      h('div', {class: 'posting-links'}, safeUrl(b.apply_url || p.url) ? extLink(b.apply_url || p.url, 'Open link ↗') : null,
         h('a', {href: '#/description/' + encodeURIComponent(p.id)}, 'Full description')),
-      h('section', {class: 'posting-section'}, h('h2', null, 'The job'), arr(b.responsibilities).length ? bullets(arr(b.responsibilities).slice(0, 5)) : h('p', {class: 'muted'}, 'See the full description.')),
-      h('section', {class: 'posting-section'}, h('h2', null, 'Required'), arr(b.requirements).length ? bullets(arr(b.requirements).slice(0, 6)) : h('p', {class: 'muted'}, 'See the full description.')),
+      ...(arr(b.responsibilities).length || arr(b.requirements).length ? [
+        h('section', {class: 'posting-section'}, h('h2', null, 'The job'), arr(b.responsibilities).length ? bullets(arr(b.responsibilities).slice(0, 5)) : h('p', {class: 'muted'}, 'See the full description.')),
+        h('section', {class: 'posting-section'}, h('h2', null, 'Required'), arr(b.requirements).length ? bullets(arr(b.requirements).slice(0, 6)) : h('p', {class: 'muted'}, 'See the full description.'))]
+        : [h('p', {class: 'muted small'}, 'The duties and requirements are in the full description.')]),
       ...modActions(p));
     const actions = h('div', {class: 'actionbar'}, h('div', {class: 'inner'}));
-    if (['new', 'enriched', 'skipped'].includes(p.status)) {
+    const waitsOnYou = pendingQuestions().some(q => (q.posting_id || q.applies_to?.posting_id) === p.id);
+    if (['new', 'enriched', 'skipped'].includes(p.status) && !waitsOnYou) {
       $('.inner', actions).append(h('button', {type: 'button', class: 'btn', onclick: () => rule(p, 'skipped')}, 'Skip'),
         h('button', {type: 'button', class: 'btn primary', onclick: () => {
           S.batchOff = new Set();
@@ -2152,8 +2155,6 @@
             todayApplyPanel([{p}]), h('button', {type: 'button', class: 'btn', onclick: () => dlg.close()}, 'Close')));
           dlg.showModal();
         }}, 'Apply'));
-    } else if (p.status === 'ready' || p.application) {
-      $('.inner', actions).append(h('a', {class: 'btn primary', href: previewHash(p.id)}, p.application ? 'What was sent' : 'Review'));
     }
     pane.replaceChildren(inner, ...($('.inner', actions).childElementCount ? [actions] : []));
   }
@@ -2163,7 +2164,11 @@
     let state = '', text = '', link = null;
     if (a) {
       state = applicationGroup(p) === 'active' ? 'reply' : applicationGroup(p) === 'closed' ? 'new' : 'sent';
-      text = a.last_event?.text || `Sent${a.submitted_at ? ' · ' + dayOf(a.submitted_at) : ''}`;
+      // One plain line per stage (U14); internal history entries never show here.
+      const sent = `Sent${a.submitted_at ? ' ' + dayOf(a.submitted_at) : ''}`;
+      text = state === 'new' ? `${a.label}${a.last_activity_at ? ' · ' + dayOf(a.last_activity_at) : ''}` :
+        a.sent && a.state === 'submitted' ? sent + (p.submission?.confirmed_at ? ' · confirmation received' : '') : sent + ' · ' + a.label;
+      if (a.viewed && !a.has_reply && state === 'sent') text += ' · viewed';
       if (['submitting', 'unconfirmed'].includes(a.state)) { state = 'filling'; text = a.label; }
       link = h('a', {href: previewHash(p.id)}, 'What was sent');
       if (a.has_reply) {
@@ -2174,7 +2179,14 @@
       state = ACTION_OF(p) === 'hold' ? 'filling' : 'waiting';
       text = readyToSend(p) ? 'Ready for your review' : ACTION_OF(p) === 'answer' ? 'Waiting on your answer' : 'Your agent is checking this application';
       link = h('a', {href: !readyToSend(p) && ACTION_OF(p) === 'answer' ? '#/questions' : previewHash(p.id)}, !readyToSend(p) && ACTION_OF(p) === 'answer' ? 'Answer' : 'Review');
-    } else if (['approved', 'tailored'].includes(p.status)) { state = 'filling'; text = 'Your agent is preparing this application'; }
+    } else if (['approved', 'tailored'].includes(p.status)) { state = 'filling'; text = 'Filling the application'; }
+    if (!a && p.status !== 'ready') {
+      const open = pendingQuestions().filter(q => (q.posting_id || q.applies_to?.posting_id) === p.id).length;
+      if (open) {
+        state = 'waiting'; text = `Waiting on you: ${open} ${open === 1 ? 'question' : 'questions'}`;
+        link = h('a', {href: '#/questions'}, 'Answer');
+      }
+    }
     return h('div', {class: 'posting-heading'}, h('div', {class: 'd-company'}, p.company), h('h1', {class: 'd-title'}, p.title),
       text ? h('div', {class: `posting-stage stage-${state}`}, h('span', {class: 'grow'}, text), link) : null);
   }

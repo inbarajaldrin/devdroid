@@ -874,6 +874,11 @@ button.home-row { width: 100%; text-align: left; background: none; border: 0; bo
 .actionbar { position: sticky; bottom: 90px; padding: 12px 0; border: 0; background: var(--bg); z-index: 13; }
 .actionbar .inner { display: flex; gap: 10px; padding: 0; max-width: 780px; margin: auto; }
 .actionbar .inner > .btn { flex: 1; }
+.actionbar { margin: 18px 0 0; }
+/* Full-page screens (Review, What was sent, Full description, Settings pages) keep their way back. */
+.single .back { display: inline-flex; }
+/* U15: a blue Apply with an outlined Skip. */
+.actionbar .inner > .btn:not(.primary) { background: var(--card); color: var(--fg); border: 1px solid var(--sep); }
 .section-heading, .ready-section > h2 { font-size: 18px; font-weight: 650; margin: 22px 0 12px; }
 .ready-row { display: flex; align-items: center; gap: 10px; padding: 11px 0; border-bottom: 1px solid var(--sep); }
 .ready-row a { font-size: 12px; }
