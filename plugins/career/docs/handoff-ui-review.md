@@ -35,6 +35,20 @@ Fixes from the review against the real data:
 | f018e3c | Refresh button scrolls with the page instead of floating over content |
 | 7748182 | Settings show Saved once, beside the form |
 
+## Round 1 of Aldrin's review
+
+| Commit | What |
+| --- | --- |
+| c48ce37 | Settings tab uses a gear icon |
+| ede1a17 | Home paste bar: links pasted in the app use the `app` intake channel (allowed unless turned off), in-app validation, a half-typed link survives refreshes, one notice ("Added to Jobs" or "Already in Jobs"); a review copy records the link unchecked |
+| ab65009 | Notices sit in a band over the top margin, so content never jumps |
+| a578f02 | Wide screens (920px and up): left sidebar, list and detail side by side for Jobs, Applied and Questions (company list on the left, the chosen company's card on the right), 720px reading width elsewhere, chat as a side sheet that pushes content aside |
+| 1d54a42, 99dbe25 | Questions cards and section labels follow mockup questions-v5 |
+| 22862de | `markdown()` in app.js renders agent markdown from DOM nodes only (no innerHTML, links through safeUrl) in question context, conversation turns, notes, chat, comments and the saved posting text; form answers stay literal |
+| 85ec797 | Full description unfolds in place on the posting page, with Show less |
+| 7444e06 | One focus ring around the paste bar |
+| b68f225, 9fe769c | Settings home rebuilt as mockup settings-v2 on-page controls; each control saves on its own |
+
 ## Tests
 
 These suites passed together (239 tests) using Playwright's Chromium:
