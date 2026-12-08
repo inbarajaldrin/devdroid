@@ -41,9 +41,12 @@ def script(env, relative, fallback):
 
 
 def _json_text(raw):
-    """An agent's JSON answer, also when a text-mode CLI wrapped the object in a Markdown code fence."""
+    """An agent's JSON answer, also when a text-mode CLI wrapped the object in a Markdown code fence
+    (with a note before or after it). Only the first fenced block is read."""
     text = raw.strip()
-    fence = re.fullmatch(r'```[A-Za-z]*\s*\n(.*)\n\s*```', text, re.S)
+    if text.startswith('{'):
+        return text
+    fence = re.search(r'```(?:json|JSON)?[ \t]*\n(.*?)\n[ \t]*```', text, re.S)
     return fence.group(1) if fence else text
 
 

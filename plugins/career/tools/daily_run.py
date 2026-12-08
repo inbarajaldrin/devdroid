@@ -322,25 +322,33 @@ def curate(workflow, config):
                     {'items': [{'id': 'candidate id', 'summary': 'role summary', 'company_info': 'company context'}]})
     if role['state'] == 'disabled':
         return dict(state='disabled', items=[], role=role)
-    items, seen = [], set()
+    items, seen, dropped = [], set(), []
     for result in role['results']:
         rows = result.get('items')
-        if (not isinstance(rows, list) or any(not isinstance(item, dict) or item.get('id') not in ids
-                or (not isinstance(item.get('summary'), str) or not item['summary'].strip()) or not isinstance(item.get('company_info'), (str, dict)) for item in rows)
-                or len({item['id'] for item in rows}) != len(rows)):
-            raise Refused('CURATOR_PROTOCOL', 'Curation must return unique candidate ids with summaries and company info.')
+        if not isinstance(rows, list) or any(not isinstance(item, dict) for item in rows):
+            raise Refused('CURATOR_PROTOCOL', 'Curation must return an ordered items list.')
         for item in rows:
-            if item['id'] not in seen:
-                items.append(item)
-                seen.add(item['id'])
+            pid = item.get('id')
+            if pid not in ids:
+                # An id the agent made up or mistyped never reaches Today; the rest of its order stands.
+                dropped.append(dict(id=str(pid), reason='not a supplied candidate'))
+                continue
+            if pid in seen:
+                continue
+            summary = item.get('summary') if isinstance(item.get('summary'), str) and item['summary'].strip() else None
+            info = item.get('company_info') if isinstance(item.get('company_info'), (str, dict)) and item['company_info'] else None
+            items.append(dict(id=pid, summary=summary, company_info=info, by='agent'))
+            seen.add(pid)
+    # Candidates the agent kept at the filter stage but did not place follow in code rank order.
+    items += [dict(id=pid, summary=None, company_info=None, by='code') for pid in ids if pid not in seen]
     # Workers may have applied or the source may have closed during the role call.
     eligible, _ = eligible_postings(workflow, today=_today(config))
     changed = [dict(id=item['id'], reason='candidate changed during curation') for item in items if item['id'] not in eligible]
     items = [item for item in items if item['id'] in eligible]
     if config['target'] is not None:
         items = items[:config['target']]
-    result = dict(at=config['_instant'], target=config['target'], role=role, excluded=changed,
-                  counts=dict(candidates.get('counts') or {}, curated=len(items)),
+    result = dict(at=config['_instant'], target=config['target'], role=role, excluded=changed + dropped,
+                  counts=dict(candidates.get('counts') or {}, curated=sum(item['by'] == 'agent' for item in items)),
                   items=[dict(item, rank=rank) for rank, item in enumerate(items, 1)])
     # Today uses the same ordered batch as the web, phone and tap entrances.
     from batch import change
@@ -352,14 +360,21 @@ def curate(workflow, config):
                 if record.get('status') not in ('new','enriched'):
                     result['excluded'].append(dict(id=item['id'],reason='candidate changed before publication'))
                     continue
-                record['summary_ai']={**(record.get('summary_ai') or {}),'text':item['summary'],'at':config['_instant']}
-                record['company_info']=item['company_info']
-                workflow.save(record)
+                # A stored summary or company note stays unless the agent wrote a new one.
+                if item['summary']:
+                    record['summary_ai']={**(record.get('summary_ai') or {}),'text':item['summary'],'at':config['_instant']}
+                if item['company_info']:
+                    record['company_info']=item['company_info']
+                if item['summary'] or item['company_info']:
+                    workflow.save(record)
+                stored=(record.get('summary_ai') or {}).get('text') if isinstance(record.get('summary_ai'),dict) else None
+                from curation import person_pick
+                item['why']=' '.join(str(item['summary'] or stored or person_pick(record) or 'Picked by the daily run').split())[:600]
                 published.append(item)
         result['items']=[dict(item,rank=rank)for rank,item in enumerate(published,1)]
         result['counts']['batch']=len(published)
         change(workflow,'set' if published else 'clear',
-               items=[dict(id=item['id'],why=item['summary'])for item in published], note='Daily curated roles')
+               items=[dict(id=item['id'],why=item['why'])for item in published], note='Daily curated roles')
         write_json(workflow.root / 'data/today.json', result)
     return result
 
