@@ -14,7 +14,8 @@ scrolling stops. Reading a reply acknowledges the server's shared read cursor.
 - **Home** shows the saved run summary, matched mail observations, decisions
   waiting on you, today's sent count and the saved daily target, then totals.
   An unconfirmed send does not count as sent. Pasting a link uses the existing
-  forwarded-job intake.
+  forwarded-job intake. Viewed notices remain in Latest and Waiting; they do not
+  count as replies in Stats.
 - **Jobs** starts as a list. Tick jobs for Apply to N, or open a posting and apply
   to that one. On wide screens the posting opens beside the list. The posting
   shows Role, Location, Start and Pay, its source link, saved Full description,
@@ -27,7 +28,9 @@ scrolling stops. Reading a reply acknowledges the server's shared read cursor.
   and notes stay local until that company's Send. An untouched proposed answer
   counts as accepted on Send. A note without an answer asks the agent a question
   and holds the application. Failed items retain their drafts; successful items
-  leave the local draft set.
+  leave the local draft set. A saved answer that could not be applied stays in
+  its company with the error and can be edited or sent again, including after
+  reopening the app.
   Reviewer flags use the same company's marked Send: approving carries the
   exact displayed field receipt, editing uses the existing field edit entrance,
   and a note becomes a field-specific message. Blocked or changed fields still
@@ -41,7 +44,11 @@ scrolling stops. Reading a reply acknowledges the server's shared read cursor.
   without editing or submission controls.
 - **You** holds phone pairing, Applying and Schedule, then Personal info,
   Agents, Job preferences and Sign-ins. Personal and preference edits compare
-  the displayed revision before saving. Agents uses the existing role settings
+  the displayed revision before saving, including setup's current learning
+  state. Review mode and the learning window update that existing state without
+  discarding observations. Saved feedback stays beside the form until an edit
+  or a newer revision; an older refresh cannot replace the saved response.
+  Agents uses the existing role settings
   and prompt controls. Sign-ins lists the configured jobs login's registered
   sites and fill permission metadata; it does not claim that a site is signed
   in. Sign in opens that registered site's existing sign-in window. It never

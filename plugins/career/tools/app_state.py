@@ -9,6 +9,7 @@ import json
 from datetime import date, datetime
 
 import yaml
+import onboarding
 
 from runtime import Refused, locked, read_json, write_json, write_text
 
@@ -18,8 +19,8 @@ KEYS = ('review_mode', 'daily_target', 'learning_window', 'workers', 'daily_run'
         'notification_preferences', 'notifications')
 
 
-def _revision(settings, profile):
-    return hashlib.sha256(json.dumps([settings, profile], sort_keys=True, default=str).encode()).hexdigest()
+def _revision(settings, profile, setup):
+    return hashlib.sha256(json.dumps([settings, profile, setup], sort_keys=True, default=str).encode()).hexdigest()
 
 
 def _profile(root):
@@ -52,7 +53,9 @@ def _preserve_dates(original, edited):
 def snapshot(root):
     settings = read_json(root / 'settings.json', {})
     profile = _profile(root)
-    out = dict(revision=_revision(settings, profile),
+    _, setup_path = onboarding._path(root)
+    setup = onboarding._load(setup_path)
+    out = dict(revision=_revision(settings, profile, setup),
                settings={key: deepcopy(settings[key]) for key in KEYS if key in settings}, profile=_display_profile(profile))
     # An installation receipt is distinct from this browser having a pairing token.
     phone = read_json(root / '.private/phone/deploy-state.json', {})
@@ -76,7 +79,9 @@ def save(root, body):
     with locked(root, blocking=False):
         settings = read_json(root / 'settings.json', {})
         profile = _profile(root)
-        if body['revision'] != _revision(settings, profile):
+        _, setup_path = onboarding._path(root)
+        setup = onboarding._load(setup_path)
+        if body['revision'] != _revision(settings, profile, setup):
             raise Refused('APP_SETTINGS_CHANGED', 'Your info changed on another device. Reload before saving.')
         values = deepcopy(body['values'])
         section = body['section']
@@ -115,10 +120,24 @@ def save(root, body):
             if 'summary_on_whatsapp' in values:
                 settings['notification_preferences'] = {**settings.get('notification_preferences', {}),
                     'daily_summary_whatsapp': values.pop('summary_on_whatsapp')}
+            preferences = {key: values[key] for key in ('review_mode', 'learning_window') if key in values}
+            if preferences:
+                onboarding._review_preferences(setup, preferences, requested_by_user=True)
             settings.update(values)
             if 'daily_target' in values:
                 settings['daily_run'] = {**settings.get('daily_run', {}), 'target': values['daily_target']}
-            write_json(root / 'settings.json', settings)
+            settings_path = root / 'settings.json'
+            before = settings_path.read_text() if settings_path.exists() else None
+            write_json(settings_path, settings)
+            if preferences:
+                try:
+                    onboarding._save(setup_path, setup)
+                except Exception:
+                    if before is None:
+                        settings_path.unlink(missing_ok=True)
+                    else:
+                        write_text(settings_path, before)
+                    raise
     return snapshot(root)
 
 

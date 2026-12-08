@@ -380,15 +380,28 @@ def set_review_mode(home, mode, *, requested_by_user, expected_revision=None):
     This never creates a current submission request or an application approval.
     The adapter must establish that requested_by_user reflects the user's choice.
     """
-    if requested_by_user is not True or mode not in ('one_tap', 'two_tap'):
-        raise Refused('ONBOARDING_REVIEW_MODE', 'Changing review mode needs the user’s explicit request.')
     root, path = _path(home)
     with locked(root):
         state = _load(path)
         _revision(state, expected_revision)
-        state['review_mode'] = mode
-        state['review_mode_requested'] = True
+        _review_preferences(state, {'review_mode': mode}, requested_by_user=requested_by_user)
         return _save(path, state)
+
+
+def _review_preferences(state, values, *, requested_by_user):
+    """Update the existing learning state while the caller holds the workspace lock."""
+    for key, value in values.items():
+        if key == 'review_mode':
+            if requested_by_user is not True or value not in ('one_tap', 'two_tap'):
+                raise Refused('ONBOARDING_REVIEW_MODE', 'Changing review mode needs the user’s explicit request.')
+        elif key == 'learning_window':
+            if requested_by_user is not True or type(value) is not int or value < 1:
+                raise Refused('ONBOARDING_LEARNING', 'Choose a positive learning window explicitly.')
+        else:
+            raise Refused('ONBOARDING_REVIEW_MODE', 'Choose review mode or the learning window.')
+    for key, value in values.items():
+        state[key] = value
+        state[key + '_requested'] = True
 
 
 def deliver_learning_offer(workflow):
@@ -426,14 +439,11 @@ def deliver_learning_offer(workflow):
 
 def set_learning_window(home, window, *, requested_by_user, expected_revision=None):
     """Adjust the learning recommendation after setup without discarding observations."""
-    if requested_by_user is not True or type(window) is not int or window < 1:
-        raise Refused('ONBOARDING_LEARNING', 'Choose a positive learning window explicitly.')
     root, path = _path(home)
     with locked(root):
         state = _load(path)
         _revision(state, expected_revision)
-        state['learning_window'] = window
-        state['learning_window_requested'] = True
+        _review_preferences(state, {'learning_window': window}, requested_by_user=requested_by_user)
         return _save(path, state)
 
 

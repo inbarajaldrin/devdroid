@@ -31,6 +31,54 @@ def test_saved_target_and_mode_preserve_stages_and_never_issue_requests(system, 
     assert not system.browser.clicks and not system.agents.messages
 
 
+def test_saved_learning_controls_change_the_existing_learning_offer(system, api):
+    import onboarding
+    for index in range(2):
+        onboarding.record_learning(system.root, str(index), needed_new_answers=False, reviewer_flagged=False)
+    before = read_json(system.root / '.private/onboarding.json')
+    shown = api('GET', '/app-state')[1]
+    status, saved = api('POST', '/app-state', dict(revision=shown['revision'], section='applying',
+        values=dict(review_mode='two_tap', learning_window=2)))
+    assert status == 200 and saved['settings']['learning_window'] == 2
+    plan = onboarding.plan(system.root)
+    assert plan['learning_window'] == 2 and plan['offer_one_tap'] is True
+    after = read_json(system.root / '.private/onboarding.json')
+    assert after['learning'] == before['learning'] and after['answers'] == before['answers']
+    assert after['review_mode_requested'] and after['learning_window_requested']
+    status, saved = api('POST', '/app-state', dict(revision=saved['revision'], section='applying',
+        values=dict(review_mode='one_tap')))
+    assert status == 200 and onboarding.plan(system.root)['review_mode'] == 'one_tap'
+    assert not onboarding.plan(system.root)['offer_one_tap']
+    assert not system.browser.clicks and not system.agents.messages
+    assert not (system.root / '.private/current-requests').exists()
+
+
+def test_newer_setup_preferences_refuse_a_stale_screen_save(system, api):
+    import onboarding
+    shown = api('GET', '/app-state')[1]
+    onboarding.set_learning_window(system.root, 3, requested_by_user=True)
+    before = (system.root / 'settings.json').read_bytes()
+    status, held = api('POST', '/app-state', dict(revision=shown['revision'], section='applying',
+        values=dict(learning_window=4, daily_target=12)))
+    assert status == 409 and held['code'] == 'APP_SETTINGS_CHANGED'
+    assert (system.root / 'settings.json').read_bytes() == before
+    assert onboarding.plan(system.root)['learning_window'] == 3
+
+
+def test_learning_state_write_failure_does_not_leave_a_saved_settings_mirror(system, monkeypatch):
+    import onboarding
+    shown = app_state.snapshot(system.root)
+    settings = (system.root / 'settings.json').read_bytes()
+    def failed_write(*args):
+        raise OSError('Synthetic local write failure')
+    monkeypatch.setattr(onboarding, 'write_json', failed_write)
+    with pytest.raises(OSError, match='Synthetic local write failure'):
+        app_state.save(system.root, dict(revision=shown['revision'], section='applying',
+            values=dict(review_mode='one_tap', learning_window=2)))
+    assert (system.root / 'settings.json').read_bytes() == settings
+    assert not (system.root / '.private/onboarding.json').exists()
+
+
 def test_stale_personal_edit_keeps_newer_facts(system, api):
     shown = api('GET', '/app-state')[1]
     profile = system.root / 'profile.yml'

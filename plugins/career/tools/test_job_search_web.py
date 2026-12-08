@@ -18,6 +18,14 @@ from test_workflow import seed, system
 
 
 def test_base_screens_and_company_send_use_actual_api(system, tmp_path, monkeypatch):
+    _screen_case(system, tmp_path, monkeypatch)
+
+
+def test_failed_answers_and_settings_reply_order_keep_person_choices(system, tmp_path, monkeypatch):
+    _screen_case(system, tmp_path, monkeypatch, regressions=True)
+
+
+def _screen_case(system, tmp_path, monkeypatch, *, regressions=False):
     chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
     if not Path(chrome).is_file():
         chrome = shutil.which('google-chrome') or shutil.which('chromium')
@@ -41,7 +49,7 @@ def test_base_screens_and_company_send_use_actual_api(system, tmp_path, monkeypa
                 history=[{'at': '2026-12-01T12:00:00+00:00', 'text': 'Synthetic submitted application'}])
     system.save(sent)
     import app_state
-    from runtime import Refused
+    from runtime import Refused, now
     original_signins = app_state.signins
     def signin_list(argv):
         if argv[-1] != 'list':
@@ -51,7 +59,7 @@ def test_base_screens_and_company_send_use_actual_api(system, tmp_path, monkeypa
     monkeypatch.setattr(app_state, 'signins', lambda root: original_signins(root, runner=signin_list))
     monkeypatch.setattr('integrations.script', lambda *args: '/fixture/sign-in.mjs')
     write_json(system.root / '.private/mail.json', dict(cursor=None, seen=[], events=[dict(outcome='matched',
-        candidates=['sent-role'], category='viewed', subject='Application viewed', at='2026-12-02T12:00:00+00:00')]))
+        candidates=['sent-role'], category='viewed', subject='Application viewed', at=now())]))
     paths = system.question_paths()
     ids = {}
     for name, kind, context in [('choice', 'choice', None), ('draft', 'confirm', 'A useful agent-written draft.'), ('note', 'text', None), ('unmarked', 'yesno', None)]:
@@ -59,6 +67,15 @@ def test_base_screens_and_company_send_use_actual_api(system, tmp_path, monkeypa
             kind=kind, options=['Remote', 'On site'] if kind == 'choice' else None, context=context,
             posting_id='job-two' if name == 'note' else 'job-one', applies_to={'note': True})
         ids[name] = q['id']
+    failed = []
+    if regressions:
+        original_effect = questions._effect
+        def fail_first(paths, question):
+            if question['id'] == ids['unmarked'] and not failed:
+                failed.append(question['id'])
+                raise questions.AskError('The saved answer could not be applied. Try Send again.')
+            return original_effect(paths, question)
+        monkeypatch.setattr(questions, '_effect', fail_first)
     store = serve.Store(system.root / 'data/postings', system.root / 'data/applications'); store._workflow = system
     deliveries = []
     class Handler(serve.Handler):
@@ -88,11 +105,19 @@ def test_base_screens_and_company_send_use_actual_api(system, tmp_path, monkeypa
                     if port.isdigit(): break
                 except (OSError, IndexError): pass
                 time.sleep(.025)
-            result = subprocess.run(['node', str(Path(__file__).parent / 'testing/job_search_web.mjs'),
+            driver = 'job_search_regressions.mjs' if regressions else 'job_search_web.mjs'
+            result = subprocess.run(['node', str(Path(__file__).parent / 'testing' / driver),
                 'http://127.0.0.1:' + port, f'http://127.0.0.1:{server.server_port}', json.dumps(ids), str(proof)],
                 text=True, capture_output=True, timeout=120)
             (proof / 'ui-driver.log').write_text(result.stdout + result.stderr)
             assert result.returncode == 0, result.stdout + result.stderr
+            if regressions:
+                retried = questions.read_q(paths, ids['unmarked'])
+                assert failed == [ids['unmarked']] and retried['answer'] == 'Yes' and retried['applied']
+                assert not retried.get('apply_error')
+                assert read_json(system.root / 'settings.json')['daily_target'] == 17
+                assert system.browser.clicks == [] and not deliveries
+                return
             assert questions.read_q(paths, ids['choice'])['answer'] == 'Remote'
             assert questions.read_q(paths, ids['draft'])['answer'] == 'Confirmed'
             note = questions.read_q(paths, ids['note'])

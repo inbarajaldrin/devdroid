@@ -6,7 +6,7 @@ const ui = await connect(endpoint), {command, evaluate: read, wait, click, route
 const text = () => read('document.querySelector("#main").innerText');
 const set = (selector, value) => read(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.value=${JSON.stringify(value)};e.dispatchEvent(new Event('input',{bubbles:true}));return true})()`);
 const captured = [];
-const shot = async name => { await screenshot(proof + '/' + name + '.png'); await writeFile(proof + '/' + name + '.txt', await text()); captured.push(name); };
+const shot = async name => { await wait('document.querySelector("#toasts").children.length===0'); await screenshot(proof + '/' + name + '.png'); await writeFile(proof + '/' + name + '.txt', await text()); captured.push(name); };
 const bubbleClearOf = selector => `(()=>{const a=document.querySelector('#chat-fab').getBoundingClientRect(),b=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return a.right<=b.left||a.left>=b.right||a.bottom<=b.top||a.top>=b.bottom})()`;
 try {
   await command('Emulation.setDeviceMetricsOverride', {width: 390, height: 844, deviceScaleFactor: 1, mobile: true});
@@ -64,7 +64,7 @@ try {
   await route('#/you'); await wait(`!!document.querySelector('input[aria-label="Daily target"]')`);
   await set('input[aria-label="Daily target"]', '16');
   await click('form.settings-card button[type=submit]');
-  await wait(`document.querySelector('input[aria-label="Daily target"]')?.value==="16" && document.querySelector('#toasts').innerText.includes('Saved')`);
+  await wait(`document.querySelector('input[aria-label="Daily target"]')?.value==="16" && document.querySelector('form.settings-card [role=status]')?.textContent==='Saved'`);
   await shot('you-mobile');
   await route('#/you/personal'); await wait(`!!document.querySelector('input[aria-label="contact.email"]')`); await shot('personal-mobile');
   await route('#/you/agents'); await wait('document.querySelectorAll("form[data-role]").length===6'); await shot('agents-mobile');

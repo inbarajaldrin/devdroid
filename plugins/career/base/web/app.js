@@ -36,6 +36,7 @@
     showCleared: false,           // Today: cleared batch rows listed under their toggle
     appliedFilter: 'waiting',
     jobFilter: 'new', selectedJobs: new Set(), context: null, contextError: null,
+    contextVersion: 0, savedPreference: null,
     previewDocs: new Map(),       // posting id -> {data|null, error|null}: GET /postings/<id>/preview
     previewBack: null,            // where the preview's Back goes (the page it was opened from)      // Applied: 'active' (submitted, under review, interview, offer) | 'closed'
     drafts: new Map(),            // question id -> {draft, comment, choice, editing, changing, expanded, ctxOpen (folded by the user)}
@@ -478,11 +479,14 @@
     if (!S.token || S.authRefused || S.blockedUntil > Date.now()) return;
     if (S.loading) { S.refreshAgain = true; return; }
     S.loading = true;
+    const contextVersion = S.contextVersion;
     if (!opts.quiet) spin(true);
     try { S.dataStamp = (await api('/stamp')).stamp; } catch { S.dataStamp = null; }   // read first: a later change is caught
     const [p, q, b, screens, today, context] = await Promise.allSettled([api('/postings'), api('/questions'), api('/batch'), api('/screens?client=' + BY), api('/today'), api('/app-state')]);
-    S.context = context.status === 'fulfilled' ? context.value : null;
-    S.contextError = context.status === 'rejected' ? context.reason.message : null;
+    if (contextVersion === S.contextVersion) {
+      S.context = context.status === 'fulfilled' ? context.value : null;
+      S.contextError = context.status === 'rejected' ? context.reason.message : null;
+    }
     S.today = today.status === 'fulfilled' && Array.isArray(today.value?.items) ? today.value : null;
     if (screens.status === 'fulfilled') { S.screens = screens.value; renderModTabs(); }
     if (p.status === 'fulfilled') { setPostings(p.value); S.loaded.postings = true; S.errors.postings = null; }
@@ -1300,10 +1304,11 @@
         'aria-valuemax': target || Math.max(1, today), 'aria-valuenow': Math.min(today, target || today)}, meterFill(target ? Math.min(100, today / target * 100) : 0)),
       h('p', {class: 'small muted'}, `${today}${target ? ' of ' + target : ' sent · target not set'} · ${streak}-day streak`));
     const week = Date.now() - 7 * 86400000;
+    const replies = events.filter(({e}) => e.category !== 'viewed' && Date.parse(e.at) >= week).length;
     const stats = h('section', {class: 'home-card'}, h('h2', null, 'Stats'), h('div', {class: 'stats-grid'},
       [[submitted.length, 'sent'], ...['waiting', 'active', 'closed'].map(kind => [all.filter(p => applicationGroup(p) === kind).length, kind])]
         .map(([n, label]) => h('a', {href: '#/applied', class: 'stat'}, h('b', {class: 'num'}, n), h('span', null, label)))),
-      h('p', {class: 'small muted'}, `This week: ${submitted.filter(p => Date.parse(p.application.submitted_at) >= week).length} sent · ${events.filter(({e}) => Date.parse(e.at) >= week).length} replies`));
+      h('p', {class: 'small muted'}, `This week: ${submitted.filter(p => Date.parse(p.application.submitted_at) >= week).length} sent · ${replies} ${replies === 1 ? 'reply' : 'replies'}`));
     pane.replaceChildren(heading, paste, message, latest, needs, progress, stats,
       ...(S.contextError ? [h('p', {class: 'warn-line'}, S.contextError)] : []));
   }
@@ -2800,7 +2805,7 @@
     return p?.company || (q.topic === 'site' ? 'Sign-ins' : 'Your search');
   }
   function pendingQuestions() {
-    const rows = visibleQuestions().filter(q => q.status === 'open' && !submitTarget(q));
+    const rows = visibleQuestions().filter(q => (q.status === 'open' || q.status === 'answered' && q.apply_error && !q.applied) && !submitTarget(q));
     for (const p of S.postings) {
       for (const field of p.review_summary?.flagged_fields || []) {
         if (rows.some(q => (q.posting_id || q.applies_to?.posting_id) === p.id &&
@@ -2822,6 +2827,7 @@
     return lines.join('\n').trim();
   }
   function proposedAnswer(q) {
+    if (q.apply_error && q.status === 'answered') return q.kind === 'confirm' && q.answer === 'Confirmed' ? str(q.context) : str(q.answer);
     if (q.status !== 'open') return null;
     return q.kind === 'confirm' && !q.applies_to?.human_step ? str(q.context) : str(q.proposed_answer || q.draft_answer);
   }
@@ -2854,6 +2860,7 @@
       const item = h('section', {class: 'question-item', 'data-question-item': q.id, 'data-review-field': q.review_field?.name});
       const label = h('div', {class: 'question-label'}, h('span', null, q.question || q.title));
       item.append(label);
+      if (q.apply_error) item.append(h('p', {class: 'small warn-line', role: 'alert'}, `Not applied yet: ${q.apply_error}`));
       if (q.review_field) {
         item.append(...q.review_field.flags.map(flag => h('p', {class: 'small flag-note'}, flag.text || flag.message)),
           h('button', {type: 'button', class: 'btn small', 'aria-pressed': String(!!d.approve), onclick: event => {
@@ -2931,7 +2938,7 @@
           } else {
             const saved = await api(`/questions/${encodeURIComponent(q.id)}/answer`, {method: 'POST', body: {by: BY, ...(answer ? {answer} : {note_only: true}), ...(note ? {note} : {})}});
             upsertQuestion(saved);
-            if (saved.apply_error) errors.push(`${q.title}: ${saved.apply_error}`);
+            if (saved.apply_error) throw new Error(saved.apply_error);
           }
           S.drafts.delete(q.id);
         } catch (error) { errors.push(`${q.title}: ${error.message}`); }
@@ -3006,7 +3013,17 @@
   }
 
   function draftOf(id) {
-    if (!S.drafts.has(id)) S.drafts.set(id, { draft: '', comment: '', choice: null, editing: false, changing: false, expanded: false, ctxOpen: {} });
+    if (!S.drafts.has(id)) {
+      const d = { draft: '', comment: '', choice: null, editing: false, changing: false, expanded: false, ctxOpen: {} };
+      const q = S.qById.get(id);
+      if (q?.status === 'answered' && q.apply_error && q.answer != null) {
+        d.comment = q.note || '';
+        if (['choice', 'yesno'].includes(q.kind)) d.choice = q.answer;
+        else if (q.kind === 'multiselect') d.selections = q.answer.split('; ').filter(Boolean);
+        else d.answered = q.answer;
+      }
+      S.drafts.set(id, d);
+    }
     return S.drafts.get(id);
   }
 
@@ -3309,8 +3326,12 @@
   }
   async function savePreferences(section, values, button, message, revision) {
     button.disabled = true;
+    S.contextVersion += 1;
     try {
       S.context = await api('/app-state', {method: 'POST', body: {section, values, revision}});
+      S.contextVersion += 1;
+      S.contextError = null;
+      S.savedPreference = {section, revision: S.context.revision};
       message.textContent = 'Saved'; message.className = 'small ok-line';
       toast('Saved');
       return true;
@@ -3320,9 +3341,9 @@
   }
   function settingForm(section, title, values, fields) {
     const revision = S.context.revision;
-    const message = h('p', {class: 'small', role: 'status'});
+    const message = preferenceMessage(section);
     const button = h('button', {type: 'submit', class: 'btn primary'}, 'Save');
-    const form = h('form', {class: 'settings-card stack', onsubmit: async event => {
+    const form = h('form', {class: 'settings-card stack', 'data-settings-section': section, onsubmit: async event => {
       event.preventDefault();
       try {
         const chosen = Object.fromEntries(fields.map(field => [field.key, field.read()]));
@@ -3330,6 +3351,17 @@
       } catch (error) { message.textContent = error.message; }
     }}, h('h2', null, title), ...fields.map(field => field.node), h('div', {class: 'btn-row'}, button, message));
     return form;
+  }
+  function preferenceMessage(section) {
+    const saved = S.savedPreference?.section === section && S.savedPreference.revision === S.context?.revision;
+    return h('p', {class: saved ? 'small ok-line' : 'small', role: 'status'}, saved ? 'Saved' : '');
+  }
+  function dirtyPreferences(form) {
+    if (!form) return;
+    form.setAttribute('data-dirty', 'true');
+    if (S.savedPreference?.section === form.dataset.settingsSection) S.savedPreference = null;
+    const message = form.querySelector('[role=status]');
+    if (message?.textContent === 'Saved') { message.textContent = ''; message.className = 'small'; }
   }
   function scalarSetting(key, label, value, {options, type = 'number', nullable = false} = {}) {
     const input = options ? h('select', {'aria-label': label}, options.map(([id, name]) => h('option', {value: id}, name))) :
@@ -3380,8 +3412,8 @@
     if (page === 'agents') { const box = h('div', {class: 'stack'}); shell.append(box); renderRoleSettings(box); return; }
     if (page === 'personal') {
       const profile = structuredClone(S.context.profile), revision = S.context.revision;
-      const message = h('p', {class: 'small', role: 'status'}), save = h('button', {type: 'submit', class: 'btn primary'}, 'Save personal info');
-      const form = h('form', {class: 'settings-card stack', onsubmit: async event => {
+      const message = preferenceMessage('personal'), save = h('button', {type: 'submit', class: 'btn primary'}, 'Save personal info');
+      const form = h('form', {class: 'settings-card stack', 'data-settings-section': 'personal', onsubmit: async event => {
         event.preventDefault(); if (await savePreferences('personal', {profile}, save, message, revision)) render({data: true});
       }}, objectFields(profile, () => { message.textContent = ''; }), h('div', {class: 'btn-row'}, save, message));
       const key = h('input', {placeholder: 'New fact', 'aria-label': 'New fact name'});
@@ -3390,6 +3422,7 @@
         h('button', {type: 'button', class: 'btn small', onclick: () => {
           if (!/^[a-z][a-z0-9_]*$/.test(key.value) || Object.hasOwn(profile, key.value)) { message.textContent = 'Use a new name made of lowercase letters and underscores.'; return; }
           const fact = key.value; profile[fact] = val.value;
+          dirtyPreferences(form);
           const edit = h('input', {value: val.value, 'aria-label': fact}); edit.addEventListener('input', () => { profile[fact] = edit.value; });
           form.prepend(h('label', {class: 'settings-field'}, friendly(fact), edit));
           key.value = ''; val.value = ''; message.textContent = 'Added to this draft. Save personal info to keep it.';
@@ -4256,7 +4289,7 @@
     $('#btn-refresh').addEventListener('click', () => refreshAll({ announce: true }));
     $('#btn-keys').addEventListener('click', showKeys);
     for (const event of ['input', 'change']) document.addEventListener(event, e => {
-      e.target.closest?.('form.settings-card')?.setAttribute('data-dirty', 'true');
+      dirtyPreferences(e.target.closest?.('form.settings-card'));
     });
     chatBuild();
     chatSchedule();
