@@ -602,6 +602,16 @@
     S.qById.set(q.id, q);
   }
 
+  let todayLoading = null;
+  function refreshToday() {
+    if (todayLoading) return todayLoading;
+    todayLoading = api('/today').then(value => { S.today = Array.isArray(value?.items) ? value : null; },
+      () => { S.today = null; }).finally(() => {
+      todayLoading = null;
+      if (editing()) S.repaint = true; else render({data: true});
+    });
+    return todayLoading;
+  }
   async function refreshAll(opts = {}) {
     if (!S.token || S.authRefused || S.blockedUntil > Date.now()) return;
     if (S.loading) { S.refreshAgain = true; return; }
@@ -609,12 +619,13 @@
     const contextVersion = S.contextVersion;
     if (!opts.quiet) spin(true);
     try { S.dataStamp = (await api('/stamp')).stamp; } catch { S.dataStamp = null; }   // read first: a later change is caught
-    const [p, q, b, screens, today, context] = await Promise.allSettled([api('/postings'), api('/questions'), api('/batch'), api('/screens?client=' + BY), api('/today'), api('/app-state')]);
+    // The day's previews (/today) can take seconds for a full batch, so they load after the screens draw.
+    const [p, q, b, screens, context] = await Promise.allSettled([api('/postings'), api('/questions'), api('/batch'), api('/screens?client=' + BY), api('/app-state')]);
+    refreshToday();
     if (contextVersion === S.contextVersion) {
       S.context = context.status === 'fulfilled' ? context.value : null;
       S.contextError = context.status === 'rejected' ? context.reason.message : null;
     }
-    S.today = today.status === 'fulfilled' && Array.isArray(today.value?.items) ? today.value : null;
     if (screens.status === 'fulfilled') { S.screens = screens.value; renderModTabs(); }
     if (p.status === 'fulfilled') { setPostings(p.value); S.loaded.postings = true; S.errors.postings = null; }
     else S.errors.postings = p.reason.message;
