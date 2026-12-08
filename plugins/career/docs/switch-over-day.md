@@ -567,7 +567,8 @@ Results table for the day's notes:
 ## 5. The final switch
 
 Only after section 7's live-check conditions are met and Aldrin says go. Until this
-step the harness keeps every definition and its data.
+step the harness keeps every definition and its data. Stop the proving server
+(Ctrl-C in its tab) and set the old trial home aside (1.4) first.
 
 ### 5.1 Preview with the reviewed operations
 
