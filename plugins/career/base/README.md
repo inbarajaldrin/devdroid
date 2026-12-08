@@ -130,8 +130,10 @@ issues an `apply` request instead. What authorizes each submit:
 - One tap: the tap's `apply` request names the applications before they are filled.
   For each one, after its fill the engine (`work_requests._perform`) submits only if
   no question is open for it, the reviewer raised no warning or block, no answer is
-  still pending the person's decision, no personal step (password, code, CAPTCHA,
-  sign-in) is open and no comment waits in chat. It then fixes the request entry,
+  still pending the person's decision, the agent ticked no consent box on its own,
+  no personal step (password, code, CAPTCHA, sign-in) is open and no comment waits
+  in chat. If a proposed plan was shown at the tap, its consent terms and material
+  must also still match. It then fixes the request entry,
   once, to that exact filled and reviewed form (`CurrentRequests.bind`); from there it
   is checked like a `submit` request. Anything held stays filled and waits in
   Questions or under Ready to send.

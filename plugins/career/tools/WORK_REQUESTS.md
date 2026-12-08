@@ -26,7 +26,9 @@ external browser, agent and notification adapters into the real Workflow.
   was filled. Fill. Then hold, leaving the application filled for the person, if
   a question for it is open or needs reading (it waits in Questions), the reviewer
   raised a warning or block (when `review_policy.reviewer_flags` is true, the
-  default), any review box is still pending or has an unapplied edit, or
+  default), any review box is still pending or has an unapplied edit, the agent
+  ticked a checkbox on its own judgment (a consent the person never gave), a
+  proposed plan shown at the tap has different consent terms or older material, or
   `daily.holds` names anything (personal steps such as passwords, codes, CAPTCHAs
   or sign-in, a chat comment, workflow notices). The tap approves no answer for
   the person. Otherwise `CurrentRequests.bind` fixes the request entry, once, to
