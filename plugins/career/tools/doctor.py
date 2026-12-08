@@ -145,7 +145,7 @@ def inspect(root=HOME, *, offline=False, run=None):
     except (Refused,ImportError) as error:
         check('roles',False,str(error))
     for name in ("resume", "resume_pdf"):
-        ok = bool(settings.get(name)) and Path(settings[name]).expanduser().is_file()
+        ok = bool(settings.get(name)) and (root / Path(settings[name]).expanduser()).is_file()
         if name == "resume_pdf" and settings.get("resume_mode") == "tailored per application":
             ok = True
         check(name, ok, "Save a readable local file path; tailored mode selects a PDF per application")

@@ -452,11 +452,18 @@ class Workflow:
             raise Refused("SETUP_REQUIRED", "Read the resume and save the profile agreed in chat or Questions.")
         return yaml.safe_load(self.reader.text(path) if self.reader is not None else path.read_text()) or {}
 
+    def home_path(self, value):
+        """A settings path; a relative one (as the importer writes) is inside this workspace."""
+        path = Path(value or "").expanduser()
+        if not value or path.is_absolute():
+            return path
+        return self.root / ('data/' + str(value) if str(value).startswith('applications/') else path)
+
     def material(self, rec, *, resume_source=None):
         profile = self.profile()
         if resume_source is not None and not isinstance(resume_source,(str,Path)):
             raise Refused('RESUME_TEXT_REQUIRED','Choose an explicit UTF-8 resume material file.')
-        resume = Path(resume_source if resume_source is not None else (self.settings.get("resume") or "")).expanduser()
+        resume = self.home_path(resume_source if resume_source is not None else self.settings.get("resume"))
         if not resume.is_file():
             raise Refused("RESUME_REQUIRED", "Set the person's resume material path in settings.json.")
         # Setup accepts agent-extracted UTF-8 resume material. Uploaded PDFs are separate profile facts.
@@ -934,12 +941,12 @@ class Workflow:
         return rec.get("country") or (rec.get("posting") or {}).get("country")
 
     def material_digest(self, rec=None, *, include_rules=True):
-        path = Path((self.settings.get("resume") or "")).expanduser()
+        path = self.home_path(self.settings.get("resume"))
         if not path.is_file():
             raise Refused("RESUME_REQUIRED", "Resume material is unavailable.")
         mode = self.settings.get("resume_mode")
         selected = ((rec or {}).get("materials") or {}).get("resume_pdf") or self.settings.get("resume_pdf")
-        pdf = Path(selected).expanduser().resolve() if selected else None
+        pdf = self.home_path(selected).resolve() if selected else None
         fingerprint = {"mode":mode, "path":str(pdf) if pdf else None,
                        "sha256":hashlib.sha256(pdf.read_bytes()).hexdigest() if pdf and pdf.is_file() else None}
         from application_materials import _source,_target,_source_alias,semantic_choices
