@@ -69,11 +69,15 @@ def snapshot(root):
     from review_workspace import marker
     out['review_copy'] = marker(root)
     out['run'] = read_json(root / 'data/daily-summary.json', {})
+    # The same deadlines the watcher waits for: the run's next time, and mail's.
     out['next_run'] = None
+    from schedule import local_zone
+    out['schedule'] = dict(timezone=local_zone(), daily=None, mail=None)
     try:
-        from schedule import next_wake
-        wake = next_wake(root)
-        out['next_run'] = wake.isoformat() if wake else None
+        from schedule import deadlines
+        found = deadlines(root)
+        out['schedule'].update({name: found[name].isoformat() for name in ('daily', 'mail') if name in found})
+        out['next_run'] = out['schedule']['daily']
     except (Refused, ValueError, TypeError, OSError) as error:
         out['schedule_error'] = str(error)
     return out
@@ -143,6 +147,10 @@ def save(root, body):
             settings_path = root / 'settings.json'
             before = settings_path.read_text() if settings_path.exists() else None
             write_json(settings_path, settings)
+            if section == 'schedule':
+                # A saved time counts from now: an earlier time today is not a missed run.
+                from schedule import note_choices
+                note_choices(root)
             if preferences:
                 try:
                     onboarding._save(setup_path, setup)

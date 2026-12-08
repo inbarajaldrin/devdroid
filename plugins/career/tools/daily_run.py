@@ -252,14 +252,21 @@ def intake_links(workflow, config):
 
 def read_mail(workflow, config):
     from mail import poll
-    from schedule import mail_due
-    settings = read_json(workflow.root / 'settings.json', {}).get('mail', {})
-    if not isinstance(settings, dict) or settings.get('enabled') is not True:
-        raise Refused('MAIL_CONFIG', 'Enable the explicit read-only mail route before scheduling mail.')
+    from schedule import choices, mail_due
+    everything = read_json(workflow.root / 'settings.json', {})
+    settings = everything.get('mail', {})
+    if not isinstance(settings, dict):
+        raise Refused('MAIL_CONFIG', 'Mail settings must be an object.')
+    if settings.get('enabled') is not True:
+        # Check mail is switched off: the run does its other stages and reads no mail.
+        return dict(state='disabled', events=[])
     from mail import status
     instant = datetime.fromisoformat(config['_instant'])
     state = status(workflow.root)
-    if not mail_due(settings, state, instant):
+    schedule_state = read_json(workflow.root / 'data/schedule.json', {})
+    since = choices(workflow.root, everything, configuration(workflow.root, settings=everything),
+                    schedule_state if isinstance(schedule_state, dict) else {}, instant)['mail']
+    if not mail_due(settings, state, instant, since=since):
         return dict(state='not_due', events=[])
     result = poll(workflow.root, instant=instant)
     if result.get('state') != 'complete':

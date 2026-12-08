@@ -18,9 +18,10 @@ daily target, discovery, filling or submission.
 
 `daily_run` and `mail` each accept `interval_seconds` (positive integer, daily
 when omitted), `retry_seconds` (positive integer, at most an hour by default),
-`timezone` (IANA, UTC when omitted), and optional `at` (`HH:MM`, daily intervals
-only). With `at`, wakes run once per elapsed local schedule slot and catch up
-when the machine wakes. Calendar days follow the chosen timezone across DST.
+`timezone` (IANA; this computer's zone when omitted), and optional `at` (`HH:MM`,
+daily intervals only). With `at`, wakes run once per elapsed local schedule slot
+and catch up once when the machine wakes; a time saved after today's slot first
+runs at its next occurrence. Calendar days follow the chosen timezone across DST.
 The wake frequency must be frequent enough for the user's chosen cadence.
 Neither command installs a service or writes the user's actual preferences.
 
@@ -35,6 +36,7 @@ setting and destination. No message is sent during setup or import.
 
 `python3 tools/daily_run.py --home WORKSPACE run` starts a requested run;
 `python3 tools/schedule.py` wakes due tasks. Run and mail intervals are independent.
+With Check mail off, the run's mail stage reads nothing and the run carries on.
 A mail check performed during a run also satisfies the independent mail wake,
 including partial or failed checks, so a wake never checks mail twice. Failures
 and pending pages retry at the mail retry cadence even when discovery runs more
