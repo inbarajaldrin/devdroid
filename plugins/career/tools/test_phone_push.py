@@ -60,7 +60,7 @@ def test_actual_http2_signed_private_generic_alert_and_stable_provider_token_cac
     request=boundary.replies[0]['fixture']['requests'][0]
     assert request['protocol']=='h2' and request['signature_verified']
     assert request['authority']=='api.sandbox.push.apple.com' and request['path']=='/3/device/'+body['device_token']
-    assert request['payload']==dict(aps=dict(alert=dict(title='Career',body='Career has updates. Open the app to view them.')),
+    assert request['payload']==dict(aps=dict(alert=dict(title='Job Search',body='A question is waiting.')),
         career=dict(version=1,route='questions',enrollment_id=public['enrollment_id']))
     assert not any(value in json.dumps(request['payload']) for value in (PRINCIPAL,body['device_token'],'event-one'))
     service.deliver('event-two','question','home',principal=PRINCIPAL)

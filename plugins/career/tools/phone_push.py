@@ -269,7 +269,8 @@ class PhonePush:
                 identity = str(uuid.uuid4())
                 event['deliveries'][identity] = dict(installation_id=key, enrollment_id=row['enrollment_id'],
                     token_sha256=hashlib.sha256(row['device_token'].encode()).hexdigest(), state='attempting')
-                requests.append(dict(id=identity, device_token=row['device_token'], route=route, enrollment_id=row['enrollment_id']))
+                requests.append(dict(id=identity, device_token=row['device_token'], route=route, kind=kind,
+                                     enrollment_id=row['enrollment_id']))
             self._save(event_path, event)  # Durable BEFORE the provider process can dispatch.
             command = dict(version=1, environment=policy['environment'], topic=policy['topic'], sound=policy['sound'],
                            team_id=provider['team_id'], key_id=provider['key_id'], key_path=provider['private_key_path'],

@@ -18,7 +18,19 @@ What reaches the phone:
 
 Only the kinds listed in `phone_push.kinds` are sent; the rest stay in the local outbox. A reply reaches the phone only when both its category is in `mail.immediate_categories` and `mail` is in `phone_push.kinds`. It cannot arrive sooner than the next mail check, so with mail checked once a day, a reply alert arrives at most once a day.
 
-Every alert says the same thing: "Career has updates. Open the app to view them." It carries no company, job, name or answer, only which screen to open. Tapping it opens that screen and nothing else. It never approves, fills or sends anything. In one-tap mode, the ready-to-send alert can arrive just before the application is sent; leave `application-review` out of the kinds if you do not want it.
+Every alert is titled "Job Search" and says only what kind of update it is, never a company, job, name or answer:
+
+| Kind | Alert text |
+| --- | --- |
+| `question` | A question is waiting. |
+| `application-review` | An application is ready to send. |
+| `submission` | An application was sent. |
+| `mail` | A company replied. |
+| `daily-summary` | Today's summary is ready. |
+| `chat` | Your agent replied. |
+| any other kind | Job Search has updates. |
+
+The text is fixed in the provider (`phone-push.mjs`); only the kind and the screen to open reach it. Tapping an alert opens that screen and nothing else. It never approves, fills or sends anything. In one-tap mode, the ready-to-send alert can arrive just before the application is sent; leave `application-review` out of the kinds if you do not want it.
 
 ### Limits you should know
 
