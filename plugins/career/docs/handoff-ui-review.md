@@ -125,3 +125,18 @@ No new tests were added (working rule of 2026-12-08).
 
 The lead review instance (`~/.local/share/career-review/`, port 7495) now serves
 `workspace-2`, imported with the integrated importer and Aldrin's choices file.
+
+## One tap, curation and clean Questions (Aldrin's live review, 2026-12-08)
+
+| Commit | What |
+| --- | --- |
+| 2e9809f (merge curate) | Moved harness users keep one tap; `tools/curation.py` is the code part of curation (candidates, his rules, closed and duplicates, rank, size), called by the daily run's filter and curate stages; New for you shows only the batch; Home's "Apply to these N" |
+| 5021a7e (merge qclean) | Old harness questions retire to private history; answers, approved wording and label rules move; `tools/question_recheck.py` re-checks each live application from its stored form and asks only what is still needed |
+| 43af925 | Screens draw before the day's previews (/today) load |
+| 47788ea (merge onetap) | One tap fills and submits: the tap's current request is bound to the filled and reviewed form, and anything open, flagged or personal holds; the 25-word draft hold is two-tap only; Meta's dial-code "Code" list is not a code prompt |
+| 76c81e4 | A two-tap approval covers the run agent's posting notes it showed; reviewer posting warnings always hold |
+| 17e7de1 | Held one-tap applications show in Ready to send with the hold's reason, never as "Submitting" |
+
+The review copy (`workspace-4`) has a real curated batch of 100 from the filter and
+curate stages, run with a no-tools `claude -p` run agent (Opus, medium) set in that copy
+only, pending Aldrin's choice of the six roles.
