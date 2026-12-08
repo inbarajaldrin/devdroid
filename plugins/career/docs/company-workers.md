@@ -47,6 +47,16 @@ fields: `dispatch_id`, `current_request_id`, `application_id`, `action`,
 scopes cannot launch guarded work. `receipt(dispatch_id)` reads saved evidence
 without sending input or replaying callbacks, including after a process restart.
 
+Each assignment message also carries the site's OpenCLI adapter as read for that
+application: its folder under `~/.opencli/clis/<site>/`, layer versions, command
+names with their help text, and the notes of the platform, company and application
+layers (capped at 24,000 characters). `CompanyWork.dispatch` reads it with
+`SiteAdapters.describe` and passes it as `dispatch(..., adapter=...)`. This is how
+notes and commands an earlier assignment published reach the next one, including
+on a later day. A missing or unreadable adapter is reported by its code
+(`ADAPTER_MISSING` and so on) so the agent can create or repair it. Assessments
+get no adapter briefing.
+
 The agent receives this argument list, with the opaque dispatch ID as **one**
 final argument:
 
