@@ -1277,7 +1277,10 @@ class OpenCLIBrowser:
                     if previous != len(options):
                         previous = len(options)
                         stable = time.monotonic()
-                        self._command('keys','End')  # Exposes the next page in an async list without selecting anything.
+                        # Exposes the next page in an async list without selecting anything. A popup select renders its
+                        # whole list on open, and keys in its listbox can move the selection, so it gets none.
+                        if field['choice'].get('popup') is None:
+                            self._command('keys','End')
                     elif stable is None:
                         stable = time.monotonic()
                     elif stable is not None and time.monotonic()-stable >= self.timing('choice_stable_seconds'):
@@ -1296,7 +1299,7 @@ class OpenCLIBrowser:
                     raise Refused('OPTION_MISMATCH','Choose an exact dropdown option: '+field['name'])
                 self._command('click',options[choose]['selector'])
             else:
-                self._command('keys','Escape')
+                self._close_choice(field)
             actual = next(f for f in self._raw_read()['fields'] if f['selector'] == selector)
             # The selected identity must resolve to one exact inspected entry.
             expected = choose if choose is not None else next((o['label'] for o in options.values() if o.get('key') and o['key']==field['choice'].get('selected_key')),before)
@@ -1313,7 +1316,17 @@ class OpenCLIBrowser:
             except Refused:
                 safe = False
             if safe and current and current.get('choice',{}).get('expanded'):
-                self._command('keys','Escape')
+                self._close_choice(current)
+
+    def _close_choice(self, field):
+        """Close an open list without choosing. A popup that is a dialog (Indeed's single-select with its filter box)
+        closes by clicking its own opener again, as the harness learned live; Escape there can commit the highlighted
+        option. Other lists close with Escape, which ARIA reserves for closing without a change."""
+        choice = field.get('choice') or {}
+        if choice.get('close') == 'toggle' and isinstance(choice.get('open_selector'), str):
+            self._command('click', choice['open_selector'])
+        else:
+            self._command('keys', 'Escape')
 
     def _inspect_button_menu(self, field, *, choose=None):
         """Validate and invoke one non-final menu action in the same page task."""
