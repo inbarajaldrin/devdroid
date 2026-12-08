@@ -61,7 +61,7 @@
   function dropToken() { try { localStorage.removeItem(TOKEN_KEY); } catch { /* storage blocked */ } }
 
   const MODS = {runtime: null, active: [], status: [], context: null, desired: null, pending: false};
-  Object.defineProperty(window, 'CareerMods', {value: Object.freeze({api_version: 2,
+  Object.defineProperty(window, 'CareerMods', {value: Object.freeze({api_version: 3,
     status: () => structuredClone([...MODS.status, ...(S.screens?.mods?.disabled || [])])})});
   function modData() {
     const text = value => typeof value === 'string' ? value.slice(0, 4000) : '';
@@ -74,7 +74,7 @@
         status: text(q.status), kind: text(q.kind), posting_id: text(q.posting_id) || null}))};
   }
   function scheduleMods() {
-    const mods = (S.screens?.mods?.enabled || []).filter(mod => mod.api_version === 2);
+    const mods = (S.screens?.mods?.enabled || []).filter(mod => mod.api_version >= 2);
     if (!mods.length && !MODS.runtime && !MODS.active.length && !MODS.status.length) return;
     const data = modData(), key = JSON.stringify([S.token, S.authRefused, mods, data]);
     if (MODS.desired?.key === key) return;
@@ -107,13 +107,13 @@
       MODS.pending = false;
       if (MODS.desired.key !== job.key) runMods();
       else {
-        renderModTabs();
-        window.dispatchEvent(new CustomEvent('career:mods-status', {detail: {api_version: 2, status: structuredClone(MODS.status)}}));
+        renderModTabs(); applyTheme();
+        window.dispatchEvent(new CustomEvent('career:mods-status', {detail: {api_version: 3, status: structuredClone(MODS.status)}}));
         render({data: true});
       }
     }
   }
-  const modPresentations = () => (S.screens?.mods?.enabled || []).map(mod => mod.api_version === 2 ?
+  const modPresentations = () => (S.screens?.mods?.enabled || []).map(mod => mod.api_version >= 2 ?
     MODS.active.find(entry => entry.id === mod.id) : mod).filter(Boolean);
   const modWording = (key, fallback) => MODS.active.filter(mod => Object.hasOwn(mod.wording || {}, key)).at(-1)?.wording[key] || fallback;
   const modExtensions = slot => (S.screens?.mods?.enabled || []).filter(mod => mod.api_version === 1).flatMap(mod =>
@@ -123,16 +123,34 @@
     for (const [key, value] of Object.entries(style)) node.style[key] = typeof value === 'number' && key !== 'fontWeight' ? value + 'px' : String(value);
     return node;
   }
-  function modBlock(block) {
+  // Version 3 themes set the base colours (U15). The last mod to set a colour wins; dark values apply in dark mode.
+  const DARK = window.matchMedia('(prefers-color-scheme: dark)');
+  const THEME_VARS = {accent: '--accent', 'on-accent': '--on-accent', background: '--bg', surface: '--card', text: '--fg',
+    'muted-text': '--fg2', separator: '--sep', ...Object.fromEntries(['new', 'filling', 'waiting', 'sent', 'reply'].flatMap(stage =>
+      [['stage-' + stage, '--stage-' + stage], ['stage-' + stage + '-fill', '--stage-' + stage + '-fill']]))};
+  function applyTheme() {
+    const root = document.documentElement, chosen = {};
+    for (const mod of MODS.active) if (mod.theme) Object.assign(chosen, mod.theme, DARK.matches ? mod.theme.dark || {} : {});
+    for (const [key, name] of Object.entries(THEME_VARS)) {
+      if (typeof chosen[key] === 'string') root.style.setProperty(name, chosen[key]); else root.style.removeProperty(name);
+    }
+  }
+  DARK.addEventListener?.('change', applyTheme);
+  const MOD_ACTION_LABELS = {'posting.open': 'Open posting', 'posting.preview': 'Review application preview',
+    'posting.approve': 'Approve posting', 'posting.skip': 'Skip posting', 'posting.apply': 'Apply',
+    'question.open': 'Open question', refresh: 'Refresh data'};
+  function modBlock(block, key = '') {
     if (block.type === 'text') return h('p', null, block.text);
     if (block.type === 'row' || block.type === 'stack') return h('div', {class: block.type === 'row' ? 'hstack' : 'stack'},
-      block.children.map(child => modBlock(child)));
+      block.children.map(child => modBlock(child, key)));
+    if (block.type === 'deck') return modDeck(block, key);
     const posting = S.byId.get(block.id);
     if (block.type === 'posting') return posting ? postingRow(posting) : h('p', null, 'Posting unavailable');
+    if (block.type === 'job') return posting ? h('div', {class: 'mod-job'}, postingHeader(posting), postingContent(posting, () => render({data: true}))) :
+      h('p', null, 'Posting unavailable');
     if (block.type === 'materials') return posting ? materialsCard(posting) : h('p', null, 'Materials unavailable');
-    const labels = {'posting.open': 'Open posting', 'posting.preview': 'Review application preview',
-      'posting.approve': 'Approve posting', 'posting.skip': 'Skip posting', 'question.open': 'Open question', refresh: 'Refresh data'};
-    return h('button', {type: 'button', class: 'btn small', 'data-mod-action': block.name, 'data-record': block.id || '', onclick: event => {
+    return h('button', {type: 'button', class: block.name === 'posting.apply' ? 'btn small primary' : 'btn small',
+      'data-mod-action': block.name, 'data-record': block.id || '', onclick: event => {
       if (!event.isTrusted || !S.token || S.authRefused) return;
       if (block.name === 'refresh') return refreshAll({announce: true});
       if (block.name === 'question.open' && S.qById.has(block.id)) return go('#/questions/' + encodeURIComponent(block.id));
@@ -140,16 +158,100 @@
       if (!actual) return toast('Reload the current record before acting.', 'error');
       if (block.name === 'posting.open') return go(postingHash(actual.id));
       if (block.name === 'posting.preview') return go(previewHash(actual.id));
+      if (block.name === 'posting.apply') return canDecide(actual) ? openApply(actual) : go(postingHash(actual.id));
       if (block.name === 'posting.approve' || block.name === 'posting.skip') return rule(actual, block.name === 'posting.skip' ? 'skipped' : 'approved');
-    }}, labels[block.name]);
+    }}, MOD_ACTION_LABELS[block.name]);
   }
-  function modPanels(tab, onlyMod = null) {
-    return MODS.active.filter(mod => !onlyMod || mod.id === onlyMod).flatMap(mod => (mod.layout || []).filter(panel => panel.tab === tab).map(panel =>
-      modStyle(h('section', {class: 'card mod-panel', 'data-mod-panel': mod.id + '--' + panel.id},
-        h('h2', null, panel.title), panel.blocks.map(block => modBlock(block))), mod.style)));
+  // A deck shows one of the mod's postings at a time, with the posting page's own content and its Skip / Apply.
+  // Swiping (or the arrows) only moves between cards; deciding always takes a tap on Skip or Apply.
+  function modDeck(block, key) {
+    S.decks ||= new Map();
+    const ids = block.posting_ids.filter(id => S.byId.has(id));
+    const place = S.decks.get(key) || {id: null, index: 0};
+    let index = ids.indexOf(place.id);
+    if (index < 0) index = Math.min(place.index, ids.length - 1);
+    const box = h('section', {class: 'mod-deck', 'aria-label': 'One job at a time', 'data-deck': key});
+    if (!ids.length) {
+      S.decks.set(key, {id: null, index: 0});
+      return add(box, [h('p', {class: 'empty'}, block.empty || 'No jobs to show.')]);
+    }
+    const p = S.byId.get(ids[index]);
+    S.decks.set(key, {id: p.id, index});
+    const move = step => {
+      const next = Math.max(0, Math.min(ids.length - 1, index + step));
+      if (next === index) return;
+      S.decks.set(key, {id: ids[next], index: next});
+      box.replaceWith(modDeck(block, key));
+    };
+    const card = h('article', {class: 'deck-card', 'data-id': p.id}, postingHeader(p),
+      postingContent(p, () => box.replaceWith(modDeck(block, key))));
+    // Horizontal swipes move between cards; vertical scrolling is left to the page.
+    let start = null;
+    card.addEventListener('pointerdown', event => {
+      if (event.target.closest('a,button,input,textarea,select')) return;
+      start = {x: event.clientX, y: event.clientY, id: event.pointerId};
+    });
+    card.addEventListener('pointermove', event => {
+      if (!start || event.pointerId !== start.id) return;
+      const dx = event.clientX - start.x;
+      if (Math.abs(dx) > Math.abs(event.clientY - start.y)) card.style.transform = `translateX(${dx}px) rotate(${dx / 40}deg)`;
+    });
+    const release = event => {
+      if (!start || event.pointerId !== start.id) return;
+      const dx = event.clientX - start.x, dy = event.clientY - start.y;
+      start = null; card.style.transform = '';
+      if (event.type === 'pointerup' && Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy)) move(dx < 0 ? 1 : -1);
+    };
+    card.addEventListener('pointerup', release);
+    card.addEventListener('pointercancel', release);
+    const actions = h('div', {class: 'deck-actions'});
+    if (canDecide(p)) actions.append(
+      h('button', {type: 'button', class: 'btn', 'data-deck-action': 'skip', onclick: async event => {
+        if (!event.isTrusted) return;
+        if (await rule(p, 'skipped')) { S.decks.set(key, {id: ids[index + 1] || ids[index - 1] || null, index}); render({data: true}); }
+      }}, 'Skip'),
+      h('button', {type: 'button', class: 'btn primary', 'data-deck-action': 'apply', onclick: event => {
+        if (event.isTrusted) openApply(p);
+      }}, 'Apply'));
+    return add(box, [h('div', {class: 'deck-nav'},
+      h('button', {type: 'button', class: 'btn link small', 'aria-label': 'Previous job', disabled: index === 0, onclick: () => move(-1)}, '‹'),
+      h('span', {class: 'small muted num'}, `${index + 1} of ${ids.length}`),
+      h('button', {type: 'button', class: 'btn link small', 'aria-label': 'Next job', disabled: index === ids.length - 1, onclick: () => move(1)}, '›')),
+      card, actions]);
+  }
+  // Version 3 slot names follow the tabs; the earlier names stay valid.
+  const SLOT = {home: 'today', jobs: 'inbox'};
+  const slotOf = panel => SLOT[panel.tab] || panel.tab;
+  function modPanel(mod, panel, view = false) {
+    const key = mod.id + '--' + panel.id;
+    return modStyle(h('section', {class: view ? 'mod-panel mod-view' : 'card mod-panel', 'data-mod-panel': key},
+      view ? null : h('h2', null, panel.title), panel.blocks.map(block => modBlock(block, key))), mod.style);
+  }
+  function modPanels(tab, onlyMod = null, placement = null, postingId = null) {
+    return MODS.active.filter(mod => !onlyMod || mod.id === onlyMod).flatMap(mod => (mod.layout || []).filter(panel =>
+      slotOf(panel) === tab && (!placement || (panel.placement || 'after') === placement) && panel.placement !== 'view' &&
+      (!postingId || panel.posting_id === postingId)).map(panel => modPanel(mod, panel)));
+  }
+  // Views are other layouts of a list screen (for example swipe mode for Jobs). The base list stays one tap away.
+  const VIEW_KEY = 'careerapp.view.';
+  function modViews(tab) {
+    return MODS.active.flatMap(mod => (mod.layout || []).filter(panel => panel.placement === 'view' && slotOf(panel) === tab)
+      .map(panel => ({key: mod.id + '--' + panel.id, mod, panel})));
+  }
+  function chosenView(tab) {
+    const views = modViews(tab);
+    if (!views.length) return null;
+    let saved = null;
+    try { saved = localStorage.getItem(VIEW_KEY + tab); } catch { /* storage blocked */ }
+    if (saved === 'list') return null;
+    return views.find(view => view.key === saved) || views[0];
   }
   function renderModTabs() {
     const nav = $('nav.tabs');
+    for (const [tab, key] of [['today', 'tabs.home'], ['inbox', 'tabs.jobs'], ['questions', 'tabs.questions'], ['applied', 'tabs.applied'], ['settings', 'tabs.settings']]) {
+      const label = $(`.tabs a[data-tab="${tab}"] .tab-label`);
+      if (label) label.textContent = modWording(key, label.dataset.base || (label.dataset.base = label.textContent));
+    }
     for (const old of nav.querySelectorAll('[data-mod-tab]')) old.remove();
     for (const tab of modExtensions('tabs')) nav.append(h('a', {
       href: '#/mod/' + tab.mod + '--' + tab.id, 'data-mod-tab': tab.id }, tab.label));
@@ -169,11 +271,27 @@
     S.view = 'mod';
   }
   function renderModPanels(pane, tab) {
-    for (const node of pane.querySelectorAll(':scope > [data-mod-panel],:scope > .mod-disabled')) node.remove();
-    for (const panel of modExtensions('panels').filter(panel => (panel.tab || 'today') === tab)) {
+    for (const node of pane.querySelectorAll(':scope > [data-mod-panel],:scope > .mod-disabled,:scope > .mod-views')) node.remove();
+    const views = modViews(tab), view = chosenView(tab);
+    const heading = pane.querySelector(':scope > .page-heading');
+    if (views.length) {
+      // The chosen view replaces the base content below the heading; the switch goes back to the list.
+      const pick = key => { try { localStorage.setItem(VIEW_KEY + tab, key); } catch { /* storage blocked */ } render({data: true}); };
+      const toggle = h('div', {class: 'segmented mod-views', 'aria-label': 'View'},
+        [['list', modWording('views.list', 'List')], ...views.map(entry => [entry.key, entry.panel.title])].map(([key, label]) =>
+          h('button', {type: 'button', class: 'seg', 'data-view': key, 'aria-pressed': String((view?.key || 'list') === key), onclick: () => pick(key)}, label)));
+      if (view) {
+        document.body.classList.remove('has-selection');
+        pane.replaceChildren(...(heading ? [heading] : []), toggle, modPanel(view.mod, view.panel, true));
+      } else if (heading) heading.after(toggle); else pane.prepend(toggle);
+    }
+    const top = pane.querySelector(':scope > .mod-views') || heading;
+    const before = view ? [] : modPanels(tab, null, 'before');
+    if (top) top.after(...before); else pane.prepend(...before);
+    for (const panel of view ? [] : modExtensions('panels').filter(panel => (panel.tab || 'today') === tab)) {
       pane.append(h('section', {class: 'card mod-panel', 'data-mod-panel': panel.mod + '--' + panel.id}, h('h2', null, panel.label), h('p', null, panel.text)));
     }
-    pane.append(...modPanels(tab));
+    if (!view) pane.append(...modPanels(tab, null, 'after'));
     const failures = modFailures();
     if (tab === 'today' && failures.length) pane.append(h('details', {class: 'card mod-disabled'},
       h('summary', null, `${failures.length} mods disabled`),
@@ -1306,12 +1424,12 @@
   }
   function renderHome(pane) {
     const state = loadState('postings', 'your jobs') || loadState('questions', 'questions');
-    if (state) return pane.replaceChildren(pageTitle('Job Search'), state);
+    if (state) return pane.replaceChildren(pageTitle(modWording('home.title', 'Job Search')), state);
     const date = new Intl.DateTimeFormat(undefined, {weekday: 'long', month: 'short', day: 'numeric'}).format(new Date());
     const next = S.context?.next_run;
-    const heading = pageTitle('Job Search', `${date} · ${next ? 'next run ' + stamp(next) : 'No run scheduled'}`);
+    const heading = pageTitle(modWording('home.title', 'Job Search'), `${date} · ${next ? 'next run ' + stamp(next) : 'No run scheduled'}`);
     // Paste bar (U6): the person's own paste is the permission. The typed link and focus survive data refreshes.
-    const input = h('input', {type: 'url', inputmode: 'url', placeholder: 'Paste a job link', 'aria-label': 'Job link',
+    const input = h('input', {type: 'url', inputmode: 'url', placeholder: modWording('home.paste', 'Paste a job link'), 'aria-label': 'Job link',
       autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', value: S.pasteDraft || ''});
     const add = h('button', {type: 'submit', class: 'btn link'}, 'Add');
     const message = h('p', {class: 'small paste-message', role: 'status'}, S.pasteError || '');
@@ -1341,7 +1459,7 @@
     const ready = S.context?.settings?.review_mode === 'one_tap' ? [] : S.postings.filter(readyToSend);
     const questions = pendingQuestions();
     const signins = questions.filter(isSignIn);
-    const latest = h('section', {class: 'home-card'}, h('h2', null, 'Latest'));
+    const latest = h('section', {class: 'home-card'}, h('h2', null, modWording('home.latest', 'Latest')));
     const run = S.context?.run;
     if (run?.at) latest.append(h('button', {type: 'button', class: 'home-row', onclick: () => showRun(run)}, h('span', {class: 'grow'},
       `Run ${dayOf(run.at)} · ${run.today?.items?.length ?? 0} jobs`), h('span', {class: 'small'}, 'Read')));
@@ -1350,7 +1468,7 @@
     latest.append(...events.slice(0, 3).map(({p, e}) => h('a', {class: 'home-row', href: appliedHash(p.id)},
       h('span', {class: 'grow'}, `${p.company}: ${e.subject || noDash(e.text || 'Reply')}`), h('span', {class: 'small muted'}, dayOf(e.at)))));
     if (!run?.at && !events.length) latest.append(h('p', {class: 'muted'}, 'Replies and run summaries will appear here.'));
-    const needs = h('section', {class: 'home-card'}, h('h2', null, 'Needs you'),
+    const needs = h('section', {class: 'home-card'}, h('h2', null, modWording('home.needs', 'Needs you')),
       homeLink('ready to send', ready.length, '#/questions', 'Questions'),
       homeLink('questions to answer', questions.length, '#/questions', 'Questions'),
       homeLink('new jobs to approve', S.postings.filter(p => isOpenStatus(p.status)).length, '#/jobs', 'Jobs'),
@@ -1365,13 +1483,13 @@
     let streak = 0, day = new Date();
     if (!days.has(localDay(day))) day.setDate(day.getDate() - 1);
     while (days.has(localDay(day))) { streak++; day.setDate(day.getDate() - 1); }
-    const progress = h('section', {class: 'home-card'}, h('h2', null, 'Today'),
+    const progress = h('section', {class: 'home-card'}, h('h2', null, modWording('home.today', 'Today')),
       h('div', {class: 'meter', role: 'progressbar', 'aria-label': 'Daily target', 'aria-valuemin': 0,
         'aria-valuemax': target || Math.max(1, today), 'aria-valuenow': Math.min(today, target || today)}, meterFill(target ? Math.min(100, today / target * 100) : 0)),
       h('p', {class: 'small muted'}, `${today}${target ? ' of ' + target : ' sent · target not set'} · ${streak}-day streak`));
     const week = Date.now() - 7 * 86400000;
     const replies = events.filter(({e}) => e.category !== 'viewed' && Date.parse(e.at) >= week).length;
-    const stats = h('section', {class: 'home-card'}, h('h2', null, 'Stats'), h('div', {class: 'stats-grid'},
+    const stats = h('section', {class: 'home-card'}, h('h2', null, modWording('home.stats', 'Stats')), h('div', {class: 'stats-grid'},
       [[submitted.length, 'sent'], ...['waiting', 'active', 'closed'].map(kind => [all.filter(p => applicationGroup(p) === kind).length, kind])]
         .map(([n, label]) => h('a', {href: '#/applied', class: 'stat'}, h('b', {class: 'num'}, n), h('span', null, label)))),
       h('p', {class: 'small muted'}, `This week: ${submitted.filter(p => Date.parse(p.application.submitted_at) >= week).length} sent · ${replies} ${replies === 1 ? 'reply' : 'replies'}`));
@@ -1409,7 +1527,7 @@
 
   function renderJobs(pane) {
     const state = loadState('postings', 'your jobs');
-    if (state) return pane.replaceChildren(pageTitle('Jobs'), state);
+    if (state) return pane.replaceChildren(pageTitle(modWording('jobs.title', 'Jobs')), state);
     const input = h('input', {type: 'search', class: 'search', placeholder: modWording('listings.search', 'Search jobs'), 'aria-label': 'Search jobs', value: S.query});
     const rows = h('div', {class: 'jobs-list list-body'}), selection = h('div', {class: 'job-selection'});
     const update = () => {
@@ -1455,8 +1573,8 @@
       if (!posts.length) rows.append(h('div', {class: 'empty'}, S.loaded.postings ? modWording('listings.empty', 'No jobs here yet.') : 'Loading jobs…'));
     };
     input.addEventListener('input', () => { S.query = input.value; draw(); });
-    pane.replaceChildren(pageTitle('Jobs'), h('div', {class: 'segmented', 'aria-label': 'Jobs shown'},
-      [['new', modWording('listings.review', 'New for you')], ['all', 'All jobs']].map(([id, label]) => h('button', {type: 'button', class: 'seg',
+    pane.replaceChildren(pageTitle(modWording('jobs.title', 'Jobs')), h('div', {class: 'segmented', 'aria-label': 'Jobs shown'},
+      [['new', modWording('listings.review', 'New for you')], ['all', modWording('jobs.all', 'All jobs')]].map(([id, label]) => h('button', {type: 'button', class: 'seg',
         'aria-pressed': String(S.jobFilter === id), onclick: () => { S.jobFilter = id; renderJobs(pane); }}, label))), input, rows, selection);
     draw(); update();
   }
@@ -1963,29 +2081,31 @@
         h('span', { class: 'chips' }, stateChip(a),
           a.viewed ? h('span', {class: 'chip accent'}, 'Viewed') : null,
           a.has_reply ? h('span', {class: 'chip reply'}, 'Email received') : null,
-          last && !/^submitted\b/i.test(last) ? h('span', { class: 'small muted' }, noDash(last) + (dayOf(a.last_event.at) ? `, ${dayOf(a.last_event.at)}` : '')) : null)));
+          last && !/^submitted\b/i.test(last) ? h('span', { class: 'small muted' }, noDash(last) + (dayOf(a.last_event.at) ? `, ${dayOf(a.last_event.at)}` : '')) : null),
+        modRowExtras(p)));
   }
 
   function renderApplied(pane) {
     const state = loadState('postings', 'postings');
-    if (state) return pane.replaceChildren(state);
+    if (state) return pane.replaceChildren(pageTitle(modWording('applied.title', 'Applied')), state);
     const all = appliedList();
     const groups = Object.fromEntries(['waiting', 'active', 'closed'].map(kind => [kind, all.filter(p => applicationGroup(p) === kind)]));
     const want = ['waiting', 'active', 'closed'].includes(S.appliedFilter) ? S.appliedFilter : 'waiting';
     const seg = h('div', { class: 'segmented', role: 'group', 'aria-label': 'Applications shown' },
-      [['waiting', 'Waiting', groups.waiting.length], ['active', 'Active', groups.active.length], ['closed', 'Closed', groups.closed.length]].map(([v, label, n]) => h('button', {
+      [['waiting', modWording('applied.waiting', 'Waiting'), groups.waiting.length], ['active', modWording('applied.active', 'Active'), groups.active.length],
+        ['closed', modWording('applied.closed', 'Closed'), groups.closed.length]].map(([v, label, n]) => h('button', {
         type: 'button', class: 'seg', 'aria-pressed': String(want === v),
         onclick: () => { S.appliedFilter = v; renderApplied(pane); markCurrent(pane); },
       }, label, h('span', { class: 'seg-count num' }, String(n)))));
     const rows = groups[want];
-    const out = [pageTitle('Applied'), seg];
+    const out = [pageTitle(modWording('applied.title', 'Applied')), seg];
     if (!all.length) {
-      out.push(h('div', { class: 'empty' }, h('div', { class: 'big' }, 'Nothing submitted yet.'),
+      out.push(h('div', { class: 'empty' }, h('div', { class: 'big' }, modWording('applied.empty', 'Nothing submitted yet.')),
         'Applications appear here after you approve the submit.'));
     } else if (!rows.length) {
       out.push(h('div', { class: 'empty' }, `No ${want} applications.`));
     } else {
-      out.push(h('div', { class: 'sec-head' }, `${want[0].toUpperCase() + want.slice(1)} · ${rows.length}`),
+      out.push(h('div', { class: 'sec-head' }, `${modWording('applied.' + want, want[0].toUpperCase() + want.slice(1))} · ${rows.length}`),
         h('div', { class: 'group' }, rows.map((p) => appliedRow(p))));
     }
     if (S.lastRefreshed) out.push(h('div', { class: 'sec-foot' }, `Updated ${fmtTime.format(S.lastRefreshed)} · press r to refresh`));
@@ -2189,40 +2309,55 @@
       return pane.replaceChildren(backButton(listHash(), listName()),
         S.loaded.postings ? h('div', { class: 'empty' }, h('div', { class: 'big' }, 'Posting not found'), id) : h('div', { class: 'empty' }, 'Loading…'));
     }
-    const b = p.posting || {};
-    // Full description unfolds in place below the links (U13); Show less folds it back.
-    S.openDescriptions ||= new Set();
-    const descOpen = S.openDescriptions.has(p.id);
-    const fold = () => { S.openDescriptions.delete(p.id); renderPostingDetail(pane, id); };
-    const descToggle = h('button', {type: 'button', class: 'btn link desc-toggle', 'aria-expanded': String(descOpen), onclick: () => {
-      if (descOpen) return fold();
-      S.openDescriptions.add(p.id); renderPostingDetail(pane, id);
-    }}, descOpen ? 'Show less' : 'Full description');
-    const facts = [['Role', b.role || b.team || p.title], ['Location', p.location || b.location],
-      ['Start', b.start || b.term], ['Pay', payValue(p)]];
     const inner = h('div', { class: 'detail-inner stack' },
       h('div', null, backButton(listHash(), listName()), postingHeader(p)),
-      h('dl', {class: 'job-facts'}, facts.map(([key, value]) => [h('dt', null, key), h('dd', null, value || 'Not stated')])),
-      h('div', {class: 'posting-links'}, safeUrl(b.apply_url || p.url) ? extLink(b.apply_url || p.url, 'Open link ↗') : null,
-        descToggle),
-      ...(descOpen ? [fullDescription(p, fold)] : arr(b.responsibilities).length || arr(b.requirements).length ? [
-        h('section', {class: 'posting-section'}, h('h2', null, 'The job'), arr(b.responsibilities).length ? bullets(arr(b.responsibilities).slice(0, 5)) : h('p', {class: 'muted'}, 'See the full description.')),
-        h('section', {class: 'posting-section'}, h('h2', null, 'Required'), arr(b.requirements).length ? bullets(arr(b.requirements).slice(0, 6)) : h('p', {class: 'muted'}, 'See the full description.'))]
-        : [h('p', {class: 'muted small'}, 'The duties and requirements are in the full description.')]),
+      postingContent(p, () => renderPostingDetail(pane, id)),
+      ...modPanels('posting', null, null, p.id),
       ...modActions(p));
     const actions = h('div', {class: 'actionbar'}, h('div', {class: 'inner'}));
-    const waitsOnYou = pendingQuestions().some(q => (q.posting_id || q.applies_to?.posting_id) === p.id);
-    if (['new', 'enriched', 'skipped'].includes(p.status) && !waitsOnYou) {
+    if (canDecide(p)) {
       $('.inner', actions).append(h('button', {type: 'button', class: 'btn', onclick: () => rule(p, 'skipped')}, 'Skip'),
-        h('button', {type: 'button', class: 'btn primary', onclick: () => {
-          S.batchOff = new Set();
-          const dlg = $('#dialog');
-          dlg.replaceChildren(h('div', {class: 'dlg stack'}, h('h2', {id: 'dialog-title'}, `Apply · ${p.company}`),
-            todayApplyPanel([{p}]), h('button', {type: 'button', class: 'btn', onclick: () => dlg.close()}, 'Close')));
-          dlg.showModal();
-        }}, 'Apply'));
+        h('button', {type: 'button', class: 'btn primary', onclick: () => openApply(p)}, 'Apply'));
     }
     pane.replaceChildren(inner, ...($('.inner', actions).childElementCount ? [actions] : []));
+  }
+
+  // Skip and Apply show only while a posting is new (or skipped) and nothing waits on the user's answer.
+  function canDecide(p) {
+    return ['new', 'enriched', 'skipped'].includes(p.status) &&
+      !pendingQuestions().some(q => (q.posting_id || q.applies_to?.posting_id) === p.id);
+  }
+  // Apply for one job: the same current-request preview as "Apply to N"; nothing is sent until the user taps it.
+  function openApply(p) {
+    S.batchOff = new Set();
+    const dlg = $('#dialog');
+    dlg.replaceChildren(h('div', {class: 'dlg stack'}, h('h2', {id: 'dialog-title'}, `Apply · ${p.company}`),
+      todayApplyPanel([{p}]), h('button', {type: 'button', class: 'btn', onclick: () => dlg.close()}, 'Close')));
+    dlg.onclose = null; dlg.showModal();
+  }
+
+  // The posting page's content (U13): facts, Open link before Full description, then The job and Required.
+  function postingContent(p, redraw) {
+    const b = p.posting || {};
+    // Full description unfolds in place below the links; Show less folds it back.
+    S.openDescriptions ||= new Set();
+    const descOpen = S.openDescriptions.has(p.id);
+    const fold = () => { S.openDescriptions.delete(p.id); redraw(); };
+    const descToggle = h('button', {type: 'button', class: 'btn link desc-toggle', 'aria-expanded': String(descOpen), onclick: () => {
+      if (descOpen) return fold();
+      S.openDescriptions.add(p.id); redraw();
+    }}, descOpen ? 'Show less' : modWording('posting.full-description', 'Full description'));
+    const facts = [[modWording('posting.role', 'Role'), b.role || b.team || p.title], [modWording('posting.location', 'Location'), p.location || b.location],
+      [modWording('posting.start', 'Start'), b.start || b.term], [modWording('posting.pay', 'Pay'), payValue(p)]];
+    const job = modWording('posting.the-job', 'The job'), required = modWording('posting.required', 'Required');
+    return h('div', {class: 'posting-content stack'},
+      h('dl', {class: 'job-facts'}, facts.map(([key, value]) => [h('dt', null, key), h('dd', null, value || 'Not stated')])),
+      h('div', {class: 'posting-links'}, safeUrl(b.apply_url || p.url) ? extLink(b.apply_url || p.url, modWording('posting.open-link', 'Open link') + ' ↗') : null,
+        descToggle),
+      ...(descOpen ? [fullDescription(p, fold)] : arr(b.responsibilities).length || arr(b.requirements).length ? [
+        h('section', {class: 'posting-section'}, h('h2', null, job), arr(b.responsibilities).length ? bullets(arr(b.responsibilities).slice(0, 5)) : h('p', {class: 'muted'}, 'See the full description.')),
+        h('section', {class: 'posting-section'}, h('h2', null, required), arr(b.requirements).length ? bullets(arr(b.requirements).slice(0, 6)) : h('p', {class: 'muted'}, 'See the full description.'))]
+        : [h('p', {class: 'muted small'}, 'The duties and requirements are in the full description.')]));
   }
 
   function fullDescription(p, fold) {
@@ -2727,6 +2862,7 @@
         if (todayItems().length) toast('Batch cleared. Ask your agent for the next batch.');
       }
       render({ data: true });
+      return true;
     } catch (e) { toast(e.message, 'error'); }
   }
 
@@ -3100,10 +3236,11 @@
     if (!rows.length) return h('section', {class: 'company-card'}, h('header', {class: 'hstack'}, h('h3', {class: 'grow'}, company)), body);
     return h('section', {class: 'company-card'}, h('header', {class: 'hstack'}, h('h3', {class: 'grow'}, company), count), body, status, send);
   }
-  const waitingHeading = n => h('h2', {class: 'section-heading'}, n ? `Waiting on you · ${n} ${n === 1 ? 'company' : 'companies'}` : 'Waiting on you');
+  const waitingHeading = n => { const label = modWording('questions.waiting', 'Waiting on you');
+    return h('h2', {class: 'section-heading'}, n ? `${label} · ${n} ${n === 1 ? 'company' : 'companies'}` : label); };
   function renderCompanyQuestions(pane, onlyCompany = null) {
     const state = loadState('questions', 'questions') || loadState('postings', 'your applications');
-    if (state) return pane.replaceChildren(pageTitle('Questions'), state);
+    if (state) return pane.replaceChildren(pageTitle(modWording('questions.title', 'Questions')), state);
     const ready = S.context?.settings?.review_mode === 'one_tap' ? [] : S.postings.filter(readyToSend);
     const groups = new Map();
     for (const q of pendingQuestions()) {
@@ -3112,7 +3249,8 @@
       if (!groups.has(company)) groups.set(company, []);
       groups.get(company).push(q);
     }
-    const readySection = h('section', {class: 'ready-section'}, h('h2', null, ready.length ? `Ready to send · ${ready.length}` : 'Ready to send'));
+    const readyLabel = modWording('questions.ready', 'Ready to send');
+    const readySection = h('section', {class: 'ready-section'}, h('h2', null, ready.length ? `${readyLabel} · ${ready.length}` : readyLabel));
     if (ready.length) {
       const selected = new Set(ready.map(p => p.id));
       const button = h('button', {type: 'button', class: 'btn primary'}, `Send ${selected.size}`);
@@ -3139,17 +3277,17 @@
     if (!onlyCompany && WIDE.matches && pane.classList.contains('pane-list')) {
       const chosen = groups.has(S.questionCompany) ? S.questionCompany : [...groups.keys()][0];
       S.questionCompany = chosen;
-      return pane.replaceChildren(pageTitle('Questions'), readySection, waitingHeading(groups.size),
+      return pane.replaceChildren(pageTitle(modWording('questions.title', 'Questions')), readySection, waitingHeading(groups.size),
         groups.size ? h('nav', {class: 'company-index', 'aria-label': 'Companies'}, [...groups].map(([company, rows]) =>
           h('a', {href: '#/questions', 'aria-current': String(company === chosen), onclick: event => {
             event.preventDefault(); S.questionCompany = company; render({data: true, detail: true});
           }}, h('span', null, company), h('span', {class: 'small'}, String(rows.length))))) :
-          h('p', {class: 'empty'}, 'Nothing is waiting on you.'));
+          h('p', {class: 'empty'}, modWording('questions.empty', 'Nothing is waiting on you.')));
     }
-    pane.replaceChildren(...(onlyCompany && pane.classList.contains('pane-detail') ? [] : [pageTitle('Questions')]),
+    pane.replaceChildren(...(onlyCompany && pane.classList.contains('pane-detail') ? [] : [pageTitle(modWording('questions.title', 'Questions'))]),
       ...(!onlyCompany ? [readySection, waitingHeading(groups.size)] : []),
       ...[...groups].map(([company, rows]) => companyQuestionCard(company, rows, waiting.get(company))),
-      ...(!groups.size ? [h('p', {class: 'empty'}, 'Nothing is waiting on you.')] : []));
+      ...(!groups.size ? [h('p', {class: 'empty'}, modWording('questions.empty', 'Nothing is waiting on you.'))] : []));
   }
 
   function questionRow(q, closedRow) {
@@ -3535,14 +3673,14 @@
     const shell = h('section', {class: 'single stack settings-page'});
     main.replaceChildren(shell);
     if (!S.context?.settings) {
-      shell.append(pageTitle('Settings'), h('p', {class: 'muted'}, S.contextError || 'Loading your preferences…'),
+      shell.append(pageTitle(modWording('settings.title', 'Settings')), h('p', {class: 'muted'}, S.contextError || 'Loading your preferences…'),
         h('button', {type: 'button', class: 'btn', onclick: () => refreshAll({announce: true})}, 'Reload'));
       return;
     }
     const settings = S.context.settings;
     const titles = {personal: 'Personal info', agents: 'Agents', preferences: 'Job preferences', signins: 'Sign-ins'};
     if (page) shell.append(backButton('#/settings', 'Settings'));
-    shell.append(pageTitle(titles[page] || 'Settings'));
+    shell.append(pageTitle(titles[page] || modWording('settings.title', 'Settings')));
     if (page === 'agents') { const box = h('div', {class: 'stack'}); shell.append(box); renderRoleSettings(box); return; }
     if (page === 'personal') {
       const profile = structuredClone(S.context.profile), revision = S.context.revision;
@@ -3601,7 +3739,7 @@
       shell.append(h('button', {type: 'button', class: 'btn', onclick: () => { chatToggle(true); $('#chat-input').value = 'Show my jobs sign-ins and fill permissions.'; $('#chat-input').dispatchEvent(new Event('input')); }}, 'Ask about sign-ins'));
       return;
     }
-    shell.append(...settingsHome(settings, titles));
+    shell.append(...modPanels('settings', null, 'before'), ...settingsHome(settings, titles), ...modPanels('settings', null, 'after'));
   }
 
   // Settings home (mockup settings-v2): pairing on top, then Applying, Schedule and More as grouped cards of on-page
@@ -4055,7 +4193,7 @@
         layoutFrame = null;
         const tabs = $('.tabs').getBoundingClientRect(), own = fab.getBoundingClientRect();
         let top = WIDE.matches ? innerHeight - 68 : tabs.top - 56;
-        const actions = [...document.querySelectorAll('.actionbar, .job-selection, .company-send, .ready-section > button')]
+        const actions = [...document.querySelectorAll('.actionbar, .deck-actions, .job-selection, .company-send, .ready-section > button')]
           .filter(node => node.offsetHeight).map(node => node.getBoundingClientRect()).sort((a, b) => b.top - a.top);
         for (const rect of actions) {
           if (rect.left < own.right && rect.right > own.left && rect.top < top + 44 && rect.bottom > top) top = rect.top - 56;
