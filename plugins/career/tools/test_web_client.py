@@ -29,7 +29,8 @@ def test_pay_uses_normalized_currency_and_workspace_conversion_labels(reader):
     boot = """
     localStorage.setItem('careerapp.token', 'synthetic-token');
     location.hash='#/inbox';
-    window.fetch = async path => new Response(JSON.stringify(path.endsWith('/postings') ? POSTINGS : []),
+    window.fetch = async path => new Response(JSON.stringify(path.endsWith('/postings') ? POSTINGS :
+      path.endsWith('/batch') ? {items: POSTINGS.map(record => ({why: 'Fixture pick', record}))} : []),
       {status:200, headers:{'Content-Type':'application/json'}});
     """.replace('POSTINGS', json.dumps(postings))
     html = (web / 'index.html').read_text().replace('<script src="app.js" defer></script>', '')
@@ -66,7 +67,7 @@ def test_job_inbox_detail_and_questions_render_without_feature_dependencies(read
     location.hash='#/inbox';
     localStorage.setItem('careerapp.token', 'synthetic-token');
     window.fetch = async path => new Response(JSON.stringify(
-      path.endsWith('/postings') ? [POSTING] : []
+      path.endsWith('/postings') ? [POSTING] : path.endsWith('/batch') ? {items: [{why: 'Fixture pick', record: POSTING}]} : []
     ), {status:200, headers:{'Content-Type':'application/json'}});
     """.replace('POSTING', json.dumps(posting))
     html = (web / 'index.html').read_text().replace('<script src="app.js" defer></script>', '')

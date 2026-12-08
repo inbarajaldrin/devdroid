@@ -1357,6 +1357,8 @@
     const cleared = items.filter((x) => x.cleared).length;
     return { open: items.length - cleared, cleared, total: items.length };
   }
+  // The run agent's curated batch, still open, in its order: Jobs' "New for you" and Home's one-tap button.
+  const curatedPicks = () => todayItems().filter(x => !x.cleared).map(x => x.p);
   function nextOpenAfter(id) {
     const items = (S.batch && Array.isArray(S.batch.items) ? S.batch.items : []).map((it) => it && it.record && it.record.id).filter(Boolean);
     const open = items.filter((x) => x !== id && isOpenStatus((S.byId.get(x) || {}).status));
@@ -1430,6 +1432,38 @@
     if (a.has_reply) return 'active';
     return ['submitted', 'submitting', 'unconfirmed', 'viewed', 'under_review', 'waiting'].includes(a.state) ? 'waiting' : 'active';
   }
+  // Home's one tap for the day's curated picks. It goes through the same current request as Apply to N
+  // (GET /today for the exact preview, then POST /today/apply naming these ids). In two-tap mode it is the
+  // fill-only first tap.
+  function picksButton(picks) {
+    const done = S.homeRequest ? h('p', {class: 'small home-apply-note', role: 'status'}, S.homeRequest) : null;
+    if (!picks.length) return done;
+    const oneTap = S.context?.settings?.review_mode === 'one_tap';
+    const ids = picks.map(p => p.id);
+    const label = oneTap ? `Apply to these ${ids.length}` : `Fill these ${ids.length}`;
+    const button = h('button', {type: 'button', class: 'btn primary home-apply', 'data-apply-picks': String(ids.length)}, label);
+    const status = h('p', {class: 'small home-apply-note', role: 'status'},
+      oneTap ? 'Fills and sends each one. Anything unclear or flagged waits for you in Questions.' : 'Fills each one for you to check before it is sent.');
+    button.addEventListener('click', async () => {
+      if (button.disabled) return;
+      button.disabled = true; button.textContent = oneTap ? 'Applying…' : 'Filling…';
+      try {
+        const same = S.today && JSON.stringify(S.today.items.map(item => item.id)) === JSON.stringify(ids);
+        const shown = same ? S.today : await api('/today?ids=' + encodeURIComponent(ids.join(',')));
+        S.request = await api('/today/apply', {method: 'POST', body: {ids, by: BY, seen: shown?.seen || undefined}});
+        const paused = S.request.delivery?.error?.code === 'REVIEW_COPY';
+        S.homeRequest = paused ? `Your request for these ${ids.length} is saved. This review copy pauses websites, agents and sending.`
+          : S.request.state === 'delivery_failed' ? `Your request for these ${ids.length} is saved, but your agent did not get it. Ask your agent to check it.`
+          : oneTap && S.request.state === 'queued' ? `Applying to ${ids.length}. Sent ones move to Applied.`
+          : `Filling ${ids.length}. Each one comes to Questions for you to check.`;
+        refreshAll({quiet: true});
+      } catch (error) {
+        status.textContent = error.message; status.classList.add('warn-line');
+        button.disabled = false; button.textContent = label;
+      }
+    });
+    return h('div', {class: 'home-apply-wrap'}, done, button, status);
+  }
   function homeLink(label, count, href, action) {
     return h('a', {class: 'home-row', href}, h('span', {class: 'grow'}, h('b', {class: 'num'}, String(count)), ' ', label),
       h('span', {class: 'small'}, action));
@@ -1471,6 +1505,7 @@
       }
     }}, input, add);
     const all = S.postings.filter(p => p.application);
+    const picks = curatedPicks();
     const ready = S.context?.settings?.review_mode === 'one_tap' ? [] : S.postings.filter(readyToSend);
     const questions = pendingQuestions();
     const signins = questions.filter(isSignIn);
@@ -1489,7 +1524,7 @@
     const needs = h('section', {class: 'home-card'}, h('h2', null, modWording('home.needs', 'Needs you')),
       homeLink('ready to send', ready.length, '#/questions', 'Questions'),
       homeLink('questions to answer', questions.length, '#/questions', 'Questions'),
-      homeLink('new jobs to approve', S.postings.filter(p => isOpenStatus(p.status)).length, '#/jobs', 'Jobs'),
+      homeLink('new jobs to approve', picks.length, '#/jobs', 'Jobs'), picksButton(picks),
       ...signins.map(q => h('a', {class: 'home-row', href: '#/settings/signins', onclick: event => {
         const site = signInSite(q); if (site) { event.preventDefault(); openSignIn(site, event.currentTarget); }
       }}, h('span', {class: 'grow'}, q.title), h('span', {class: 'small'}, 'Sign in'))));
@@ -1561,9 +1596,11 @@
     };
     const draw = () => {
       const q = S.query.trim().toLowerCase();
-      const posts = S.postings.filter(p => p.status !== 'variant' && (S.jobFilter !== 'new' || isOpenStatus(p.status)) &&
-        (!q || `${p.title} ${p.company} ${p.location || ''}`.toLowerCase().includes(q)))
-        .sort((a, b) => String(b.first_seen || '').localeCompare(String(a.first_seen || '')));
+      const match = p => !q || `${p.title} ${p.company} ${p.location || ''}`.toLowerCase().includes(q);
+      // New for you: only the run agent's curated batch, in its order. All jobs: the full list, newest first.
+      const posts = S.jobFilter === 'new' ? curatedPicks().filter(match) :
+        S.postings.filter(p => p.status !== 'variant' && (p.kind || 'job') === 'job' && match(p))
+          .sort((a, b) => String(b.first_seen || '').localeCompare(String(a.first_seen || '')));
       const row = p => {
         const tick = isOpenStatus(p.status) ? h('input', {type: 'checkbox', checked: S.selectedJobs.has(p.id), 'data-job-select': p.id,
           'aria-label': `Select ${p.title} at ${p.company}`, onchange: event => {
@@ -1588,7 +1625,9 @@
           return h('section', {class: 'group'}, toggle, content);
         }));
       } else rows.replaceChildren(...posts.map(row));
-      if (!posts.length) rows.append(h('div', {class: 'empty'}, S.loaded.postings ? modWording('listings.empty', 'No jobs here yet.') : 'Loading jobs…'));
+      if (!posts.length) rows.append(h('div', {class: 'empty'}, !S.loaded.postings ? 'Loading jobs…' :
+        S.jobFilter === 'new' && !q ? modWording('listings.empty', 'No new picks. The daily run puts the day\'s picks here.') :
+          modWording('listings.empty', 'No jobs here yet.')));
     };
     input.addEventListener('input', () => { S.query = input.value; draw(); });
     pane.replaceChildren(pageTitle(modWording('jobs.title', 'Jobs')), h('div', {class: 'segmented', 'aria-label': 'Jobs shown'},
