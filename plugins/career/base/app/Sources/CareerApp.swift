@@ -161,7 +161,7 @@ struct ShellView: View {
         }
         .onOpenURL { url in
             if url.host == "pair" { link = url.absoluteString; Task { await pair(link) } }
-            else if ["questions", "today", "home", "jobs", "applied", "you"].contains(url.host ?? "") {
+            else if ["questions", "today", "home", "jobs", "applied", "settings", "you"].contains(url.host ?? "") {
                 fragment = "#/" + (url.host ?? "today")
                 if let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "id" })?.value {
                     fragment += "/" + id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)!

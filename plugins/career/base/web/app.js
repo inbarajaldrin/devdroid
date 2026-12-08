@@ -929,7 +929,7 @@
 
   function showKeys() {
     const rows = [
-      ['1', 'Home'], ['2', 'Jobs'], ['3', 'Questions'], ['4', 'Applied'], ['5', 'You'], ['j / k', 'Next / previous row'], ['Enter', 'Open the row'],
+      ['1', 'Home'], ['2', 'Jobs'], ['3', 'Questions'], ['4', 'Applied'], ['5', 'Settings'], ['j / k', 'Next / previous row'], ['Enter', 'Open the row'],
       ['/', 'Search the inbox'], ['Esc', 'Back to the list, or leave a text box'], ['r', 'Refresh'],
       ['a / s', 'Approve / Skip the open posting'], ['y / n', 'Yes / No on a yes-no question'],
       ['c', 'Write a comment on the open question'], ['Enter', 'Send from a text box'], ['Shift + Enter', 'New line in a text box'],
@@ -980,7 +980,7 @@
     if (parts[0] === 'questions') return { tab: 'questions', id };
     if (parts[0] === 'posting') return { tab: 'inbox', id };
     if (['inbox', 'listings', 'jobs'].includes(parts[0])) return { tab: 'inbox', id: null };
-    if (parts[0] === 'you') return { tab: 'you', id: ['personal', 'agents', 'preferences', 'signins'].includes(parts[1]) ? parts[1] : null };
+    if (['settings', 'you'].includes(parts[0])) return { tab: 'settings', id: ['personal', 'agents', 'preferences', 'signins'].includes(parts[1]) ? parts[1] : null };
     if (parts[0] === 'description') return { tab: 'description', id };
     if (parts[0] === 'pair') return { tab: 'pair', id: null };
     if (parts[0] === 'setup') return { tab: 'setup', id: null };
@@ -1031,7 +1031,7 @@
       return renderPair(main);
     }
     if (S.route.tab === 'setup') return renderSetup(main);
-    if (S.route.tab === 'you') return renderYou(main, S.route.id);
+    if (S.route.tab === 'settings') return renderSettings(main, S.route.id);
     if (S.route.tab === 'description') return renderDescription(main, S.route.id);
     if (S.route.tab === 'mod') return renderModPage(main, S.route.id);
     const kind = S.route.tab;
@@ -1288,7 +1288,7 @@
       homeLink('ready to send', ready.length, '#/questions', 'Questions'),
       homeLink('questions to answer', questions.length, '#/questions', 'Questions'),
       homeLink('new jobs to approve', S.postings.filter(p => isOpenStatus(p.status)).length, '#/jobs', 'Jobs'),
-      ...signins.map(q => h('a', {class: 'home-row', href: '#/you/signins', onclick: event => {
+      ...signins.map(q => h('a', {class: 'home-row', href: '#/settings/signins', onclick: event => {
         const site = signInSite(q); if (site) { event.preventDefault(); openSignIn(site, event.currentTarget); }
       }}, h('span', {class: 'grow'}, q.title), 'Sign in')));
     const target = S.context?.settings?.daily_target;
@@ -1582,7 +1582,7 @@
     if (r.tab === 'questions') return r.id ? questionHash(r.id) : '#/questions';
     if (r.tab === 'today') return r.id ? todayHash(r.id) : '#/home';
     if (r.tab === 'inbox') return r.id ? postingHash(r.id) : '#/jobs';
-    if (r.tab === 'you') return '#/you' + (r.id ? '/' + r.id : '');
+    if (r.tab === 'settings') return '#/settings' + (r.id ? '/' + r.id : '');
     return '#/questions';
   }
 
@@ -2872,7 +2872,7 @@
       if (human) {
         item.append(h('p', {class: 'small muted'}, q.context || 'Complete this step on the website, then mark it done here.'),
           ...(q.command ? [commandBlock(q.command)] : []),
-          ...(/SIGN_IN|ACCOUNT/i.test(q.applies_to.human_step) ? [h('a', {class: 'btn small', href: '#/you/signins', onclick: event => {
+          ...(/SIGN_IN|ACCOUNT/i.test(q.applies_to.human_step) ? [h('a', {class: 'btn small', href: '#/settings/signins', onclick: event => {
             const site = signInSite(q); if (site) { event.preventDefault(); openSignIn(site, event.currentTarget); }
           }}, 'Sign in')] : []),
           h('button', {type: 'button', class: 'btn small', 'aria-pressed': String(d.answered === 'Confirmed'), onclick: event => {
@@ -3396,19 +3396,19 @@
       h('label', {class: 'settings-field'}, 'Time', at), h('label', {class: 'settings-field'}, 'Time zone', timezone))),
       read: () => ({enabled: enabled.checked, interval_seconds: Number(interval.value), at: interval.value === '86400' ? at.value || null : null, timezone: timezone.value})};
   }
-  function renderYou(main, page) {
-    S.view = 'you';
-    const shell = h('section', {class: 'single stack you-page'});
+  function renderSettings(main, page) {
+    S.view = 'settings';
+    const shell = h('section', {class: 'single stack settings-page'});
     main.replaceChildren(shell);
     if (!S.context?.settings) {
-      shell.append(pageTitle('You'), h('p', {class: 'muted'}, S.contextError || 'Loading your preferences…'),
+      shell.append(pageTitle('Settings'), h('p', {class: 'muted'}, S.contextError || 'Loading your preferences…'),
         h('button', {type: 'button', class: 'btn', onclick: () => refreshAll({announce: true})}, 'Reload'));
       return;
     }
     const settings = S.context.settings;
     const titles = {personal: 'Personal info', agents: 'Agents', preferences: 'Job preferences', signins: 'Sign-ins'};
-    if (page) shell.append(backButton('#/you', 'You'));
-    shell.append(pageTitle(titles[page] || 'You'));
+    if (page) shell.append(backButton('#/settings', 'Settings'));
+    shell.append(pageTitle(titles[page] || 'Settings'));
     if (page === 'agents') { const box = h('div', {class: 'stack'}); shell.append(box); renderRoleSettings(box); return; }
     if (page === 'personal') {
       const profile = structuredClone(S.context.profile), revision = S.context.revision;
@@ -3488,7 +3488,7 @@
       if (event.currentTarget.open && !notificationBody.childNodes.length) renderNotificationSettings(notificationBody);
     }}, h('summary', null, 'WhatsApp connection'), notificationBody); shell.append(notifications);
     shell.append(h('section', {class: 'settings-card'}, h('h2', null, 'More'), Object.entries(titles).map(([id, title]) =>
-      h('a', {href: '#/you/' + id, class: 'settings-link'}, h('span', {class: 'grow'}, title), icon('chevron')))),
+      h('a', {href: '#/settings/' + id, class: 'settings-link'}, h('span', {class: 'grow'}, title), icon('chevron')))),
       h('a', {href: '#/setup', class: 'small'}, 'Continue setup'));
   }
 
@@ -3592,7 +3592,7 @@
         h('div', { class: 'hint' }, 'The token stays in this browser’s local storage and is sent only to this page’s own server. It never goes into a URL. Forget removes it.')),
       h('div', { class: 'card small muted' },
         h('div', { class: 'sub-head', style: 'margin-top:0' }, 'About this page'),
-        h('p', null, 'Job Search: Home, Jobs, Questions, Applied and You. Your phone and browser use the same saved information.'),
+        h('p', null, 'Job Search: Home, Jobs, Questions, Applied and Settings. Your phone and browser use the same saved information.'),
         h('p', null, 'Server: ', extLink(PUBLIC_WEB)),
         h('p', null, `You are on ${location.host}. Each address keeps its own pairing, so pair once per address, with the link from serve.py --pair. The token never goes into a URL. Question links from WhatsApp open here on a laptop and in the phone app on an iPhone.`))));
     if (!paired) setTimeout(() => ta.focus(), 0);
@@ -3716,7 +3716,7 @@
       case '2': e.preventDefault(); go('#/inbox'); break;
       case '3': e.preventDefault(); go('#/questions'); break;
       case '4': e.preventDefault(); go('#/applied'); break;
-      case '5': e.preventDefault(); go('#/you'); break;
+      case '5': e.preventDefault(); go('#/settings'); break;
       case '/': { const s = $('input.search'); if (s) { e.preventDefault(); if (S.route.id && !WIDE.matches) go('#/inbox'); s.focus(); s.select(); } break; }
       case 'r': e.preventDefault(); refreshAll({ announce: true }); break;
       case 'j': e.preventDefault(); moveRow(1); break;
@@ -3920,7 +3920,7 @@
       C.postingContext = S.byId.has(S.route.id) ? S.route.id : q?.posting_id || q?.applies_to?.posting_id || null;
       const p = S.byId.get(C.postingContext);
       $('.chat-title .s').textContent = p ? `${p.company} · ${p.title}` :
-        ({today: 'Home', inbox: 'Jobs', questions: 'Questions', applied: 'Applied', you: 'You'})[S.route.tab] || 'Your job search';
+        ({today: 'Home', inbox: 'Jobs', questions: 'Questions', applied: 'Applied', settings: 'Settings'})[S.route.tab] || 'Your job search';
       chatRender(true);
       chatPoll();
       setTimeout(() => $('#chat-input').focus(), 0);
@@ -4280,7 +4280,7 @@
 
   // ---------- boot ----------
   function boot() {
-    for (const [id, name] of [['today', 'home'], ['inbox', 'briefcase'], ['questions', 'question'], ['applied', 'plane'], ['you', 'user']]) {
+    for (const [id, name] of [['today', 'home'], ['inbox', 'briefcase'], ['questions', 'question'], ['applied', 'plane'], ['settings', 'user']]) {
       $(`[data-tab="${id}"] .tab-icon`).replaceChildren(icon(name));
     }
     $('#btn-refresh').append(icon('refresh'));

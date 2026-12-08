@@ -6,7 +6,7 @@ secure pairing, link sharing and notification preferences.
 
 ## Screens
 
-The floating bar opens Home, Jobs, Questions, Applied and You. The chat bubble
+The floating bar opens Home, Jobs, Questions, Applied and Settings. The chat bubble
 opens a conversation over the current screen. It remembers its left or right
 side, moves above visible actions, hides while scrolling down and returns when
 scrolling stops. Reading a reply acknowledges the server's shared read cursor.
@@ -43,7 +43,7 @@ scrolling stops. Reading a reply acknowledges the server's shared read cursor.
   observation and offers the saved original URL when present, otherwise a
   message to the agent to open it. What was sent shows the saved application
   without editing or submission controls.
-- **You** holds phone pairing, Applying and Schedule, then Personal info,
+- **Settings** holds phone pairing, Applying and Schedule, then Personal info,
   Agents, Job preferences and Sign-ins. Personal and preference edits compare
   the displayed revision before saving, including setup's current learning
   state. Review mode and the learning window update that existing state without
@@ -58,7 +58,7 @@ scrolling stops. Reading a reply acknowledges the server's shared read cursor.
 Setup uses the existing resumable interview and first-application tour. Each
 step shows ordinary form controls and its saved facts. Advanced JSON import is
 available for structured answers. Review, What was sent, Full description,
-setup and the four You pages use the same typography, spacing and cards as the
+setup and the four Settings pages use the same typography, spacing and cards as the
 main screens.
 
 ## Shared contracts
