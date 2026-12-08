@@ -24,7 +24,7 @@ All site knowledge is outside this home, in `~/.opencli/clis/<site>/`: searches,
 
 There is no career `adapters/` directory or required site skill. The shared `jobs` login lives in sign-in's folder; WhatsApp state lives in /text's folder.
 
-The plugin supplies a neutral website and thin phone shell. User changes belong in mods: tabs, panels, row columns, actions and grouping. Updates replace the base and reload compatible mods. Disable and flag an incompatible mod; never silently discard it. Rebuild/install the phone shell only when the shell changes. Keep personal data and credentials out of plugin code, URLs, adapters and public repositories.
+The plugin supplies a neutral website and thin phone shell. User changes belong in mods (`docs/mods.md`): wording, colours, panels, views, tabs, row columns and grouping, over the base's data and actions. Swipe mode for Jobs is an example mod in `skills/jobs/examples/mods/web/`; install it by copying both files into `mods/web/` when the user asks for it. Updates replace the base and reload compatible mods. Disable and flag an incompatible mod; never silently discard it. Rebuild/install the phone shell only when the shell changes. Keep personal data and credentials out of plugin code, URLs, adapters and public repositories.
 
 ## Onboarding planning and answers
 

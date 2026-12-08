@@ -54,6 +54,7 @@ struct ShellView: View {
     @State private var ready = false
     @State private var busy = false
     @State private var fragment = "#/home"
+    @State private var navigation = 0
     @State private var sharing = false
     @State private var phoneOptions = false
     @StateObject private var notifications = PhoneNotifications.shared
@@ -65,7 +66,7 @@ struct ShellView: View {
         NavigationStack {
             Group {
                 if let pairing, ready, let url = pairing.webURL {
-                    ServerWebView(pairing: pairing, url: url, fragment: fragment,
+                    ServerWebView(pairing: pairing, url: url, fragment: fragment, navigation: navigation,
                                   onPhoneOptions: { phoneOptions = true }) { message in error = message; ready = false }
                 } else {
                     Form {
@@ -149,7 +150,7 @@ struct ShellView: View {
         .alert("Shared links", isPresented: $incoming.showNotice) {
             Button("OK", role: .cancel) {}
         } message: { Text(incoming.notice) }
-        .onChange(of: incoming.imported) { _, _ in fragment = "#/jobs" }
+        .onChange(of: incoming.imported) { _, _ in show("#/jobs") }
         .onChange(of: notifications.notice) { _, message in
             if !message.isEmpty { notificationAlert = true }
         }
@@ -157,18 +158,22 @@ struct ShellView: View {
             Button("OK", role: .cancel) {}
         } message: { Text(notifications.notice) }
         .onChange(of: notifications.pendingRoute) { _, route in
-            if ready, let route { fragment = route.fragment; notifications.consumeRoute() }
+            if ready, let route { show(route.fragment); notifications.consumeRoute() }
         }
         .onOpenURL { url in
             if url.host == "pair" { link = url.absoluteString; Task { await pair(link) } }
             else if ["questions", "today", "home", "jobs", "applied", "settings", "you"].contains(url.host ?? "") {
-                fragment = "#/" + (url.host ?? "today")
+                var value = "#/" + (url.host ?? "today")
                 if let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "id" })?.value {
-                    fragment += "/" + id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)!
+                    value += "/" + id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)!
                 }
+                show(value)
             }
         }
     }
+
+    /// Every request navigates, even to the route shown last: the person may have moved on inside the web view.
+    @MainActor private func show(_ value: String) { fragment = value; navigation &+= 1 }
 
     @MainActor private func importSharedLinks() async {
         await incoming.receive(pairing: pairing) { url in
@@ -186,7 +191,7 @@ struct ShellView: View {
             guard self.pairing == pairing else { return }
             ready = true; error = ""
             await importSharedLinks()
-            if let route = notifications.pendingRoute { fragment = route.fragment; notifications.consumeRoute() }
+            if let route = notifications.pendingRoute { show(route.fragment); notifications.consumeRoute() }
         }
         catch { ready = false; self.error = error.localizedDescription }
     }
@@ -225,6 +230,7 @@ struct ServerWebView: UIViewRepresentable {
     let pairing: Pairing
     let url: URL
     let fragment: String
+    let navigation: Int
     let onPhoneOptions: () -> Void
     let onFailure: (String) -> Void
     func makeCoordinator() -> Coordinator { Coordinator(origin: url, onPhoneOptions: onPhoneOptions, onFailure: onFailure) }
@@ -246,11 +252,13 @@ struct ServerWebView: UIViewRepresentable {
         destination.fragment = String(fragment.dropFirst())
         web.load(URLRequest(url: destination.url!))
         context.coordinator.fragment = fragment
+        context.coordinator.navigation = navigation
         return web
     }
     func updateUIView(_ web: WKWebView, context: Context) {
-        if context.coordinator.fragment != fragment {
+        if context.coordinator.fragment != fragment || context.coordinator.navigation != navigation {
             context.coordinator.fragment = fragment
+            context.coordinator.navigation = navigation
             let encoded = try! JSONSerialization.data(withJSONObject: [fragment])
             web.evaluateJavaScript("location.hash = \(String(decoding: encoded, as: UTF8.self))[0]")
         }
@@ -260,6 +268,7 @@ struct ServerWebView: UIViewRepresentable {
         let onPhoneOptions: () -> Void
         let onFailure: (String) -> Void
         var fragment = ""
+        var navigation = 0
         init(origin: URL, onPhoneOptions: @escaping () -> Void, onFailure: @escaping (String) -> Void) {
             self.origin = origin; self.onPhoneOptions = onPhoneOptions; self.onFailure = onFailure
         }

@@ -5,8 +5,9 @@ from subprocess import run as provider_run
 from integrations import Text, script
 from runtime import Refused, now, read_json, write_json
 
-KIND_ROUTES = {'question': 'questions', 'daily-summary': 'today', 'application-review': 'today',
-               'submission': 'applied', 'chat': 'today', 'notice': 'today'}
+# Waiting on you and Ready to send both live under Questions; mail replies belong to Applied.
+KIND_ROUTES = {'question': 'questions', 'daily-summary': 'today', 'application-review': 'questions',
+               'submission': 'applied', 'mail': 'applied', 'chat': 'today', 'notice': 'today'}
 
 
 def save_outbox(path, rows):
