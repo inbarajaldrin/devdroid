@@ -958,6 +958,57 @@ body.chat-open .chat-fab { display: none; }
   .back { margin-bottom: 10px; }
   input:not([type=checkbox]):not([type=radio]), textarea, select { font-size: 16px; }
 }
+/* Wide screens (laptop, iPad landscape): desktop conventions over the same data and actions. A left sidebar
+   replaces the floating bar, lists sit beside their detail, and reading content keeps a comfortable width.
+   Phone width keeps the designed layout above. */
+@media (min-width: 920px) {
+  :root { --side: 216px; --tab-bottom: 24px; }
+  .topbar { position: fixed; top: 0; bottom: 0; left: 0; width: var(--side); height: auto; display: flex; flex-direction: column;
+    align-items: stretch; gap: 0; padding: 18px 12px; background: var(--fill); border-right: 1px solid var(--sep); z-index: 30; pointer-events: auto; }
+  .topbar .brand { display: inline-flex; margin: 2px 8px 18px; font-size: 17px; }
+  .topbar .tabs { position: static; transform: none; width: auto; flex-direction: column; justify-content: flex-start; gap: 2px; padding: 0;
+    background: none; border: 0; border-radius: 0; box-shadow: none; overflow: visible; }
+  .tabs a { flex: none; flex-direction: row; justify-content: flex-start; gap: 10px; min-width: 0; padding: 8px 10px; font-size: 14px; border-radius: 9px; color: var(--fg2); }
+  .tabs a[aria-current=page] { background: var(--card); color: var(--accent); box-shadow: 0 1px 3px #0000000f; }
+  .tabs a:hover { background: var(--fill-strong); }
+  .tab-icon, .tab-icon svg { width: 18px; height: 18px; line-height: 18px; font-size: 16px; }
+  .tabs .count { position: static; margin-left: auto; font-size: 11px; line-height: 18px; min-width: 20px; padding: 0 6px; }
+  #tab-settings { order: 9; }
+  main, #toasts { margin-left: var(--side); }
+  #toasts { left: var(--side); margin-left: 0; }
+  body > #btn-refresh { right: 20px; top: 14px; }
+  main { padding-bottom: 40px; }
+  .single { max-width: 720px; margin: 0 auto; padding: 24px 32px 60px; }
+  body[data-screen=today] .split { max-width: 720px; }
+  body[data-screen=today] .pane-list, body[data-screen=today] .pane-detail { padding: 24px 32px 60px; }
+  body[data-screen=inbox] .split, body[data-screen=applied] .split, body[data-screen=questions] .split {
+    display: grid; grid-template-columns: minmax(320px, 400px) minmax(0, 1fr); max-width: 1240px; margin: 0;
+    height: 100dvh; }
+  body[data-screen=questions] .split:not(.has-detail) .pane-detail, body[data-screen=questions] .split.has-detail .pane-list { display: block !important; }
+  body[data-screen=inbox] .pane-list, body[data-screen=applied] .pane-list, body[data-screen=questions] .pane-list {
+    border-right: 1px solid var(--sep); overflow-y: auto; padding: 20px 20px 40px; }
+  .split .pane-detail { overflow-y: auto; padding: 28px 40px 60px; }
+  .split .pane-detail > *, .split .pane-detail .detail-inner { max-width: 760px; margin-left: 0; margin-right: 0; }
+  .split .pane-detail .actionbar .inner { margin: 0; }
+  .pane-detail .back { display: none; }
+  .actionbar { bottom: 0; }
+  .job-selection { bottom: 0; }
+  .chat-fab, body:has(.pane-detail .actionbar) .chat-fab, body:has(.pane-detail .composer) .chat-fab { right: 24px; }
+  /* Chat opens as a side sheet that pushes content aside instead of dimming or covering the list. */
+  .chat-backdrop { display: none; }
+  body.chat-open { overflow: auto; }
+  body.chat-open main { margin-right: 400px; }
+  .chat-panel, body:has(.pane-detail .actionbar) .chat-panel, body:has(.pane-detail .composer) .chat-panel {
+    top: 0; bottom: 0; right: 0; width: 400px; height: auto; border-radius: 0; border: 0; border-left: 1px solid var(--sep); animation: none; }
+  .chat-head { padding-top: 14px; }
+  .chat-head::before { display: none; }
+  .pane-detail .company-send { position: sticky; bottom: 16px; box-shadow: 0 4px 14px #0000001a; }
+  .pane-detail .company-send:disabled { box-shadow: none; }
+  .company-index { display: flex; flex-direction: column; margin-top: 6px; }
+  .company-index a { display: flex; gap: 10px; align-items: center; padding: 10px 10px; border-radius: 9px; color: var(--fg); }
+  .company-index a[aria-current=true] { background: var(--fill); }
+  .company-index a .small { margin-left: auto; color: var(--fg2); }
+}
 @media (prefers-color-scheme: dark) {
   .topbar .tabs { background: #28282df5; }
   .tabs a[aria-current=page] { background: #424248; color: #79b9ff; }
@@ -966,5 +1017,9 @@ body.chat-open .chat-fab { display: none; }
   .stage-waiting { background: #3c3019; color: #e2c589; }
   .stage-sent { background: #1e3527; color: #97d9a7; }
   .stage-reply { background: #302343; color: #d2b3ef; }
+}
+@media (min-width: 920px) and (prefers-color-scheme: dark) {
+  .topbar .tabs { background: none; }
+  .tabs a[aria-current=page] { background: #2c2c30; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }

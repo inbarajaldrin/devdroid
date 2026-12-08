@@ -1079,7 +1079,8 @@
   }
 
   function detailSignature(kind, id) {
-    if (!id) return `${kind}|none|${S.loaded.postings}|${S.loaded.questions}|${S.loaded.batch && JSON.stringify(todayCounts())}`;
+    if (!id) return `${kind}|none|${S.loaded.postings}|${S.loaded.questions}|${S.loaded.batch && JSON.stringify(todayCounts())}` +
+      (kind === 'questions' ? `|${S.questionCompany}|${pendingQuestions().map(q => q.id + q.status).join()}` : '');
     const rec = isPostingTab(kind) ? S.byId.get(id) : S.qById.get(id);
     const extra = kind === 'questions' && rec ? JSON.stringify([conversation(rec).turns, rec.posting_id && S.byId.has(rec.posting_id)]) : '';
     const rv = isPostingTab(kind) && S.reviews.get(id);
@@ -3073,7 +3074,19 @@
       if (!waiting.has(company)) waiting.set(company, []);
       waiting.get(company).push(q);
     }
-    pane.replaceChildren(pageTitle('Questions'), ...(!onlyCompany ? [readySection] : []), h('h2', {class: 'section-heading'}, 'Waiting on you'),
+    // Wide screens: the list holds Ready to send and one line per company; the chosen company's card fills the right pane.
+    if (!onlyCompany && WIDE.matches && pane.classList.contains('pane-list')) {
+      const chosen = groups.has(S.questionCompany) ? S.questionCompany : [...groups.keys()][0];
+      S.questionCompany = chosen;
+      return pane.replaceChildren(pageTitle('Questions'), readySection, h('h2', {class: 'section-heading'}, 'Waiting on you'),
+        groups.size ? h('nav', {class: 'company-index', 'aria-label': 'Companies'}, [...groups].map(([company, rows]) =>
+          h('a', {href: '#/questions', 'aria-current': String(company === chosen), onclick: event => {
+            event.preventDefault(); S.questionCompany = company; render({data: true, detail: true});
+          }}, h('span', null, company), h('span', {class: 'small'}, String(rows.length))))) :
+          h('p', {class: 'empty'}, 'Nothing is waiting on you.'));
+    }
+    pane.replaceChildren(...(onlyCompany && pane.classList.contains('pane-detail') ? [] : [pageTitle('Questions')]),
+      ...(!onlyCompany ? [readySection, h('h2', {class: 'section-heading'}, 'Waiting on you')] : []),
       ...[...groups].map(([company, rows]) => companyQuestionCard(company, rows, waiting.get(company))),
       ...(!groups.size ? [h('p', {class: 'empty'}, 'Nothing is waiting on you.')] : []));
   }
@@ -3128,6 +3141,7 @@
   }
 
   function renderQuestionDetail(pane, id) {
+    if (!id && WIDE.matches && S.questionCompany) return renderCompanyQuestions(pane, S.questionCompany);
     if (!id) {
       const hidden = questionsShownAsRows();
       const n = visibleQuestions().filter((q) => q.status === 'open' && !hidden.has(q.id)).length;
@@ -3903,7 +3917,7 @@
       layoutFrame = requestAnimationFrame(() => {
         layoutFrame = null;
         const tabs = $('.tabs').getBoundingClientRect(), own = fab.getBoundingClientRect();
-        let top = tabs.top - 56;
+        let top = WIDE.matches ? innerHeight - 68 : tabs.top - 56;
         const actions = [...document.querySelectorAll('.actionbar, .job-selection, .company-send, .ready-section > button')]
           .filter(node => node.offsetHeight).map(node => node.getBoundingClientRect()).sort((a, b) => b.top - a.top);
         for (const rect of actions) {
@@ -4011,8 +4025,9 @@
     fab.classList.toggle('open', open);
     document.body.classList.toggle('chat-open', open);
     $('#chat-backdrop').hidden = !open;
-    $('#main').inert = open;
-    $('.topbar').inert = open;
+    // On a phone the panel is modal over the dimmed screen; on a wide screen it is a side sheet beside the content.
+    $('#main').inert = open && !WIDE.matches;
+    $('.topbar').inert = open && !WIDE.matches;
     if (open) {
       const q = S.qById.get(S.route.id);
       C.postingContext = S.byId.has(S.route.id) ? S.route.id : q?.posting_id || q?.applies_to?.posting_id || null;
