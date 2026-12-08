@@ -154,6 +154,14 @@
   }))fields.push(field);
   let responseChallenge=false;
   const unread=(el,reason)=>{unreadable.push(reason);unknown.push({selector:selector(el),reason});};
+  // The invisible reCAPTCHA badge asks nothing of anyone; a challenge it raises is a separate frame outside it.
+  const passiveBadge=el=>{
+    if(el.tagName!=='IFRAME' || !dom.closest(el,'.grecaptcha-badge'))return false;
+    try{
+      const url=new URL(el.getAttribute('src') || '',location.href);
+      return url.protocol==='https:' && /^(?:www\.)?(?:google\.com|recaptcha\.net)$/.test(url.hostname) && /^\/recaptcha\/(?:api2|enterprise)\/anchor(?:\/|$)/.test(url.pathname);
+    }catch{return false;}
+  };
   const checkboxGroup=el=>{
     if(el.type!=='checkbox' || !el.name)return null;
     const group=Array.from(dom.all('input[type=checkbox]')).filter(r=>dom.root(r)===dom.root(el) && r.name===el.name && r.form===el.form && !r.disabled && choiceVisible(r));
@@ -264,7 +272,7 @@
     fields.push(field);
   }
   for(const el of dom.all('[role=combobox],[role=listbox],[role=checkbox],[role=switch],[role=textbox],[role=searchbox],[role=radio],[role=slider],[role=spinbutton],[contenteditable],[aria-required=true],iframe')){
-    if(belongs(el) && visible(el) && !ownedMenus.has(el) && !el.matches('input,select,textarea') && !el.querySelector('input,select,textarea') && (el.tagName==='IFRAME' || el.isContentEditable || !el.hasAttribute('contenteditable')))unread(el,'Unread widget: '+name(el));
+    if(belongs(el) && visible(el) && !ownedMenus.has(el) && !passiveBadge(el) && !el.matches('input,select,textarea') && !el.querySelector('input,select,textarea') && (el.tagName==='IFRAME' || el.isContentEditable || !el.hasAttribute('contenteditable')))unread(el,'Unread widget: '+name(el));
   }
   for(const el of dom.all('[aria-pressed]'))if(belongs(el) && visible(el) && !ownedButtons.has(el))unread(el,'Unread button answer: '+name(el));
   for(const el of dom.all('*',activeForm || document.body))if(belongs(el) && visible(el) && el.tagName.includes('-') && el.matches('[tabindex]:not([tabindex="-1"]),[role=button]') && !dom.all('input,select,textarea,button,[role=combobox],[role=listbox],[contenteditable=true]',el).length)unread(el,'Custom or shadow control requires a workspace reader');
@@ -275,7 +283,13 @@
     const accessible=el.getAttribute('aria-label') || (el.getAttribute('aria-labelledby') || '').split(/\s+/).map(id=>text(ref(el,id))).join(' ').trim() || label;
     return {name:label || accessible,visible_name:label,accessible_name:accessible,selector:selector(el),form:formKey(el),enabled:!el.matches(':disabled') && el.getAttribute('aria-disabled')!=='true',tag:el.tagName.toLowerCase(),type:el.matches('button,input')?el.type:null,in_form:!!formOf(el),href:el.href || null,blocking:!!el.closest('dialog,[aria-modal=true],[role=alertdialog]')};
   });
-  for(const c of controls)if(c.visible_name && c.visible_name.toLowerCase()!==c.accessible_name.toLowerCase())unreadable.push('Visible and accessible control names disagree');
+  // A disagreeing name matters when either name could steer the application (navigation or a final action).
+  // Other disagreeing buttons (icon toggles, "Add" with a fuller label) are never chosen as a final control.
+  const steering=/\b(?:submit|send|apply|next|continue|review|save|finish|confirm|done|proceed|complete)\b/i;
+  for(const c of controls)if(c.visible_name && c.visible_name.toLowerCase()!==c.accessible_name.toLowerCase()){
+    if(steering.test(c.visible_name+' '+c.accessible_name))unreadable.push('Visible and accessible control names disagree');
+    else c.names_disagree=true;
+  }
   const body=document.body?.innerText || '',heading=text(Array.from(dom.all('h1,h2,legend,[aria-current=step]')).find(visible)) || document.title || 'Application';
   const agreement=value=>/\bby\s+(?:submitting|applying|clicking|selecting|sending|continuing)\b/i.test(value) && /\b(?:agree|accept|consent|acknowledge|authori[sz]e|certif(?:y|ication)|terms|privacy|arbitration|policy)\b/i.test(value);
   const submission_terms=Array.from(dom.all('p,small,div,span,label,section')).filter(el=>visible(el) && !dom.closest(el,'footer,nav') && agreement(text(el)) && !Array.from(el.children).some(c=>agreement(text(c)))).map(text).filter((v,i,a)=>a.indexOf(v)===i).join('\n');
@@ -292,11 +306,11 @@
     applicationControls.length>0 && applicationControls.every(el=>dom.contains(modal,el));
   const blockingSurfaces=dom.all('dialog,[aria-modal=true],[role=alertdialog]').filter(visible).filter(modal=>!holdsApplication(modal));
   const blockingModal=blockingSurfaces.length>0;
-  const candidates=controls.filter(c=>c.tag!=='a');
+  const candidates=controls.filter(c=>c.tag!=='a' && !c.names_disagree);
   const namedFinal=candidates.filter(c=>/^(?:submit|send)(?: (?:my|your|this))? application$/i.test(c.name));
   return {url:location.href,text:body,fields,controls,errors,repeaters:structured.repeaters,confirmation:null,ready:document.readyState==='complete',busy:dom.all('[aria-busy=true],[role=progressbar]').some(el=>visible(el) && (el.getAttribute('role')!=='progressbar' || !el.hasAttribute('aria-valuenow'))),progress:dom.all('[role=progressbar][aria-valuenow]').filter(visible).map(el=>el.getAttribute('aria-valuenow')),blocked:blockingModal,blocking_surfaces:blockingSurfaces.map(selector),heading,submission_terms,
     unreadable:forms.length>1?unreadable.concat('Choose the application form explicitly'):unreadable,unknown,
     account_creation:Array.from(dom.all('h1,h2,form legend')).some(el=>visible(el) && !dom.closest(el,'footer,nav') && /create (?:your |an? )?(?:candidate |careers? )?(?:account|profile)|\bsign\s*up\b|\bregister(?: to apply)?\b/i.test(text(el))),
-    challenge:responseChallenge || /verify (?:that )?you are human|security (?:challenge|check)|device check|solve (?:the |this )?captcha/i.test(body) || Array.from(dom.all('iframe')).some(el=>visible(el) && /captcha|challenge|verification|(?:device|security) check/i.test(el.title+' '+el.getAttribute('aria-label')+' '+el.getAttribute('src'))),
+    challenge:responseChallenge || /verify (?:that )?you are human|security (?:challenge|check)|device check|solve (?:the |this )?captcha/i.test(body) || Array.from(dom.all('iframe')).some(el=>visible(el) && !passiveBadge(el) && /captcha|challenge|verification|(?:device|security) check/i.test(el.title+' '+el.getAttribute('aria-label')+' '+el.getAttribute('src'))),
     signed_out:fields.some(f=>f.type==='password'),step:{id:location.pathname+location.search+'#'+heading,label:heading},next_control:null,previous_control:null,apply_control:null,submit_control:namedFinal.length===1?namedFinal[0]:candidates.length===1?candidates[0]:null};
 })()
