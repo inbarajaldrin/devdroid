@@ -54,49 +54,57 @@ export PROVE="$HOME/.local/share/career-proving/home"
 
 ### 1.1 The reconciled release is installed
 
-The runbook's "Release integration prerequisite" is not met today. Checked on
-2026-12-08 with read-only git and a trial merge in a throwaway worktree (since removed):
+The reconciliation is done on `career-update-path`; the release is not. Checked on
+2026-12-08 with read-only git:
 
-- `dev` contains `signin-keystore`: merge `d481b57` (2026-12-05), and the branch tip
-  `9421046` is an ancestor of `dev`.
-- `career-update-path` does not contain it. Their merge base is `43ab3d5`
-  (2026-12-04); `dev` is 38 commits ahead of it, `career-update-path` 520.
-- Merging `dev` into `career-update-path` conflicts in six files:
+- `dev` was merged into `career-update-path`: `2eca003` ("Merge dev into
+  career-lead-reconcile"), then `1afeb03` into `career-update-path`. The tips of
+  `dev` (`5bfb511`) and `signin-keystore` (`9421046`) are ancestors of
+  `career-update-path`.
+- Both sign-in entrances are kept: `context` (career's owned browser and site grant,
+  used by `tools/integrations.py` `_proof`) and `display` (keystore's display
+  receipt, used by `tools/browser_display.py`). On `career-update-path`,
+  `node plugins/sign-in/scripts/sign-in.mjs --help` lists `migrate ... [--login
+  LOGIN]`, `display LOGIN [--site SITE]`, `context ACCOUNT --site SITE --url
+  HTTPS_URL [--action read|fill|upload]` and `carry: [--source-browser
+  ABSOLUTE_CFT_EXECUTABLE] [--offline]`.
+- The runtime checksums were regenerated: `node plugins/sign-in/scripts/runtime-check.mjs`
+  prints `Runtime checksums and file list match.`
+- `career-update-path` is not yet in `dev`.
 
-| File | Conflict | Keep |
-| --- | --- | --- |
-| `plugins/sign-in/scripts/sign-in.mjs` | 2 hunks: the command table and dispatch | Both sides: `migrate --login` and `context` (career) and `display` (keystore). Also add `--login`, `--source-browser` and `--offline` to the help text, which lists none of them today |
-| `plugins/sign-in/browser/ext-bridge.mjs` | 1 hunk: when Chrome runs headless | Keystore's `!!b.disposable` (Chrome always gets a real or owned virtual display) |
-| `plugins/sign-in/browser/runtime.sha256.json` | 4 hunks | Neither: regenerate with `node plugins/sign-in/scripts/runtime-check.mjs --update` |
-| `plugins/devdroid/scripts/update.mjs` | 2 hunks: career migration and docs migrations | Both |
-| `plugins/devdroid/tests/update.test.cjs` | 1 hunk | Both |
-| `onboarding.md` | add/add, 6 hunks | Reconcile by hand |
+What remains is not ours: the devdroid merge owner brings `career-update-path` into
+`dev` and releases it, and `/devdroid:update` installs it. Until then the installed
+runtime has `display` but not `context`, `migrate --login` or `carry
+--source-browser/--offline`, so step 2 and every fill fail with `USAGE`.
 
-`plugins/sign-in/lib/carry.mjs`, the sign-in README, SKILL.md, operations.md and
-`plugins/career/dependencies.json` merged without conflict.
-
-Career needs both sign-in entrances: `context` (owned browser and site grant, in
-`tools/integrations.py` `_proof`) and `display` (display receipt, in
-`tools/browser_display.py`). Today the installed runtime has `display` but not
-`context`, `migrate --login` or `carry --source-browser/--offline`; the career branch
-has the reverse. So step 2 and every fill fail with `USAGE` until the merge owner
-reconciles and releases, and `/devdroid:update` installs it.
-
-Check on the day:
+Check on the day, against what is installed:
 
 ```sh
-git -C "$DEVDROID" merge-base --is-ancestor signin-keystore dev && echo keystore-in-dev
+git -C "$DEVDROID" merge-base --is-ancestor 1afeb03 dev && echo reconciled-in-dev
+node "$SIGN_IN_ENTRY" --help | "$CAREER_PYTHON" -c '
+import json, sys
+usage = json.load(sys.stdin)["data"]["usage"]
+for words in ("migrate --registry FILE [--identities FILE] [--sites-from FILE] [--login LOGIN]",
+              "display LOGIN [--site SITE]",
+              "context ACCOUNT --site SITE --url HTTPS_URL [--action read|fill|upload]",
+              "carry: [--source-browser ABSOLUTE_CFT_EXECUTABLE] [--offline]"):
+    print(words in usage, words)'
 grep -o "migrate:\[0,\[[^]]*\]\]" "$SIGN_IN_ENTRY"
 grep -o "carry:\[1,\[[^]]*\]\]" "$SIGN_IN_ENTRY"
 grep -c "context:\[1,\['site','url','action'\]\]" "$SIGN_IN_ENTRY"
 grep -c "display:\[1,\['site'\]\]" "$SIGN_IN_ENTRY"
-test -f "$CAREER_TOOLS/migration.py" && test -f "$CAREER_TOOLS/review_workspace.py" && echo career-release-installed
+node "$(dirname "$SIGN_IN_ENTRY")/runtime-check.mjs"
+test -f "$CAREER_TOOLS/migration.py" && test -f "$CAREER_TOOLS/review_workspace.py" && \
+  grep -q apply_origins "$CAREER_TOOLS/site_adapters.py" && echo career-release-installed
 ```
 
-Expected: `keystore-in-dev`; the migrate line includes `'login'`; the carry line
-includes `'source-browser','offline'`; both counts are `1`; `career-release-installed`.
-Stop if any is missing. (Today the installed career `1.0.0` has neither
-`migration.py` nor `review_workspace.py`.)
+Expected: `reconciled-in-dev`; four lines starting with `True`; the migrate line
+includes `'login'`; the carry line is `carry:[1,['to','source-browser','offline']]`;
+both counts are `1`; `Runtime checksums and file list match.`;
+`career-release-installed` (the last check also proves the release carries the
+Indeed apply-site handling, section 4.6). Stop if any is missing. Today the
+installed runtime prints `False` for the migrate, context and carry lines, and the
+installed career `1.0.0` has neither `migration.py` nor `review_workspace.py`.
 
 ### 1.2 Python environment for career
 
@@ -112,22 +120,25 @@ the pinned Pillow may have no wheel for it; 3.13 is installed.)
 
 ### 1.3 The reviewed kit
 
-The kit was prepared and checked in `~/.local/share/career-lead-switchprep/`. Copy
-the reviewed files to their fixed place (the operations file names this path):
+The kit was prepared and checked in `~/.local/share/career-lead-switchprep/`; the
+import choices and the widget capture come from `~/.local/share/career-lead-dayready/`.
+Copy the reviewed files to their fixed place (the operations file names this path):
 
 ```sh
 mkdir -p "$KIT" && chmod 700 "$KIT"
 cp -p ~/.local/share/career-lead-switchprep/switch-over/{job-sites.base.json,make_job_sites.py,jobs-registry.json,career_switch_ops.py,operations.json} "$KIT/"
-cp -p ~/.local/share/career-lead-switchprep/choices.json "$KIT/"
+cp -p ~/.local/share/career-lead-dayready/switch-over/{choices.json,capture-widgets.js} "$KIT/"
+mkdir -p "$KIT/captures"
 ```
 
 | File | Purpose |
 | --- | --- |
-| `choices.json` | Aldrin's import choices from the runbook (`resume_mode: as-is`, eleven location fixes) |
+| `choices.json` | Aldrin's import choices, exactly the runbook's block: `resume_mode` as-is, `review_mode` one_tap, `daily_run` 07:00 America/Phoenix every 86400 s, `mail` on once a day, eleven location fixes |
 | `job-sites.base.json` | Hand-reviewed sites the preview does not list (section 2.2) |
 | `make_job_sites.py` | Builds `job-sites.json` from the base list and the preview's registration needs |
 | `jobs-registry.json` | One-bridge registry for `migrate --login jobs` (section 2.1) |
 | `career_switch_ops.py`, `operations.json` | The five operations the importer runs (section 5) |
+| `capture-widgets.js` | The read-only widget capture (section 4.3); `captures/` holds its output |
 
 ### 1.4 Ports, processes and the old trial home
 
@@ -154,22 +165,35 @@ mv ~/.devdroid/career ~/.devdroid/career-trial-20261103
 
 ### 1.5 The importer preview is complete
 
-Run the preview with the operations file (step 5.1 shows the full command). Today, on
-a copy of the harness, it reports `adapters.complete: false` with 19 unresolved
-conversion items (shared `apply.py` helpers and the amazon, bamboohr, indeed, lever,
-linkedin, meta, smartrecruiters and workable ports), and `migration.py ready` stops
-with `MIGRATION_ADAPTERS`. The importer owner must clear these before step 5. Steps
-2 to 4 do not depend on them.
+Run the preview with the operations file (step 5.1 shows the full command). On a
+copy of the harness with this release's code and `$KIT/choices.json` (2026-12-08):
 
-Also confirm in the preview's `settings_choices` and resulting settings:
+- `adapters.complete: true`. The move agent's runbook changes are merged
+  (`docs/harness-switch-over.md`): a harness helper the converter cannot turn into a
+  command no longer holds the move. It is kept as knowledge in its adapter's
+  `NOTES.md` (18 items in `adapters.notes_only`), and the unproved checks are listed
+  for the proving run (44 in `adapters.deferred_live_checks`: Workday 21, Lever 5,
+  SmartRecruiters 4, two each for Amazon, Jobtoolz, LinkedIn, Meta, RealHand and
+  Workable, one each for BambooHR and Indeed). Only a failed code conversion, a
+  missing browser origin or a site guide with no adapter still stops the switch
+  (`MIGRATION_ADAPTERS`).
+- 22 registration needs: the 21 company and search sites, plus `indeed-apply`
+  (smartapply.indeed.com, for `form`), which the Indeed adapter now declares
+  (section 4.6).
 
-- `daily_run` keeps `"at": "07:00"`, `"timezone": "America/Phoenix"`,
-  `"interval_seconds": 86400` (the operations script refuses to switch without them);
-- `mail.interval_seconds: 86400` (once a day);
-- `review_mode`: the import currently writes `two_tap`; Aldrin chose one tap and a
-  moved user keeps his mode (2026-12-08). Set it after the switch on his request, or
-  have the importer carry it;
-- `daily_target`: the preview derives 100 from `volume.yml`. Aldrin's number.
+The resulting settings, all in `settings_choices`:
+
+- `daily_run`: `"at": "07:00"`, `"timezone": "America/Phoenix"`, `"interval_seconds":
+  86400` (the operations script refuses to switch without them). The import never
+  turns the run on: it stays off until Aldrin turns it on in Settings > Schedule.
+- `mail`: `"enabled": true`, `"interval_seconds": 86400` (once a day).
+- `daily_target`: 100, from `harness/volume.yml` (the sum of each channel's `max`:
+  LinkedIn 50, Indeed 50, company 0). Aldrin's number to keep or change.
+- `review_mode`: `one_tap`, his choice; a moved user keeps his mode.
+- The six roles (coordinator, run agent, worker, drafter, reviewer, curator) are not
+  chosen by the import. Aldrin confirms app, model and reasoning effort for each in
+  Settings > Agents (Q19a); until the worker is chosen, an Apply is held with
+  `ROLE_INCOMPLETE`.
 
 ## 2. Import the `jobs` login and carry it offline
 
@@ -200,14 +224,15 @@ then `opencli profile list` must show alias `jobs` connected to the harness cont
 ### 2.2 The reviewed sites list
 
 `job-sites.json` is sign-in's `--sites-from` input. It holds every registration need
-from the importer preview (21 site keys, one per company login or search site, each
-with exactly the previewed domain) plus the hand-reviewed base list:
+from the importer preview (22 site keys: one per company login or search site, plus
+`indeed-apply` from the Indeed adapter's apply origin, each with exactly the previewed
+domain) plus the hand-reviewed base list:
 
 | Site key | Origin | Why |
 | --- | --- | --- |
 | `linkedin` (primary) | www.linkedin.com | harness login site; search and Easy Apply |
 | `indeed` | www.indeed.com | harness login site; search and Indeed postings |
-| `indeed-apply` | smartapply.indeed.com | Indeed's own apply form |
+| `indeed-apply` | smartapply.indeed.com | Indeed's own apply form (section 4.6); also a registration need |
 | `handshake` | asu.joinhandshake.com | harness login site |
 | `asu-sso` | weblogin.asu.edu | ASU sign-on behind Handshake |
 | `google-sso` | accounts.google.com | "Sign in with Google" used on job sites |
@@ -341,6 +366,10 @@ proof accepts only `read`, `fill` and `upload` (`lib/browser-context.mjs` line 1
 `grant` starts the `jobs` browser (it proves the owned browser context) but visits no
 site.
 
+Indeed needs both pairs below: `indeed` fill covers the "Apply with Indeed" click on
+www.indeed.com, and `indeed-apply` fill and upload cover every write in the form on
+smartapply.indeed.com (section 4.6).
+
 ```sh
 grant() { node "$SIGN_IN_ENTRY" grant jobs --site "$1" --action "$2" --resource "$3" \
   --why "Fill (not submit) job applications on $1 for the /jobs switch-over check"; }
@@ -388,7 +417,8 @@ mv "$PROVE/.private/review-copy.json" "$PROVE/.private/proving-import.json"
 "$CAREER_PYTHON" - "$PROVE/settings.json" <<'EOF'
 import json, sys
 path = sys.argv[1]; settings = json.load(open(path))
-assert settings["account"] == "jobs" and settings["review_mode"] == "two_tap", settings
+assert settings["account"] == "jobs" and settings["review_mode"] == "one_tap", settings
+settings["review_mode"] = "two_tap"
 settings["notifications"] = "Disabled"
 settings["daily_run"]["enabled"] = False
 settings["mail"]["enabled"] = False
@@ -400,8 +430,9 @@ EOF
 Expected: a JSON receipt with `"workspace": "<PROVE>"`, `"external_effects": false`,
 `"services_started": false`, `"pointer_changed": false`, then `proving settings ok`.
 The marker is renamed because this home is used for real fills; it is otherwise
-only read by `serve.py --review-copy`, which is not used here. `review_mode` stays
-`two_tap` in the proving home on purpose: there, an Apply tap fills and stops.
+only read by `serve.py --review-copy`, which is not used here. The import carries
+Aldrin's `one_tap`; the proving home is set to `two_tap` on purpose: there, an Apply
+tap fills and stops.
 
 Start the proving server in its own terminal tab (port 7496, this Mac only):
 
@@ -449,7 +480,82 @@ Avoid LinkedIn postings from Toyota Research Institute: the import gives TRI the
 Lever login, whose origin is not LinkedIn's, so the fill would refuse with
 `CONTEXT_ORIGIN`.
 
-### 4.3 Procedure for each check
+### 4.3 Read-only widget captures (before the Workday and SmartRecruiters fills)
+
+The engine refuses what it cannot read with certainty. Two kinds of widget are known
+only from the harness's notes, not from saved markup:
+
+- SmartRecruiters: the City autocomplete and the phone country-code control sit
+  inside shadow roots. The saved Bosch page (harness fixture
+  `real_bosch_oneclick.html`, 2026-11-17) holds the light DOM only; the shadow
+  contents were never saved. The engine keeps refusing them (`FORM_UNREADABLE`:
+  "Unread combobox: City", "Popup select inside a shadow root: Country code"), which
+  holds the whole first page.
+- Workday: the prompt lists and "Select One" dropdowns, rebuilt from the harness's
+  reader and notes.
+
+Before each of these two fills, capture the real markup so the engine owner can
+build exact support from it. The capture (`$KIT/capture-widgets.js`) reads
+attributes and structure only, across open shadow roots: no clicks, no typing, no
+value changes, no network; it returns no field values, only the option texts of lists
+that are open, and for SmartRecruiters the phone host's country code. Sign-in runs a
+script read-only (it blocks any change the script tries) while the site has no fill
+grant; to get that extra guard, take the captures right after 2.6, before section 3.
+Taken here, after the grants, the script still changes nothing.
+
+1. Open the application in its own task tab and give it a window (`CAP` is
+   `wcap-sr` for SmartRecruiters, `wcap-wd` for Workday; `ID` and `SITE` as in 4.4;
+   the address is the posting's `apply_url`, else its link, and must be on the site's
+   origin):
+
+   ```sh
+   URL=$("$CAREER_PYTHON" -c 'import json, sys; r = json.load(open(sys.argv[1])); print((r.get("posting") or {}).get("apply_url") or r["url"])' "$CAREER_SOURCE/harness/data/postings/ID.json")
+   node "$SIGN_IN_ENTRY" drive jobs --site SITE -- browser --session CAP open "$URL"
+   node "$SIGN_IN_ENTRY" show jobs --session CAP
+   ```
+
+2. Aldrin brings the page to the form by hand: SmartRecruiters "I'm interested";
+   Workday "Apply", "Apply Manually", his own sign-in. Then, with every list closed:
+
+   ```sh
+   node "$SIGN_IN_ENTRY" drive jobs --site SITE -- browser --session CAP run "$KIT/capture-widgets.js" \
+     > "$KIT/captures/SITE-closed.json"
+   ```
+
+3. Aldrin opens one list by hand and leaves it open, then the same `run` command
+   saves `$KIT/captures/SITE-NAME.json`. The lists to capture:
+
+   | Site | Open by hand | Save as |
+   | --- | --- | --- |
+   | SmartRecruiters | type `Tem` in City until suggestions show | `smartrecruiters-city.json` |
+   | SmartRecruiters | the phone country-code control | `smartrecruiters-country.json` |
+   | Workday | the first "Select One" dropdown (for example Country or "How Did You Hear About Us?") | `workday-select.json` |
+   | Workday | a prompt list on My Experience (type in School or Skills), if he goes that far | `workday-prompt.json` |
+
+   Workday's "Save and Continue" saves a draft in his account and sends nothing; going
+   past the first page is his choice.
+
+4. Close the capture tab: `node "$SIGN_IN_ENTRY" drive jobs --site SITE -- browser
+   --session CAP close`. Sign-in may then offer a site skill in an approval window;
+   any answer is fine.
+
+What to keep: every `captures/*.json` file and a screenshot of each open list. The
+`openers` entries show each control's shadow hosts and what its `aria-controls` names
+in its own root; each `lists` entry has a `tie` per opener (named by the opener, same
+shadow root, or inside the opener's host) and its first option texts;
+`loose_options` lists visible options outside any list (the harness read
+SmartRecruiters' options document-wide); `phone_hosts` gives the country code
+SmartRecruiters keeps on the phone field (`US` in the saved page). These say whether
+the option list is provably tied to its opener; until then the refusals stand, and
+the SmartRecruiters check is expected to stop at `FORM_UNREADABLE` (record it, 4.5).
+
+The capture was checked on local copies (2026-12-08): the SmartRecruiters copy's
+light DOM is the real saved page and its shadow contents are rebuilt from the harness
+notes; the Indeed questions page is real saved markup plus a local behaviour shim. On
+both, with lists closed and open, a deep snapshot of every element across shadow roots
+(attributes, values, focus) was identical before and after the capture.
+
+### 4.4 Procedure for each check
 
 Run one check at a time (never two on one site). `ID` is the chosen posting id,
 `SITE` its site key.
@@ -479,7 +585,8 @@ Run one check at a time (never two on one site). `ID` is the chosen posting id,
    | `ACCOUNT_REQUIRED` | The posting's company has no login yet | In the app's Questions, answer "Choose this company login" with `SITE`; run 3 again |
    | `HUMAN_SIGN_IN` | The employer site wants Aldrin to sign in | `node "$SIGN_IN_ENTRY" show jobs`; Aldrin signs in himself; run 3 again |
    | `GRANT_REQUIRED` or `BROWSER_CONTEXT` | No standing grant for this page | Back to section 3 for `SITE` |
-   | `CONTEXT_ORIGIN` or `IDENTITY_OR_PAGE` | The form left the site's origin | Record as a failed check (see 4.4, Indeed) |
+   | `CONTEXT_ORIGIN` or `IDENTITY_OR_PAGE` | The form left the site's origin, or a site is registered with another origin | Record as a failed check; for Indeed see 4.6 |
+   | `FORM_UNREADABLE` | A control the engine cannot read with certainty holds the page | Record the listed controls; SmartRecruiters' City and country code are expected (4.3) |
    | `CHROME_NO_DISPLAY` or `CHROME_HEADLESS_FALLBACK` | No real window | Stop the check |
    | A JSON record, status `ready` or with open questions | Filled up to the last page | Go to 4 |
 
@@ -524,15 +631,15 @@ one can explain. Record the error code and the `preview` output.
 2. `node "$SIGN_IN_ENTRY" bridge-down jobs` (quit the `jobs` browser);
 3. revoke the site's grants (section 3).
 
-### 4.4 What each check exercises, and known risks
+### 4.5 What each check exercises, and known risks
 
 | Check | Exercises | Known risk |
 | --- | --- | --- |
 | Workday | Multi-step form, account sign-in per tenant, upload, step navigation | Sign-in or account creation is Aldrin's step (`HUMAN_SIGN_IN`) |
-| SmartRecruiters | One-page form behind "I'm interested" | The harness's SmartRecruiters helpers are still pending conversion (1.5): expect holds, record them |
+| SmartRecruiters | One-page form behind "I'm interested" | City and the phone country code are in shadow roots whose markup was never saved: expect `FORM_UNREADABLE` on the first page until the captures (4.3) settle them; record it |
 | Greenhouse (Figure) | Single-page public form, custom questions, upload | Free-text answers need a drafter role; unconfigured, they appear as questions |
-| LinkedIn Easy Apply | Dialog steps on www.linkedin.com | LinkedIn helpers pending conversion (1.5) |
-| Indeed | Indeed Apply | "Apply now" opens smartapply.indeed.com, another origin than the posting; one application lease holds one origin, so expect `CONTEXT_ORIGIN` or `IDENTITY_OR_PAGE`. That is a real finding for the engine, not something to work around on the day |
+| LinkedIn Easy Apply | Dialog steps on www.linkedin.com | LinkedIn helpers are kept as notes, not commands (1.5): expect holds, record them |
+| Indeed | Indeed Apply: the posting on www.indeed.com, the form on smartapply.indeed.com | The engine follows "Apply with Indeed" and proves the form through `indeed-apply` (4.6). Expect the fill to stop after the first SmartApply page (`STEP_CONTROL`); the wizard's live paths are unconfirmed |
 
 Results table for the day's notes:
 
@@ -544,16 +651,65 @@ Results table for the day's notes:
 | LinkedIn Easy Apply | | | | |
 | Indeed | | | | |
 
-### 4.5 Why nothing in this path can submit (Q6)
+### 4.6 Indeed: the apply form has its own sign-in site
 
-- The terminal `fill` runs `Workflow.start` (`tools/workflow.py` line 1168), which
+Indeed's posting is on www.indeed.com; "Apply with Indeed" is a same-tab link to its
+form on smartapply.indeed.com, and sign-in binds each site to one origin. The
+converted Indeed adapter therefore declares the form's origin and the site
+registered for it (`career.json`, `platform.apply_origins`):
+`"https://smartapply.indeed.com": {"site": "indeed-apply", "path": "/beta/indeedapply/"}`
+(from the harness's `indeed_page.py` and `apply_indeed.py`). The engine then:
+
+- opens the posting through `indeed` and reads it (`context jobs --site indeed
+  --action read`);
+- follows the one native "Apply with Indeed" link whose address is exactly the
+  observed href, after checking it points under the declared path; the click is a
+  write on www.indeed.com, so it needs `indeed`'s fill grant;
+- proves every write on smartapply.indeed.com through `indeed-apply`: each fill
+  (`--action fill`) and the CV upload (`--action upload`) needs that site's own
+  grant; the `indeed` grants never cover it. A posting whose application address is
+  itself on smartapply.indeed.com is opened and proven through `indeed-apply` from
+  the start.
+
+It never guesses a site: the site comes from the adapter's declaration, and sign-in
+refuses any page outside that site's registered origin. Any other origin, or a path
+outside `/beta/indeedapply/`, still leaves the application (`WRONG_APPLICATION` or
+`IDENTITY_OR_PAGE`).
+
+What to expect, from a local run of the real engine on two loopback origins (the real
+saved job page, its link pointed at the second origin; the real saved SmartApply
+questions page; stand-in sign-in proofs bound to one origin per site):
+
+| Step | Sign-in site and action | Result |
+| --- | --- | --- |
+| Open and read the job page | `indeed` read | proved |
+| Click "Apply with Indeed" | `indeed` fill | proved |
+| Country on the questions page (five proofs: open, pick and close the list) | `indeed-apply` fill | proved; "United States of America" read back |
+
+The same run without `indeed-apply`'s grants stopped at the first SmartApply write
+(`GRANT_REQUIRED`, reported as `BROWSER_CONTEXT`); with `indeed-apply` registered for
+another origin it stopped with `CONTEXT_ORIGIN`; without the adapter's declaration it
+refused the link before clicking (`WRONG_APPLICATION`). In each case nothing was
+written on the form.
+
+Known limits for the day: the wizard's paths under `/beta/indeedapply/` and its page
+headings come from the harness's notes and are unconfirmed live. The converted reader
+gives Indeed's Continue no non-submitting evidence, so the fill stops after the first
+SmartApply page with `STEP_CONTROL` ("The remaining application step is not ready"),
+its fields filled and read back; record that page's result. "Apply on company site"
+postings are not this path: their employer form is another company's site.
+
+### 4.7 Why nothing in this path can submit (Q6)
+
+- The terminal `fill` runs `Workflow.start` (`tools/workflow.py` line 1211), which
   fills and stops; it never calls `submit`.
 - The only form controls the engine clicks are navigation controls with explicit
   non-submitting evidence; anything else refuses `STEP_CONTROL`
-  (`tools/integrations.py` lines 1746 to 1755).
+  (`tools/integrations.py` `_click`, lines 1870 to 1878; a site reader's navigation
+  control without that evidence becomes the final control, line 1176).
 - The browser's submit entrance requires the approved rows
-  (`tools/integrations.py` line 1794 onward), and `Workflow.submit` first validates a
-  current request (`tools/workflow.py` lines 2659 to 2663).
+  (`tools/integrations.py` `_submission_guard`, line 1922 onward), and `Workflow.submit`
+  first validates a current request (`tools/workflow.py` lines 2703 to 2707).
 - A current request whose intent is `fill` never authorizes submission
   (`tools/current_requests.py` line 110); a fill work request ends at `filled`
   (`tools/work_requests.py` lines 103 to 107).
@@ -684,13 +840,16 @@ The harness is retired only when every item holds, each confirmed with Aldrin:
 - [ ] The `jobs` login is carried, with the reviewed site list and the five check
       sites' grants (2, 3).
 - [ ] The five live checks passed, or Aldrin signed off a recorded hold for a site
-      (4.4) as acceptable for now.
+      (4.5) as acceptable for now. The Workday and SmartRecruiters captures (4.3) are
+      saved for the engine owner.
 - [ ] The importer completed: receipt `status: complete`, `health` ok, data counts
       equal the preview, harness job data archived read-only, nothing deleted.
 - [ ] Web and phone switched together and work through the Funnel address (Q17).
-- [ ] The six roles have Aldrin's explicit app, model and reasoning effort, and
-      `career.py check --offline` passes.
-- [ ] `review_mode` is `one_tap` (his choice) and `daily_target` is his number.
+- [ ] The six roles have Aldrin's explicit app, model and reasoning effort (the
+      import leaves them unchosen), and `career.py check --offline` passes.
+- [ ] `review_mode` is `one_tap` (his choice, carried by the import) and
+      `daily_target` is his number (the import proposes 100 from volume.yml).
+- [ ] He turned the daily run on (Settings > Schedule); the import leaves it off.
 - [ ] The first 07:00 scheduled run under `dev.career.scan` ran and wrote its daily
       summary; Home shows the curated "New for you".
 - [ ] The first mail check continued from the imported watcher position (no old
@@ -718,10 +877,21 @@ in `~/Documents/Career` are unaffected.
 
 Checked on 2026-12-08 without effects, on a copy of the harness:
 
-- The importer preview (scratch `HOME`, copy of the source): 21 registration needs,
-  `adapters.complete: false` with 19 pending items, settings choices as in 1.5; with
-  `--operations`, the plan embeds the five operations; `migration.py ready` stops with
-  `MIGRATION_ADAPTERS`.
+- The importer preview with this release's code and `$KIT/choices.json` (copy of the
+  source; a private `TMPDIR`): `adapters.complete: true`, 18 helpers kept as notes, 44
+  deferred live checks, 22 registration needs including `indeed-apply`
+  (smartapply.indeed.com), settings as in 1.5. `make_job_sites.py` on that preview
+  still gives 28 sites, `indeed-apply` on `https://smartapply.indeed.com/`. (An
+  earlier preview, before the move agent's changes and the Indeed apply origin, had
+  21 needs and 19 pending items, and `ready` stopped with `MIGRATION_ADAPTERS`; with
+  `--operations` the plan embeds the five operations.)
+- The Indeed apply-site path (4.6): the real engine through `OpenCLIBrowser` and the
+  pinned OpenCLI on two loopback origins, with the real saved job page and SmartApply
+  questions page and stand-in sign-in proofs; the site chosen for every step, and the
+  three refusals, are as in 4.6.
+- The widget capture (4.3) is read-only on local copies of SmartRecruiters (real light
+  DOM, rebuilt shadow contents) and Indeed (real markup plus a behaviour shim), with
+  lists closed and open.
 - `job-sites.json` and `jobs-registry.json` pass sign-in's own `convert` and
   `validate` (28 sites, every identity on its sign-in origin, profile and port as
   above).
@@ -732,13 +902,14 @@ Checked on 2026-12-08 without effects, on a copy of the harness:
   needs after the importer's normalization. Refusals checked: a missing registration
   site, a missing harness plist, and settings without 07:00.
 - `schedule.py --deadlines` on a 07:00 America/Phoenix setting prints `T14:00:00+00:00`.
-- `--help` for every sign-in and career command cited; sign-in's help omits
-  `migrate --login` and `carry --source-browser/--offline`, though the career
-  branch's code accepts them.
+- `--help` for every sign-in and career command cited. On `career-update-path`
+  sign-in's help lists `migrate --login`, `context`, `display` and `carry
+  --source-browser/--offline`; the installed runtime's help lacks all but `display`.
 - Paths: everything above exists except what the release installs (`migration.py` and
-  `review_workspace.py` under the installed career), the kit and proving folders, the
-  Python environment and the profile clone, which the day creates.
+  `review_workspace.py` under the installed career), the kit, captures and proving
+  folders, the Python environment and the profile clone, which the day creates.
 
 Only the day can check: the reconciled runtime itself, the carry result, each grant
-window, every live fill, Workday and Indeed sign-in behaviour, the real `launchctl`
-and `tailscale` effects, the phone shell, and the first 07:00 run.
+window, every live fill, the real widget markup (4.3), Indeed's live SmartApply paths,
+Workday and Indeed sign-in behaviour, the real `launchctl` and `tailscale` effects,
+the phone shell, and the first 07:00 run.
