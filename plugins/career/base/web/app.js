@@ -1681,7 +1681,7 @@
     } else if (f.control === 'note') {
       control = h('div', { class: 'ff-note-text' }, f.value);
     } else {
-      control = h('div', { class: `ff-input ${f.control === 'textarea' ? 'area' : ''} ${f.control === 'select' ? 'select' : ''} ${f.kind === 'empty' ? 'blank' : ''}` },
+      control = h('div', { class: `${f.control === 'select' ? 'ff-input select' : 'ff-value pre'} ${f.kind === 'empty' ? 'blank' : ''}` },
         f.value, f.control === 'select' ? h('span', { class: 'chev' }, '▾') : null);
     }
     return fieldWrap(p, doc, f, box, [label, control]);
@@ -1696,7 +1696,7 @@
       onclick: () => (box && box.key ? boxComment(p, f, box) : commentOnApplication(p, f.label)) }, icon('bubble'));
     // "Edit": he writes the answer himself (review.py use_own_text). Not offered where a refill could not use it.
     const editBtn = !doc.submitted && !doc.read_only && !doc.submit_approved_at && box && f.edit ? h('button', { type: 'button', class: 'ff-edit', title: 'Edit this answer yourself',
-      'aria-label': `Edit ${f.label}`, onclick: () => editField(p, f, box) }, icon('pencil'), 'Edit') : null;
+      'aria-label': `Edit ${f.label}`, onclick: () => editField(p, f, box, el) }, icon('pencil'), 'Edit') : null;
     const el = h('div', { class: `ff ${waits ? 'waits' : ''} ${editBtn ? 'editable' : ''}` },
       icn, editBtn, kids,
       yours.map((c) => h('div', { class: 'ff-your pre' }, h('strong', null, 'Your note: '), c.text || '')),
@@ -1745,7 +1745,34 @@
     });
   }
 
-  async function editField(p, f, box) {
+  async function editField(p, f, box, inline = null) {
+    const displayed = inline?.querySelector('.ff-value');
+    if (displayed && !f.edit?.options?.length) {
+      const input = h('textarea', {class: 'ed-text', rows: f.edit?.long ? 6 : 2, 'aria-label': f.label});
+      input.value = f.edit?.value ?? f.value ?? '';
+      const message = h('p', {class: 'small', role: 'status'});
+      const editor = h('div', {class: 'stack inline-field-editor'}, input);
+      const edit = inline.querySelector('.ff-edit'); if (edit) edit.hidden = true;
+      const undo = () => { editor.replaceWith(displayed); if (edit) edit.hidden = false; };
+      const save = async rewrite => {
+        if (!rewrite && !input.value.trim()) { message.textContent = 'Enter an answer, or add a note to ask your agent.'; return; }
+        editor.querySelectorAll('button,textarea').forEach(node => { node.disabled = true; });
+        try {
+          await api(`/postings/${encodeURIComponent(p.id)}/review/${encodeURIComponent(box.key)}/${rewrite ? 'comment' : 'edit'}`,
+            {method: 'POST', body: {by: BY, text: rewrite ? 'Please rewrite this answer.' : input.value.trim()}});
+          toast(rewrite ? 'Rewrite requested' : 'Saved');
+          await afterPreviewChange(p);
+        } catch (error) {
+          message.textContent = error.message;
+          editor.querySelectorAll('button,textarea').forEach(node => { node.disabled = false; });
+        }
+      };
+      editor.append(h('div', {class: 'btn-row'},
+        h('button', {type: 'button', class: 'btn small primary', onclick: () => save(false)}, 'Done'),
+        h('button', {type: 'button', class: 'btn small', onclick: undo}, 'Undo'),
+        h('button', {type: 'button', class: 'btn small', onclick: () => save(true)}, 'Rewrite')), message);
+      displayed.replaceWith(editor); input.focus(); return;
+    }
     const text = await editorDialog(f);
     if (text == null) return;
     if (!text) return toast('An answer cannot be empty. Comment if it should be left empty.', 'error', 6000);

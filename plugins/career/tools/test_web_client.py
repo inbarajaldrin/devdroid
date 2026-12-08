@@ -127,9 +127,9 @@ def test_live_client_preview_edit_comment_and_applied_use_the_real_server(reader
         assert evaluate("document.querySelector('.preview-head .copy-ref').textContent.includes('Copy ref')")
         field="[...document.querySelectorAll('.ff')].find(s=>s.querySelector('.ff-label')?.textContent.includes('Why this role?'))"
         evaluate(field+".querySelector('.ff-edit').click();true")
-        wait("document.querySelector('#dialog').open && !!document.querySelector('.ed-text')")
-        evaluate("document.querySelector('.ed-text').value='My exact client edit.';true")
-        click('Use my text',"document.querySelector('#dialog')")
+        wait("!document.querySelector('#dialog').open && !!document.querySelector('.inline-field-editor .ed-text')")
+        evaluate("document.querySelector('.inline-field-editor .ed-text').value='My exact client edit.';true")
+        click('Done',"document.querySelector('.inline-field-editor')")
         wait("document.querySelector('.preview-page').innerText.includes('On hold')")
         assert next(b for b in system.review('job-one')['boxes'] if b['name']=='Why this role?')['value']=='My exact client edit.'
         system.dispatch('apply-edits','job-one');refresh()

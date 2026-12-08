@@ -75,7 +75,17 @@ try {
   assert.deepEqual(await read('[...document.querySelectorAll(".segmented button")].map(e=>e.childNodes[0].textContent)'), ['Waiting','Active','Closed']); await shot('applied-mobile');
   await route('#/preview/sent-role'); await wait('document.querySelector(".pv-status")?.innerText.includes("What was sent")');
   assert.equal(await read('!!document.querySelector(".pv-section") && !document.querySelector(".pv-submit")'), true); await shot('what-was-sent-mobile');
-  await route('#/preview/ready-role'); await wait('!!document.querySelector(".pv-section")'); await shot('review-mobile');
+  assert.equal(await read('document.querySelectorAll(".pv-section textarea,.pv-section .ff-input.area").length'), 0);
+  await route('#/preview/ready-role'); await wait('!!document.querySelector(".pv-section")');
+  const essay = '.ff:has(.ff-edit):has(.ff-value)';
+  await click(essay+' .ff-edit');
+  assert.equal(await read('document.querySelector("#dialog").open'), false);
+  assert.equal(await read('!!document.querySelector(".inline-field-editor textarea")'), true);
+  assert.deepEqual(await read('[...document.querySelectorAll(".inline-field-editor button")].map(node=>node.textContent)'), ['Done','Undo','Rewrite']);
+  await read('Array.from(document.querySelectorAll(".inline-field-editor button")).find(node=>node.textContent==="Undo").click();true');
+  assert.equal(await read('document.querySelectorAll(".inline-field-editor").length'), 0);
+  assert.equal(await read('document.querySelectorAll(".pv-section textarea,.pv-section .ff-input.area").length'), 0);
+  await shot('review-mobile');
   await route('#/setup'); await wait('!!document.querySelector("[data-setup-step]")'); await shot('setup-mobile');
   const bubble = await read("(()=>{const r=document.querySelector('#chat-fab').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
   await command('Input.dispatchMouseEvent', {type:'mousePressed',button:'left',clickCount:1,...bubble});
