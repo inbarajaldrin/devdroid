@@ -79,7 +79,8 @@ def _holds(workflow, pid, entry):
     from the screen that was tapped; those were covered by the tap. A note added later,
     and every other hold, still holds."""
     import daily
-    covered = set((entry.get('tapped') or {}).get('notes') or [])
+    # A two-tap submit entry records the notes shown with the approved preview (CurrentRequests.snapshot).
+    covered = set((entry.get('tapped') or {}).get('notes') or entry.get('notes') or [])
     return [reason for reason in daily.holds(workflow, pid) if reason not in covered]
 
 
@@ -174,7 +175,7 @@ def _perform(workflow, application, *, action, current_request_id, cancel_event,
                     workflow.dispatch('resume-approved', pid, fill_digest=entry['fill_digest'],
                                       review_digest=entry['review_digest'])
             requests.validate(workflow, current_request_id, pid)
-            if _holds(workflow, pid, entry if action == 'apply' else {}):
+            if _holds(workflow, pid, entry):
                 raise Refused('WORK_REQUEST_HOLD', 'Resolve the application questions or review flags.')
             if cancel_event.is_set():
                 raise Refused('WORK_REQUEST_CANCELLED', 'Execution was cancelled before submission.')

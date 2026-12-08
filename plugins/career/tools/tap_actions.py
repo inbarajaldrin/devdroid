@@ -6,9 +6,10 @@ from runtime import PERSON_BY, Refused, locked, read_json, slug
 
 
 def posting_notes(rec):
-    """The posting's own notes, exactly as daily.holds lists them."""
-    return list(dict.fromkeys(str(value) for value in (rec.get('preview_notes') or []) +
-                              ((rec.get('summary_ai') or {}).get('flags') or [])))
+    """The run agent's notes on the posting (its summary flags: pay, deadline, authorization), as daily.holds
+    lists them. They are shown with the tap or the approved preview and covered by it. A reviewer's
+    posting warning (`preview_notes`) is not a note: it always holds until he resolves it."""
+    return list(dict.fromkeys(str(value) for value in ((rec.get('summary_ai') or {}).get('flags') or [])))
 
 
 def _person(by):

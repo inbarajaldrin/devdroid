@@ -59,9 +59,12 @@ class CurrentRequests:
         fill, review = workflow.fill(pid), workflow.review(pid)
         if not fill or not fill.get('complete', True) or not fill.get('rows'):
             raise Refused('REQUEST_PREVIEW', 'Preview the complete application before requesting submission.')
+        from tap_actions import posting_notes
+        rec = workflow.record(pid)
+        # notes: the posting's own notes shown with the approved preview; covered by that approval.
         return {'id':pid, 'fill_digest':fingerprint(fill), 'review_digest':fingerprint(review),
-                'material_digest':workflow.material_digest(workflow.record(pid)),
-                'approved_content':deepcopy(workflow.approval_content(fill))}
+                'material_digest':workflow.material_digest(rec),
+                'approved_content':deepcopy(workflow.approval_content(fill)), 'notes':posting_notes(rec)}
 
     def issue(self, workflow, applications, *, by, intent='submit'):
         assert_writable(self.root)

@@ -97,7 +97,10 @@ def approve(workflow, items, batch_digest, by='web'):
         expected = [dict(id=i['id'], seen=i['seen']) for i in current['items']]
         if given != expected or batch_digest != current['batch_digest']:
             raise Refused('STALE_APPROVAL', 'The daily list changed. Reload and review every application again.')
-        if any(i['holds'] for i in current['items']):
+        # The posting's own notes are shown in this preview and covered by approving it (its seen digest
+        # includes the record); every other hold must be resolved first.
+        from tap_actions import posting_notes
+        if any(set(i['holds']) - set(posting_notes(i['record'])) for i in current['items']):
             raise Refused('DAILY_HOLD', 'Resolve flagged answers, edits and personal actions individually.')
         # Run the existing box and application gates against a private copy first.
         # No dependency entrance, wake, browser action or notification is invoked.
