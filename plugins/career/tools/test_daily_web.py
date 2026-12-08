@@ -25,7 +25,7 @@ from workflow import digest
 
 @pytest.mark.parametrize('mode', ['approve', 'stale', 'single', 'apply', 'apply-phone', 'apply-one-tap', 'apply-no-preview'])
 def test_web_daily_preview_and_personal_tap(system, tmp_path, mode):
-    chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+    chrome = os.environ.get('CAREER_TEST_CHROME') or '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
     if not Path(chrome).is_file():
         chrome = shutil.which('google-chrome') or shutil.which('chromium')
     if not chrome or not shutil.which('node'):

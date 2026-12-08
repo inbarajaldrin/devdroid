@@ -30,7 +30,7 @@ def test_failed_confirmation_reopens_with_its_proposed_text(system, tmp_path, mo
 
 
 def _screen_case(system, tmp_path, monkeypatch, *, regressions=False):
-    chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+    chrome = os.environ.get('CAREER_TEST_CHROME') or '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
     if not Path(chrome).is_file():
         chrome = shutil.which('google-chrome') or shutil.which('chromium')
     if not chrome or not shutil.which('node'):
