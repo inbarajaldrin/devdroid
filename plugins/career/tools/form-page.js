@@ -46,9 +46,12 @@
   };
   const formOf=el=>el.form || dom.closest(el,'form');
   const userStopped=el=>humanStops.includes(name(el)) || humanStops.includes('selector:'+location.origin+'|'+(typeof selector(el)==='string'?selector(el):JSON.stringify(selector(el))));
-  const forms=dom.all('form').filter(el=>visible(el) && !dom.closest(el,'footer,nav'));
+  // Page chrome is a footer or nav outside any dialog or form; a dialog's own footer (LinkedIn's Next,
+  // Review and Submit application) belongs to the application.
+  const chrome=el=>{const node=dom.closest(el,'footer,nav');return !!node && !dom.closest(dom.parent(node),'dialog,[role=dialog],[aria-modal=true],form');};
+  const forms=dom.all('form').filter(el=>visible(el) && !chrome(el));
   const activeForm=forms.length===1?forms[0]:null;
-  const belongs=el=>!dom.closest(el,'footer,nav') && (!formOf(el) || formOf(el)===activeForm);
+  const belongs=el=>!chrome(el) && (!formOf(el) || formOf(el)===activeForm);
   const formKey=el=>formOf(el)?selector(formOf(el)):null;
   const questionLabel=(el,group=[el])=>{
     for(let node=el;dom.parent(node) && dom.parent(node)!==formOf(el) && dom.parent(node)!==document.body;node=dom.parent(node)){
@@ -75,6 +78,9 @@
     return parts.join(' ');
   };
   const choiceVisible=el=>visible(el) || Array.from(el.labels || []).some(visible);
+  // A drawn box: the native input is hidden and its only labels are empty visible boxes (LinkedIn's checkboxes).
+  const drawnBox=el=>el.type==='checkbox' && !visible(el) && el.labels?.length>0 &&
+    Array.from(el.labels).every(label=>!labelText(label) && !label.querySelector('input,select,textarea')) && Array.from(el.labels).some(visible);
   const nativeUpload=el=>el.type==='file' && formOf(el)===activeForm && !el.disabled && !dom.closest(dom.parent(el),'[hidden],[aria-hidden=true]') && (Array.from(el.labels || []).some(visible) || el.getAttribute('aria-label'));
   const adjacentQuestion=el=>{
     for(let container=el.parentElement;container && container!==formOf(el) && container!==document.body;container=container.parentElement){
@@ -193,7 +199,7 @@
     }
     if(widgetHelper(el) || ['hidden','submit','button','reset','image'].includes(el.type))continue;
     const multi=checkboxGroup(el),answer=buttonAnswers.get(el);
-    if(!visible(el) && !nativeUpload(el) && !answer && !(multi && choiceVisible(el))){
+    if(!visible(el) && !nativeUpload(el) && !answer && !((multi || el.type==='radio') && choiceVisible(el)) && !drawnBox(el)){
       if(!dom.closest(dom.parent(el),'[hidden],[aria-hidden=true]') || dom.closest(el,'details:not([open])'))unread(el,'Unread native field: '+name(el));
       continue;
     }
@@ -205,7 +211,9 @@
     const outer=outerLabels(el);
     const associated=[...new Set([...Array.from(el.labels || []),...outer.labels].map(labelText).filter(Boolean))].join(' ').trim();
     if(outer.ambiguous)unread(el,'Ambiguous outer component label: '+associated);
-    const inferred=associated?'':questionLabel(el);
+    // A drawn box's visible name is the nearest text beside it that no other control shares.
+    const besideText=box=>{for(let n=dom.parent(box);n && n!==document.body && dom.all('input,select,textarea',n).filter(c=>c.type!=='hidden').length===1;n=dom.parent(n)){const t=labelText(n);if(t)return t;}return '';};
+    const inferred=associated?'':drawnBox(el)?besideText(el):questionLabel(el);
     let field={name:el.getAttribute('aria-label') || (el.getAttribute('aria-labelledby') || '').split(/\s+/).map(id=>text(ref(el,id))).join(' ').trim() || associated || inferred || name(el),visible_name:associated || inferred,id:el.id || '',aid:el.getAttribute('data-automation-id') || '',selector:selector(el),form:formKey(el),type,required:el.required || el.getAttribute('aria-required')==='true',value:el.value || '',section:text(legend),context:text(legend),human_only:type==='password' || /password|one-time-code/.test(el.autocomplete || '')};
     field.native_name=el.name || '';
     field.field_path=dom.fieldAttribute(el,'data-field-path',false);
@@ -245,9 +253,18 @@
       const key=JSON.stringify(dom.locator(el).roots)+':'+JSON.stringify(formKey(el))+':'+el.name;if(radios.has(key))continue;radios.add(key);
       const group=Array.from(dom.all('input[type=radio]')).filter(r=>dom.root(r)===dom.root(el) && r.name===el.name && r.form===el.form && choiceVisible(r));
       const groupName=el.closest('[role=radiogroup]');
-      const question=text(legend) || (groupName && name(groupName)) || questionLabel(el,group);
-      if(!question || group.some(r=>!name(r)) || new Set(group.map(name)).size!==group.length)unread(el,'Ambiguous radio question: '+el.name);
-      field={...field,name:question || el.name,visible_name:question || '',context:question || '',options:group.map(name),option_selectors:Object.fromEntries(group.map(r=>[name(r),selector(r)])),value:group.some(r=>r.checked)?name(group.find(r=>r.checked)):'',required:group.some(r=>r.required) || /[✱*]\s*$/.test(question)};
+      // Drawn radios (LinkedIn): each input carries the question as its aria-label, its own label is an empty
+      // drawn circle, and the option text sits beside it inside that option's own container.
+      const ownLabel=r=>Array.from(r.labels || []).map(labelText).join(' ').trim();
+      const drawn=group.length>1 && group.every(r=>!ownLabel(r) && !r.getAttribute('aria-labelledby')) &&
+        new Set(group.map(r=>r.getAttribute('aria-label') || '')).size===1;
+      const beside=r=>{let box=r;for(let n=dom.parent(r);n && n!==groupName && !group.some(o=>o!==r && dom.contains(n,o));n=dom.parent(n))box=n;return box===r?'':labelText(box);};
+      const optionName=r=>drawn?beside(r):name(r);
+      // A radiogroup names the question only explicitly; its text content is the options, not the question.
+      const groupLabel=groupName && (groupName.getAttribute('aria-label') || (groupName.getAttribute('aria-labelledby') || '').split(/\s+/).map(id=>text(ref(groupName,id))).join(' ').trim());
+      const question=text(legend) || groupLabel || questionLabel(el,group);
+      if(!question || group.some(r=>!optionName(r)) || new Set(group.map(optionName)).size!==group.length)unread(el,'Ambiguous radio question: '+el.name);
+      field={...field,name:question || el.name,visible_name:question || '',context:question || '',options:group.map(optionName),option_selectors:Object.fromEntries(group.map(r=>[optionName(r),selector(r)])),value:group.some(r=>r.checked)?optionName(group.find(r=>r.checked)):'',required:group.some(r=>r.required) || /[✱*]\s*$/.test(question)};
       field.human_only ||= group.some(r=>userStopped(r) || [name(r),r.name,r.id,r.autocomplete].some(authenticationText));
       field.write={command:'check',option:true};
     }else if(type==='select'){
@@ -292,7 +309,7 @@
   }
   const body=document.body?.innerText || '',heading=text(Array.from(dom.all('h1,h2,legend,[aria-current=step]')).find(visible)) || document.title || 'Application';
   const agreement=value=>/\bby\s+(?:submitting|applying|clicking|selecting|sending|continuing)\b/i.test(value) && /\b(?:agree|accept|consent|acknowledge|authori[sz]e|certif(?:y|ication)|terms|privacy|arbitration|policy)\b/i.test(value);
-  const submission_terms=Array.from(dom.all('p,small,div,span,label,section')).filter(el=>visible(el) && !dom.closest(el,'footer,nav') && agreement(text(el)) && !Array.from(el.children).some(c=>agreement(text(c)))).map(text).filter((v,i,a)=>a.indexOf(v)===i).join('\n');
+  const submission_terms=Array.from(dom.all('p,small,div,span,label,section')).filter(el=>visible(el) && !chrome(el) && agreement(text(el)) && !Array.from(el.children).some(c=>agreement(text(c)))).map(text).filter((v,i,a)=>a.indexOf(v)===i).join('\n');
   const errors=[...new Set([
     ...dom.all('[aria-invalid=true]').filter(el=>belongs(el) && visible(el)).map(el=>
       (el.getAttribute('aria-errormessage') || el.getAttribute('aria-describedby') || '').split(/\s+/)
@@ -301,7 +318,7 @@
   ].filter(Boolean))];
   // Without one form element, a dialog that holds every visible application control (LinkedIn Easy Apply)
   // is the application surface itself; any other open dialog still blocks.
-  const applicationControls=dom.all('input,select,textarea,[role=combobox],[role=radiogroup],[contenteditable=true]').filter(el=>el.type!=='hidden' && belongs(el) && visible(el));
+  const applicationControls=dom.all('input,select,textarea,[role=combobox],[role=radiogroup],[contenteditable=true]').filter(el=>el.type!=='hidden' && belongs(el) && (visible(el) || el.matches('input[type=radio],input[type=checkbox]') && choiceVisible(el)));
   const holdsApplication=modal=>activeForm ? dom.contains(modal,activeForm) :
     applicationControls.length>0 && applicationControls.every(el=>dom.contains(modal,el));
   const blockingSurfaces=dom.all('dialog,[aria-modal=true],[role=alertdialog]').filter(visible).filter(modal=>!holdsApplication(modal));
@@ -310,7 +327,7 @@
   const namedFinal=candidates.filter(c=>/^(?:submit|send)(?: (?:my|your|this))? application$/i.test(c.name));
   return {url:location.href,text:body,fields,controls,errors,repeaters:structured.repeaters,confirmation:null,ready:document.readyState==='complete',busy:dom.all('[aria-busy=true],[role=progressbar]').some(el=>visible(el) && (el.getAttribute('role')!=='progressbar' || !el.hasAttribute('aria-valuenow'))),progress:dom.all('[role=progressbar][aria-valuenow]').filter(visible).map(el=>el.getAttribute('aria-valuenow')),blocked:blockingModal,blocking_surfaces:blockingSurfaces.map(selector),heading,submission_terms,
     unreadable:forms.length>1?unreadable.concat('Choose the application form explicitly'):unreadable,unknown,
-    account_creation:Array.from(dom.all('h1,h2,form legend')).some(el=>visible(el) && !dom.closest(el,'footer,nav') && /create (?:your |an? )?(?:candidate |careers? )?(?:account|profile)|\bsign\s*up\b|\bregister(?: to apply)?\b/i.test(text(el))),
+    account_creation:Array.from(dom.all('h1,h2,form legend')).some(el=>visible(el) && !chrome(el) && /create (?:your |an? )?(?:candidate |careers? )?(?:account|profile)|\bsign\s*up\b|\bregister(?: to apply)?\b/i.test(text(el))),
     challenge:responseChallenge || /verify (?:that )?you are human|security (?:challenge|check)|device check|solve (?:the |this )?captcha/i.test(body) || Array.from(dom.all('iframe')).some(el=>visible(el) && !passiveBadge(el) && /captcha|challenge|verification|(?:device|security) check/i.test(el.title+' '+el.getAttribute('aria-label')+' '+el.getAttribute('src'))),
     signed_out:fields.some(f=>f.type==='password'),step:{id:location.pathname+location.search+'#'+heading,label:heading},next_control:null,previous_control:null,apply_control:null,submit_control:namedFinal.length===1?namedFinal[0]:candidates.length===1?candidates[0]:null};
 })()
