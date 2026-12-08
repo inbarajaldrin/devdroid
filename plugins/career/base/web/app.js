@@ -707,40 +707,71 @@
     if (last < text.length) out.push(text.slice(last));
     return out;
   }
-  // Shell commands (data/questions/SCHEMA.md "Commands"). An ask's own `command`, and commands found in a context
-  // (a fenced ``` block, or a line starting with "$ " plus its backslash continuations), become a monospace block
-  // with a Copy button. Display only: the stored text never changes.
-  function splitCommands(text) {
-    const parts = [];
-    const lines = String(text).replace(/\r\n?/g, '\n').split('\n');
-    let buf = [];
-    const flush = () => {
-      const t = buf.join('\n').replace(/^\n+|\s+$/g, '');
-      if (t.trim()) parts.push({ text: t });
-      buf = [];
-    };
+  // Shell commands (data/questions/SCHEMA.md "Commands"): with `commands`, a fenced ``` block or a line starting
+  // with "$ " plus its backslash continuations becomes a monospace block with a Copy button. Display only.
+  // Markdown that agents write (headings, lists, emphasis, code, links) shown as formatted text. Built from DOM
+  // nodes only, never innerHTML, so nothing in the text can become markup; links pass through safeUrl. Form answers
+  // and other text that is sent verbatim stay literal elsewhere. `commands`: fenced blocks get the Copy button.
+  function mdText(raw) {
+    let text = String(raw ?? '').replace(/\r\n?/g, '\n');
+    return text.replace(/(?<!\\)\\n/g, '\n');   // an escaped newline that leaked into the text
+  }
+  function mdInline(text) {
+    const out = [];
+    const re = /(`[^`\n]+`)|(\*\*[^*\n]+?\*\*|__[^_\n]+?__)|(\[[^\]\n]+\]\([^)\s]+\))|(\*[^*\s][^*\n]*?\*|(?<![\w])_[^_\s][^_\n]*?_(?![\w]))/g;
+    let last = 0, m;
+    while ((m = re.exec(text))) {
+      if (m.index > last) out.push(...linkify(text.slice(last, m.index)));
+      const t = m[0];
+      if (m[1]) out.push(h('code', null, t.slice(1, -1)));
+      else if (m[2]) out.push(h('strong', null, ...mdInline(t.slice(2, -2))));
+      else if (m[3]) {
+        const [, label, url] = t.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
+        out.push(safeUrl(url) ? h('a', {href: safeUrl(url), target: '_blank', rel: 'noopener noreferrer'}, label) : label);
+      } else out.push(h('em', null, ...mdInline(t.slice(1, -1))));
+      last = m.index + t.length;
+    }
+    if (last < text.length) out.push(...linkify(text.slice(last)));
+    return out;
+  }
+  function markdown(raw, {commands = false} = {}) {
+    const lines = mdText(raw).split('\n'), out = [];
+    let para = [], list = null;
+    const endPara = () => { if (para.length) out.push(h('p', null, ...mdInline(para.join('\n')))); para = []; };
+    const endList = () => { if (list) out.push(list.node); list = null; };
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
-      let body = null;
+      let m;
       if (/^\s*```/.test(line)) {
-        body = [];
+        endPara(); endList();
+        const lang = line.trim().slice(3).trim().toLowerCase();
+        const body = [];
         while (i + 1 < lines.length && !/^\s*```/.test(lines[i + 1])) body.push(lines[++i]);
-        i++;                                  // the closing fence (past the end when unclosed)
-      } else if (/^\s*\$ /.test(line)) {
-        body = [line.replace(/^\s*\$ /, '')];
+        i++;
+        const code = body.join('\n').replace(/^\n+|\s+$/g, '');
+        // ```text or ```markdown holds prose (a draft); only an untagged or shell block is a command to copy.
+        const prose = ['text', 'txt', 'md', 'markdown', 'plain'].includes(lang);
+        if (code) out.push(prose ? h('div', {class: 'md-block'}, markdown(code)) :
+          commands && (!lang || ['sh', 'bash', 'shell', 'zsh', 'console'].includes(lang)) ? commandBlock(code) : h('pre', {class: 'md-code'}, code));
+      } else if (commands && /^\s*\$ /.test(line)) {
+        endPara(); endList();
+        const body = [line.replace(/^\s*\$ /, '')];
         while (/\\$/.test(body[body.length - 1]) && i + 1 < lines.length) body.push(lines[++i]);
-      }
-      if (body == null) { buf.push(line); continue; }
-      const cmd = body.join('\n').replace(/^\n+|\s+$/g, '');
-      flush();
-      if (cmd.trim()) parts.push({ cmd });
+        out.push(commandBlock(body.join('\n')));
+      } else if (!line.trim()) { endPara(); endList(); }
+      else if ((m = line.match(/^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/))) { endPara(); endList(); out.push(h('p', {class: 'md-h'}, ...mdInline(m[2]))); }
+      else if (/^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(line)) { endPara(); endList(); out.push(h('hr')); }
+      else if ((m = line.match(/^\s{0,3}>\s?(.*)$/))) { endPara(); endList(); out.push(h('blockquote', {class: 'md-quote'}, ...mdInline(m[1]))); }
+      else if ((m = line.match(/^\s{0,6}([-*+•]|\d{1,3}[.)])\s+(.*)$/))) {
+        endPara();
+        const ordered = /\d/.test(m[1]);
+        if (!list || list.ordered !== ordered) { endList(); list = {ordered, node: h(ordered ? 'ol' : 'ul')}; }
+        list.node.append(h('li', null, ...mdInline(m[2])));
+      } else if (list && /^\s{2,}\S/.test(line)) list.node.lastChild.append('\n', ...mdInline(line.trim()));
+      else { endList(); para.push(line); }
     }
-    flush();
-    return parts;
-  }
-  // The context as nodes: text keeps its links, commands get a Copy button.
-  function richText(text) {
-    return splitCommands(text).map((p) => (p.cmd != null ? commandBlock(p.cmd) : h('div', { class: 'pre' }, linkify(p.text))));
+    endPara(); endList();
+    return h('div', {class: 'md'}, ...out);
   }
   async function copyText(text) {
     try {
@@ -1662,7 +1693,7 @@
       !doc.submitted && (doc.warnings || []).length ? h('div', { class: 'card warn-card' }, h('div', { class: 'warn-title' }, icon('alert'), 'Read before you submit'),
         h('ul', { class: 'bullets' }, doc.warnings.map((w) => h('li', null, noDash(w))))) : null,
       (doc.open_comments || []).length ? h('div', { class: 'card pv-open' }, h('div', { class: 'warn-title' }, icon('clock'), 'Your comment: being fixed'),
-        doc.open_comments.map((c) => h('div', { class: 'ff-your pre' }, c.text))) : null,
+        doc.open_comments.map((c) => h('div', { class: 'ff-your' }, markdown(c.text)))) : null,
       appCommentRow(p));
     const sections = (doc.sections || []).map((sec) => h('section', { class: 'card pv-section' },
       h('h2', null, sec.title),
@@ -2267,7 +2298,7 @@
       const facts = [b.term && `Term ${b.term}`, b.duration, b.degree && `Degree ${b.degree}`, b.deadline ? `Deadline ${b.deadline}` : 'Deadline not stated', b.team].filter((x) => typeof x === 'string' && x);
       inside = [
         h('div', { class: 'small muted' }, facts.join(' · ')),
-        str(b.description) ? h('div', { class: 'pre' }, b.description) : null,
+        str(b.description) ? markdown(b.description) : null,
         arr(b.responsibilities).length ? [h('div', { class: 'sub-head' }, 'Responsibilities'), bullets(arr(b.responsibilities))] : null,
         arr(b.requirements).length ? [h('div', { class: 'sub-head' }, 'Requirements'), bullets(arr(b.requirements))] : null,
         arr(b.preferred).length ? [h('div', { class: 'sub-head' }, 'Preferred'), bullets(arr(b.preferred))] : null,
@@ -2910,7 +2941,8 @@
   // Long agent text stays short by default (U9); Show all opens it in place.
   function longText(text, cls) {
     const body = h('div', {class: cls}, text);
-    if (String(text).length <= 280 && String(text).split('\n').length <= 5) return body;
+    const plain = typeof text === 'string' ? text : text.textContent;
+    if (plain.length <= 280 && plain.split('\n').length <= 5 && (typeof text === 'string' || text.children.length <= 4)) return body;
     body.classList.add('clamped');
     const more = h('button', {type: 'button', class: 'btn link small show-all', 'aria-expanded': 'false', onclick: () => {
       const open = body.classList.toggle('clamped') === false;
@@ -3221,7 +3253,7 @@
     let ctx = null;
     if (t.context) {
       // a confirm context is the proposed answer itself, so it is never split into commands
-      const parts = kind === 'confirm' ? [h('div', { class: 'pre' }, linkify(t.context))] : richText(t.context);
+      const parts = kind === 'confirm' ? [h('div', { class: 'pre' }, linkify(t.context))] : [markdown(t.context, {commands: true})];
       // Drafted essays live here: always shown in full at first. Only a very long one offers "Show less", which the
       // user chooses; nothing folds on its own.
       const long = t.context.length > CTX_FOLDABLE && !parts.some((n) => n.classList.contains('cmd'));
@@ -3235,7 +3267,7 @@
       h('div', { class: 'turn-meta' }, whoAsked(t.by), t.at ? ` · ${turnTime(t.at)}` : ''),
       h('div', { class: 'bubble' },
         t.title && t.title !== q.title ? h('div', { class: 'bubble-title' }, t.title) : null,
-        h('div', { class: 'pre' }, linkify(t.text)),
+        markdown(t.text, {commands: true}),
         t.command ? commandBlock(t.command) : null,
         ctx));
   }
@@ -3245,7 +3277,7 @@
       h('div', { class: 'turn-meta' }, 'You', via(t.by) ? ` · ${via(t.by)}` : '', t.at ? ` · ${turnTime(t.at)}` : ''),
       h('div', { class: 'bubble' },
         t.answer != null ? h('div', { class: 'bubble-answer' }, t.answer) : null,
-        t.note ? h('div', { class: 'pre' }, t.note) : null));
+        t.note ? markdown(t.note) : null));
   }
 
   function postingLinkCard(pid) {
@@ -4143,7 +4175,7 @@
     for (const m of C.messages) {
       const mine = m.from === 'user';
       kids.push(h('div', { class: `turn ${mine ? 'user' : 'ask latest'}`, 'data-n': m.n },
-        h('div', { class: 'bubble pre' }, String(m.text || '')),
+        h('div', { class: 'bubble' }, markdown(m.text || '')),
         m.delivery_error ? h('div',{class:'warn-line small'},'Saved; agent delivery failed: '+m.delivery_error.error) : null,
         h('div', { class: 'turn-meta' }, [mine ? 'You' : 'Agent', chatWhen(m.at)].filter(Boolean).join(' · '))));
     }

@@ -71,7 +71,9 @@ def _screen_case(system, tmp_path, monkeypatch, *, regressions=False):
         candidates=['sent-role'], category='viewed', subject='Application viewed', at=now())]))
     paths = system.question_paths()
     ids = {}
-    for name, kind, context in [('choice', 'choice', None), ('draft', 'confirm', 'A useful agent-written draft.'), ('note', 'text', None), ('unmarked', 'yesno', None)]:
+    markdown = ('## Where you would work\n- **Remote** keeps your schedule\\n- On site is `Northport`\n'
+                '<img src=x onerror="window.pwned=1"> [bad](javascript:window.pwned=1) [good](https://careers.example.org/)')
+    for name, kind, context in [('choice', 'choice', markdown), ('draft', 'confirm', 'A useful agent-written draft.'), ('note', 'text', None), ('unmarked', 'yesno', None)]:
         q = questions.add(paths, topic='application', title=name.title(), question=name.title() + ' question?',
             kind=kind, options=['Remote', 'On site'] if kind == 'choice' else None, context=context,
             posting_id='job-two' if name == 'note' else 'job-one', applies_to={'note': True})

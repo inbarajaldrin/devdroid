@@ -42,6 +42,12 @@ try {
   await read('scrollTo(0,0);true');
   await shot('questions-mobile');
   const basePosts = await read('window.posts.length');
+  const md = `[data-question-item="${ids.choice}"] .md`;
+  assert.equal(await read(`document.querySelector('${md} .md-h')?.textContent`), 'Where you would work');
+  assert.deepEqual(await read(`[...document.querySelectorAll('${md} li')].map(e=>e.textContent)`), ['Remote keeps your schedule', 'On site is Northport']);
+  assert.equal(await read(`document.querySelector('${md} strong')?.textContent`), 'Remote');
+  assert.equal(await read(`!!document.querySelector('${md} img') || !!window.pwned || [...document.querySelectorAll('${md} a')].some(a=>!a.href.startsWith('https:'))`), false);
+  assert.doesNotMatch(await read(`document.querySelector('${md}').textContent`), /\*\*|##|\\n/);
   await click(`[data-question-item="${ids.choice}"] .opt`);
   await click(`[data-question-item="${ids.note}"] .note-toggle`);
   await set(`[data-question-item="${ids.note}"] .question-note`, 'Could you check this with the company?');
