@@ -299,6 +299,83 @@ def _menu_observation(source, module):
     })'''.replace('__MENU__',scripts['MENU']).replace('__MENU_VALUE__',scripts['MENU_VALUE'])
 
 
+def _workday_observation(source, module):
+    """Workday knowledge from the harness's own reader, as observations only.
+
+    The harness's workday_page.py (FIELD, OPTIONS, apply_workday.md) fills multiselect prompts by typing in the
+    searchBox and pressing Enter, which shows a result list ("No Items." when empty, or a chip Workday picks itself for
+    a single hit), then clicking the promptLeafNode of a result. Each result renders as menuItem, promptOption and
+    promptLeafNode; the leaf is the click target. Only one list is open at a time, for the focused searchBox, and it
+    renders outside the field. Its only file field on My Experience is the resume, under a "Resume/CV" heading.
+    These become prompt bindings and labels for the shared core; the core still owns every action and readback."""
+    if module != 'workday_page':
+        return None
+    pins = {'PRELUDE': 'e55e5bddc452a8016e991155a3a1b24520de9adf260a33e00afd4f53102e506e',
+            'FIELDS': '8d8f9f783c37fb155f67a7ebd8e6a0e255a5c587d742d364a1dbabc1d1f3d226'}
+    try:
+        if any(digest(source.constant(module, name).encode()) != sha for name, sha in pins.items()):
+            return None
+    except (KeyError, ValueError, TypeError, AttributeError, FileNotFoundError):
+        return None
+    return r'''((observation, catalog) => {
+      const one = ref => { if (!ref || typeof ref.sel !== 'string') return null; let all; try { all = document.querySelectorAll(ref.sel); } catch (e) { return null; }
+        return ref.nth == null ? (all.length === 1 ? all[0] : null) : all[ref.nth] || null; };
+      const own = el => { if (!el || !el.id) return null; const s = '#' + CSS.escape(el.id); return document.querySelectorAll(s).length === 1 ? s : null; };
+      const containers = CONTAINERS(), fields = observation.fields.map(f => ({...f})), bindings = [];
+      const RANK = ['promptLeafNode', 'promptOption', 'menuItem'];
+      const lists = () => [...document.querySelectorAll('[role="listbox"]')].filter(l => VIS(l) && !l.closest('[data-automation-id^="formField-"]') &&
+        l.querySelector('[data-automation-id="promptLeafNode"], [data-automation-id="promptOption"], [data-automation-id="menuItem"], [role="option"]'));
+      const files = fields.filter(f => f.widget === 'file');
+      for (const f of fields) {
+        const root = containers[f.key];
+        if (f.widget === 'file' && !f.label && root) {
+          let heading = '';
+          for (let n = root, d = 0; n && d < 4 && !heading; n = n.parentElement, d++)
+            for (let s = n.previousElementSibling; s && !heading; s = s.previousElementSibling) {
+              if (s.matches('h2, h3, h4, [data-automation-id="sectionLabel"]')) heading = T(s);
+              else if (s.querySelector('input, select, textarea, button')) break;
+            }
+          f.label = heading || (files.length === 1 ? 'Resume/CV' : '');
+        }
+        if (f.widget !== 'multiselect' || !f.refs || !f.refs.search || !root) continue;
+        const search = one(f.refs.search);
+        if (!search || !root.contains(search)) continue;
+        const open = lists(), popup = document.activeElement === search && open.length === 1 ? open[0] : null;
+        const best = new Map();
+        if (popup) for (const el of popup.querySelectorAll('[data-automation-id], [role="option"]')) {
+          const aid = el.getAttribute('data-automation-id'), rank = RANK.includes(aid) ? RANK.indexOf(aid) : el.getAttribute('role') === 'option' ? 3 : -1;
+          const text = T(el);
+          if (rank < 0 || !VIS(el) || !text || text === 'No Items.') continue;
+          const prev = best.get(text);
+          if (!prev || rank < prev.rank) best.set(text, {el, rank});
+        }
+        const noItems = popup && [...popup.querySelectorAll('*')].find(e => VIS(e) && !e.children.length && T(e) === 'No Items.');
+        const selector = own(search);
+        const evidence = 'Workday prompt (harness workday_page.py and apply_workday.md, live NVIDIA 2026-10-20): Enter in the searchBox runs the search or adds the typed or single matching chip; a result click adds one chip. Neither submits the application.';
+        bindings.push({root: REF(root), search: f.refs.search, popup: popup ? REF(popup) : null, path: [],
+          chips: [...root.querySelectorAll('[data-automation-id="selectedItem"]')].map(c => ({ref: REF(c), key: null})),
+          options: [...best.values()].map(({el}) => ({ref: REF(el), key: null, kind: 'leaf', non_submitting: true, evidence})),
+          no_results: noItems ? REF(noItems) : null,
+          ownership_evidence: popup ? 'The one open Workday prompt list belongs to the focused searchBox (harness workday_page.py OPTIONS).' : '',
+          commit: selector ? {command: 'keys', key: 'Enter', search_selector: selector, non_submitting: true, evidence} : null,
+          search_trigger: selector ? {command: 'keys', key: 'Enter', search_selector: selector, non_submitting: true, evidence} : null});
+      }
+      // Repeated blocks (Work Experience, Education) reuse labels such as "From". Such a field takes its section
+      // heading and block number, as the harness named its rows ("Education 1 ...").
+      const heading = el => { for (let n = el, d = 0; n && d < 8; n = n.parentElement, d++)
+        for (let s = n.previousElementSibling; s; s = s.previousElementSibling) if (s.matches('h2, h3, h4')) return T(s);
+        return ''; };
+      const seen = {};
+      for (const f of fields) {
+        if (!f.label || fields.filter(o => o.label === f.label).length < 2 || !containers[f.key]) continue;
+        const h = heading(containers[f.key]); if (!h) continue;
+        const key = h + '\u0000' + f.label; seen[key] = (seen[key] || 0) + 1;
+        f.section = h + ' ' + seen[key];
+      }
+      return {...observation, fields, prompt_bindings: bindings};
+    })'''
+
+
 def _page_program(source, module, rules=None, *, _observation_transform=None):
     prelude, state, scripts = _page_parts(source, module)
     if not state:
@@ -559,7 +636,7 @@ def convert(source_tools, destination_clis, *, domains=None, binding_catalog=Non
             pending.append(dict(site=site, source=row['path'], reason='Python helpers require a port onto the shared career engine', definitions=unresolved))
         if module.endswith('_page'):
             program = _page_program(source, module, state.get('field_rules'),
-                _observation_transform=_menu_observation(source,module))
+                _observation_transform=_menu_observation(source,module) or _workday_observation(source,module))
             dismiss=render_dismiss_controls(source,site)
             bootstrap=render_bootstrap(source,site)
             reader_pending=dismiss['pending']+bootstrap['pending']
