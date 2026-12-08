@@ -51,8 +51,14 @@
         facts.aid && facts.aid !== el.id && facts.aid !== el.getAttribute('data-automation-id')) return null;
     return el;
   };
-  const native = el => core.fields.filter(field => same(field.selector, selector(el)) ||
-    field.write?.parts?.some(part => same(part.selector, selector(el))));
+  // A site reference to a <label> (drawn radios and checkboxes) means the control it labels; an option
+  // control belongs to the native field that lists it among its option selectors.
+  const native = ref => {
+    const el = ref?.localName === 'label' && ref.control ? ref.control : ref;
+    return core.fields.filter(field => same(field.selector, selector(el)) ||
+      field.write?.parts?.some(part => same(part.selector, selector(el))) ||
+      Object.values(field.option_selectors || {}).some(option => same(option, selector(el))));
+  };
   const problem = (field, reason) => {
     const message = 'Site field unreadable: ' + (field.label || field.id || field.widget || 'unnamed') + ' (' + reason + ')';
     page.unreadable.push(message);

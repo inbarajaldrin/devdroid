@@ -60,7 +60,8 @@
         control.tagName !== 'INPUT' || control.type !== 'radio' || !text(control.name) ||
         groupName !== undefined && control.name !== groupName || control.form !== form || control.closest('form') !== form ||
         control.checked !== card.selected || !dom.contains(surface, container) || !dom.contains(container, control) ||
-        !dom.contains(surface, ref) || !dom.contains(container, ref) || !visible(container) || !visible(ref) ||
+        !dom.contains(surface, ref) || !dom.contains(container, ref) || !visible(container) ||
+        !(visible(ref) || card.ref.tag === 'input' && Array.from(ref.labels || []).some(visible)) ||
         ref.localName !== card.ref.tag || (card.ref.tag === 'label' ? ref.control !== control : ref !== control) ||
         (container.getAttribute('data-file-id') || null) !== card.id ||
         card.id !== null && ids.has(card.id))
