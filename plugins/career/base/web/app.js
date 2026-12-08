@@ -60,7 +60,7 @@
   function saveToken(t) { try { localStorage.setItem(TOKEN_KEY, t); return true; } catch { return false; } }
   function dropToken() { try { localStorage.removeItem(TOKEN_KEY); } catch { /* storage blocked */ } }
 
-  const MODS = {runtime: null, active: [], status: [], context: null, desired: null, pending: false};
+  const MODS = {runtime: null, active: [], status: [], context: null, desired: null, pending: false, generation: 0};
   Object.defineProperty(window, 'CareerMods', {value: Object.freeze({api_version: 3,
     status: () => structuredClone([...MODS.status, ...(S.screens?.mods?.disabled || [])])})});
   function modData() {
@@ -95,7 +95,7 @@
         result = await MODS.runtime.update(job.mods, job.data);
       } else { MODS.runtime?.dispose(); MODS.runtime = null; }
       if (MODS.desired.key === job.key && S.token === job.token) {
-        MODS.active = result.active; MODS.status = result.status;
+        MODS.active = result.active; MODS.status = result.status; MODS.generation++;
       }
     } catch (error) {
       if (MODS.desired.key === job.key && S.token === job.token) {
@@ -1162,7 +1162,8 @@
   // the Applied tab's under #/applied/<id>.
   const LIST_OF = { today: ['#/home', 'Home'], applied: ['#/applied', 'Applied'], questions: ['#/questions', 'Questions'] };
   const listHash = () => (LIST_OF[S.route.tab] || ['#/inbox'])[0];
-  const listName = () => (S.route.tab === 'today' || S.route.tab === 'applied' ? LIST_OF[S.route.tab][1] : 'Jobs');
+  const listName = () => S.route.tab === 'today' ? modWording('tabs.home', 'Home') : S.route.tab === 'applied' ? modWording('tabs.applied', 'Applied') :
+    modWording('tabs.jobs', 'Jobs');
   const isPostingTab = (tab) => tab === 'inbox' || tab === 'today' || tab === 'applied';
   const questionHash = (id) => '#/questions/' + encodeURIComponent(id);
 
@@ -1242,7 +1243,7 @@
     const rec = isPostingTab(kind) ? S.byId.get(id) : S.qById.get(id);
     const extra = kind === 'questions' && rec ? JSON.stringify([conversation(rec).turns, rec.posting_id && S.byId.has(rec.posting_id)]) : '';
     const rv = isPostingTab(kind) && S.reviews.get(id);
-    return `${kind}|${id}|${rec ? JSON.stringify(rec) : 'missing'}|${extra}|${rv ? (rv.data ? 'r' : 'l') : ''}|${S.loaded.postings}|${S.loaded.questions}`;
+    return `${MODS.generation}|${kind}|${id}|${rec ? JSON.stringify(rec) : 'missing'}|${extra}|${rv ? (rv.data ? 'r' : 'l') : ''}|${S.loaded.postings}|${S.loaded.questions}`;
   }
 
   function updateChrome() {
