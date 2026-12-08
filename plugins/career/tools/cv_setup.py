@@ -135,7 +135,7 @@ def _seal(receipt):
 def _read(root, receipt_id):
     receipt = read_json(_receipt_path(root,receipt_id))
     if (not isinstance(receipt,dict) or receipt.get('version')!=1 or receipt.get('id')!=receipt_id
-            or receipt.get('root')!=str(root) or receipt.get('kind') not in ('tools','extraction','suggestion','guidance')
+            or receipt.get('root')!=str(root) or receipt.get('kind') not in ('tools','extraction','suggestion','guidance','conversion')
             or receipt.get('state')!='complete' or receipt.get('seen')!=_seal(receipt)['seen']):
         raise Refused('CV_SETUP_RECEIPT', 'The CV setup receipt is incomplete, changed or belongs to another workspace.')
     return receipt
@@ -227,12 +227,25 @@ def _operate(root, kind, source, capture, action, *, optional_source=False):
         raise
 
 
+def _missing_tools(toolchain):
+    """Plain words for each document tool that was not found, from dependencies.json."""
+    import shutil
+    declared = json.loads((CODE/'dependencies.json').read_text()).get('documentTools', [])
+    present = {'pdftotext': 'pdf' in toolchain, 'pdflatex': 'latex' in toolchain,
+               'pdftohtml': 'pdf' in toolchain and bool(
+                   (Path(toolchain['pdf']['argv'][0]).parent/'pdftohtml').is_file() or shutil.which('pdftohtml'))}
+    return [dict(row) for row in declared if not present.get(row['program'], True)]
+
+
 @_typed
 def tools(home, *, source=None, **options):
     """Offer pinned technical choices; invoking extract selects a tools receipt."""
     root = _root(home)
-    return _operate(root,'tools',source,lambda:({}, {}, None),
-                    lambda binding,inputs:cv.toolchain_proposal(**options),optional_source=True)
+    def action(binding, inputs):
+        result = cv.toolchain_proposal(**options)
+        result['missing'] = _missing_tools(result['toolchain'])
+        return result
+    return _operate(root,'tools',source,lambda:({}, {}, None),action,optional_source=True)
 
 
 @_typed
@@ -240,7 +253,14 @@ def extract(home, *, tools_id=None, source=None, run=None):
     root = _root(home)
     def capture():
         chosen = _required(root,tools_id,'tools',source) if tools_id is not None else None
-        return {}, {'tools':_reference(chosen)} if chosen else {}, chosen['result']['toolchain'] if chosen else {}
+        toolchain = chosen['result']['toolchain'] if chosen else {}
+        selected = Path(_source(root,source)['path'])
+        kind = cv.source_format(selected,cv.read_bytes(selected))
+        if kind in ('pdf','latex') and 'pdf' not in toolchain:
+            raise Refused('CV_TOOL_MISSING','Reading a PDF or LaTeX CV needs pdftotext. Install Poppler, then try again, or choose a Word or text copy of your CV.')
+        if kind=='latex' and 'latex' not in toolchain:
+            raise Refused('CV_TOOL_MISSING','Reading a LaTeX CV needs pdflatex. Install a TeX distribution such as MacTeX or TeX Live, then try again.')
+        return {}, {'tools':_reference(chosen)} if chosen else {}, toolchain
     def action(binding,chosen):
         result = cv.extract(binding['selected_path'],destination=_path(root,'resume/extractions'),toolchain=chosen,run=run)
         if result['source']['path']!=binding['path'] or result['source']['sha256']!=binding['sha256']:
@@ -276,6 +296,148 @@ def suggest(workflow, *, extraction_id, source=None):
             row['current_present'],row['current_value'] = _node(profile['value'],row['path'])
         return result
     return _operate(root,'suggestion',source,capture,action)
+
+
+@_typed
+def read(home, *, extraction_id, source=None):
+    """Propose common profile facts from the extracted text, with no model.
+
+    Rows have the drafter's suggestion shape, so the same profile confirmation
+    accepts them. Nothing is written to the profile here.
+    """
+    import cv_reader
+    root = _root(home)
+    def capture():
+        extracted = _required(root,extraction_id,'extraction',source)
+        profile = _profile(root)
+        return dict(profile_sha256=profile['sha256']), {'extraction':_reference(extracted)}, (extracted,profile)
+    def action(binding,inputs):
+        extracted, profile = inputs
+        material = cv.verify_extraction(extracted['result'])
+        proposals = cv_reader.read_facts(material['texts']['source.txt'],extracted['result']['source']['sha256'])
+        for row in proposals:
+            row['current_present'],row['current_value'] = _node(profile['value'],row['path'])
+            row['matches_current'] = row['current_present'] and _same_fact(row['current_value'],row['value'])
+        return dict(proposals=proposals,source_sha256=extracted['result']['source']['sha256'],
+                    requires_confirmation=True,reader='career-cv-reader')
+    return _operate(root,'suggestion',source,capture,action)
+
+
+def _same_fact(current, proposed):
+    if isinstance(current,dict) and 'value' in current:
+        current = current['value']
+    loose = lambda value: re.sub(r'^(https?://)?(www\.)?|/+$|\s+','',str(value).strip().lower()) if value is not None else None
+    return current is not None and not isinstance(current,(dict,list)) and loose(current)==loose(proposed)
+
+
+def _publish_copy(root, folder, name, data):
+    """Write data under folder/name; never replace different bytes already there."""
+    target = _path(root,folder+'/'+name)
+    if target.exists() and target.read_bytes()!=data:
+        stem, suffix = Path(name).stem, Path(name).suffix
+        target = _path(root,folder+'/'+stem+'-'+hashlib.sha256(data).hexdigest()[:8]+suffix)
+    if not target.exists():
+        target.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
+        partial = target.with_name('.'+target.name+'.'+uuid4().hex)
+        partial.write_bytes(data)
+        partial.replace(target)
+    return target
+
+
+@_typed
+def convert(home, *, extraction_id, tools_id, source=None):
+    """Make an editable LaTeX copy of the selected CV and compile it to PDF.
+
+    The .tex and .pdf go to resume/latex/ beside the original, which stays as it
+    was. The person decides afterwards whether to use the LaTeX version.
+    """
+    import cv_latex
+    root = _root(home)
+    def capture():
+        extracted = _required(root,extraction_id,'extraction',source)
+        chosen = _required(root,tools_id,'tools',source)
+        return {}, {'extraction':_reference(extracted),'tools':_reference(chosen)}, (extracted,chosen)
+    def action(binding,inputs):
+        extracted, chosen = inputs
+        toolchain = chosen['result']['toolchain']
+        if 'latex' not in toolchain:
+            raise Refused('CV_TOOL_MISSING','Making a LaTeX CV needs pdflatex. Install a TeX distribution such as MacTeX or TeX Live, then try again.')
+        original = Path(binding['selected_path'])
+        work = _path(root,'resume/conversions/'+uuid4().hex)
+        made = cv_latex.convert(original,workdir=work,toolchain=toolchain)
+        stem = re.sub(r'^[0-9a-f]{64}-','',original.stem) or 'cv'
+        tex = _publish_copy(root,'resume/latex',stem+'.tex',made['tex'].encode())
+        pdf = _publish_copy(root,'resume/latex',tex.stem+'.pdf',cv.read_bytes(made['pdf']))
+        return dict(kind=made['kind'],pages=made['pages'],template=made['template'],layout=made['layout'],build=made['build'],
+                    tex=dict(path=str(tex),relative=tex.relative_to(root).as_posix(),sha256=cv.file_hash(tex)),
+                    pdf=dict(path=str(pdf),relative=pdf.relative_to(root).as_posix(),sha256=cv.file_hash(pdf)),
+                    scratch=str(work))
+    return _operate(root,'conversion',source,capture,action)
+
+
+UPLOAD_SUFFIXES = ('.pdf', '.docx', '.tex', '.latex', '.txt', '.md')
+
+
+@_typed
+def upload(home, *, name, data):
+    """Keep an uploaded CV in resume/uploads/ and return its path for the intake answer."""
+    root = _root(home)
+    assert_writable(root)
+    clean = re.sub(r'[^A-Za-z0-9 ._()-]+','',Path(str(name)).name).strip(' .') or 'cv'
+    if Path(clean).suffix.lower() not in UPLOAD_SUFFIXES:
+        raise Refused('CV_UPLOAD','Choose a PDF, Word (.docx), LaTeX (.tex) or text CV.')
+    if not isinstance(data,bytes) or not 0 < len(data) <= cv.MAX_BYTES:
+        raise Refused('CV_UPLOAD','Choose a nonempty CV of at most 32 MB.')
+    if Path(clean).suffix.lower()=='.docx':
+        cv.docx_text(data)
+    with locked(root):
+        target = _publish_copy(root,'resume/uploads',clean,data)
+    return dict(path=str(target),relative=target.relative_to(root).as_posix(),name=target.name,
+                sha256=hashlib.sha256(data).hexdigest())
+
+
+@_typed
+def candidates(home):
+    """CV files already in the workspace's resume folder, newest first."""
+    root = _root(home)
+    folder = _path(root,'resume')
+    skip = ('extractions','conversions','.private')
+    rows = []
+    for path in folder.rglob('*') if folder.is_dir() else ():
+        relative = path.relative_to(root)
+        if (path.is_file() and not path.is_symlink() and path.suffix.lower() in UPLOAD_SUFFIXES
+                and not any(part in skip or part.startswith('.') for part in relative.parts[1:-1])
+                and not path.name.startswith('.') and path.name not in ('selection.json',)
+                and (path.suffix.lower() not in ('.tex','.latex') or b'\\documentclass' in path.read_bytes()[:65536])):
+            rows.append(dict(path=str(path),relative=relative.as_posix(),name=path.name,
+                             modified=path.stat().st_mtime,size=path.stat().st_size))
+    return dict(files=sorted(rows,key=lambda row:-row['modified'])[:200])
+
+
+@_typed
+def status(home):
+    """Newest complete receipts of each kind for the current intake CV (no writes)."""
+    root = _root(home)
+    current = _source(root,optional=True)
+    found = {}
+    folder = _path(root,'.private/cv-setup/receipts')
+    for path in sorted(folder.glob('*.json'),key=lambda p:p.stat().st_mtime,reverse=True) if folder.is_dir() else ():
+        try:
+            receipt = _read(root,path.stem)
+        except Refused:
+            continue
+        if receipt['kind'] in found or receipt['kind']=='guidance':
+            continue
+        if receipt['kind']!='tools' and not _same_source(receipt['source_binding'],current):
+            continue
+        try:
+            _verify(root,receipt['id'],None,())
+        except Refused:
+            if receipt['kind'] in ('tools','extraction'):
+                continue
+            receipt = dict(receipt,stale=True)
+        found[receipt['kind']] = receipt
+    return dict(source=current,receipts=found)
 
 
 @_typed

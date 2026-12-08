@@ -6,6 +6,10 @@
 .setup-page pre, .role-settings pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .setup-json-preview:empty, .setup-error:empty { display: none; }
 .setup-proposal li { margin-block: 8px; }
+.cv-fact { display: flex; gap: 10px; align-items: flex-start; padding: 6px 0; }
+.cv-fact input { margin-top: 3px; }
+.cv-quote { display: block; overflow-wrap: anywhere; }
+.cv-card h3 { margin: 12px 0 4px; font-size: 15px; }
 
 :root {
   --bg: #f2f2f7;

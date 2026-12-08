@@ -59,7 +59,8 @@ tour's confirmed role choices. Unanswered choices are never filled in.
 | Phone | Preference only; no build, signing, pairing or installation |
 | Explicit later review-mode/window request | The saved requested preference; no submission request |
 
-PDFs remain PDFs. Selecting a PDF does not fabricate extracted text. When no
+PDFs remain PDFs, and Word files stay as they are. Selecting either does not
+fabricate extracted text. When no
 existing UTF-8 CV material is configured, `pending` contains
 `RESUME_TEXT_REQUIRED`. Obtain and confirm extracted material separately. Apply
 never runs LaTeX, tailoring, conversion, a model, or arbitrary source tools.

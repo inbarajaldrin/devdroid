@@ -4333,7 +4333,7 @@
   async function loadSetup() {
     if (SETUP.busy) return;
     SETUP.busy = true; SETUP.error = ''; drawSetup();
-    try { SETUP.plan = await api('/onboarding'); invalidateSetupProposal(); }
+    try { SETUP.plan = await api('/onboarding'); invalidateSetupProposal(); await loadCvStatus(); }
     catch (error) { SETUP.error = error.message; }
     SETUP.busy = false; drawSetup();
   }
@@ -4467,6 +4467,178 @@
       field.recommendation !== undefined ? h('span', {class: 'small muted'}, 'Recommendation: ' + field.recommendation + '. Choose your answer explicitly.') : null,
       field.type === 'texts' ? h('span', {class: 'small muted'}, 'One per line.') : null)};
   }
+  // ---------- CV in setup: read facts from the CV, and an optional LaTeX version ----------
+  const CV = {status: null, files: null, chosen: null, progress: '', error: ''};
+  const FACT_LABELS = {full_name: 'Full name', first_name: 'First name', last_name: 'Last name', email: 'Email', phone: 'Phone',
+    linkedin: 'LinkedIn', github: 'GitHub', website: 'Website', display: 'Location', school: 'School', degree: 'Degree',
+    field: 'Field of study', start: 'Started', end: 'Finished', gpa: 'Grade', gpa_scale: 'Grade out of', in_progress: 'Still studying',
+    title: 'Job title', employer: 'Employer', current: 'Current job'};
+  const FACT_GROUPS = {name: 'Name', contact: 'Contact', location: 'Location', education: 'Education', work_history: 'Work'};
+  function factGroup(path) {
+    const [top, index] = path.split('.');
+    return (FACT_GROUPS[top] || friendly(top)) + (/^\d+$/.test(index || '') ? ' ' + (Number(index) + 1) : '');
+  }
+  function factText(value) {
+    if (value && typeof value === 'object' && 'value' in value) value = value.value;
+    if (value === true) return 'Yes';
+    if (value === false) return 'No';
+    if (value === null || value === undefined) return 'Not set';
+    return typeof value === 'object' ? JSON.stringify(value) : String(value);
+  }
+  async function loadCvStatus() {
+    try { CV.status = await api('/cv-setup/status', {method: 'POST', body: {}}); }
+    catch (error) { CV.status = null; CV.error = error.message; }
+  }
+  async function loadCvFiles() {
+    try { CV.files = (await api('/cv-setup/candidates', {method: 'POST', body: {}})).files; }
+    catch { CV.files = []; }
+    drawSetup();
+  }
+  async function uploadCv(file) {
+    if (!file) return;
+    CV.error = ''; CV.progress = 'Uploading ' + file.name + '…'; drawSetup();
+    try {
+      const r = await fetch(API + '/cv-setup/upload', {method: 'POST', body: file, headers: {
+        Authorization: 'Bearer ' + S.token, 'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name)}});
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) throw Error(data.error || 'The upload did not finish.');
+      CV.chosen = {path: data.path, name: data.name};
+    } catch (error) { CV.error = error.message; }
+    CV.progress = ''; drawSetup();
+  }
+  // Save the CV answer, keep a copy of the CV, then read it (and convert it when asked).
+  async function saveCv(plan, values) {
+    SETUP.busy = true; SETUP.error = ''; CV.error = ''; invalidateSetupProposal();
+    const step = (text) => { CV.progress = text; drawSetup(); };
+    try {
+      step('Saving your answers…');
+      // The CV form stays up, showing progress, until reading finishes; the next step comes after.
+      const view = await api('/onboarding/answer', {method: 'POST', body: {revision: plan.revision, step_id: 'intake_resume', values}});
+      // Keep a copy of the chosen CV in the folder: reading and confirming its facts work on that copy.
+      const preview = await api('/onboarding/proposal?revision=' + view.revision + '&step=intake_resume');
+      await api('/onboarding/configure', {method: 'POST', body: {revision: preview.revision, digest: preview.digest, steps: ['intake_resume'], by: BY}});
+    } catch (error) {
+      SETUP.error = error.message; CV.progress = '';
+      try { SETUP.plan = await api('/onboarding'); } catch { /* keep the last plan */ }
+      SETUP.busy = false; drawSetup(); return;
+    }
+    try {
+      step('Reading your CV…');
+      const tools = await api('/cv-setup/tools', {method: 'POST', body: {discover: true}});
+      const extraction = await api('/cv-setup/extract', {method: 'POST', body: {tools_id: tools.id}});
+      await api('/cv-setup/read', {method: 'POST', body: {extraction_id: extraction.id}});
+      if (values.convert_latex) {
+        step('Making the LaTeX version of your CV…');
+        try { await api('/cv-setup/convert', {method: 'POST', body: {extraction_id: extraction.id, tools_id: tools.id}}); }
+        catch (error) { CV.error = 'The LaTeX version was not made: ' + error.message; }
+      }
+    } catch (error) { CV.error = error.message; }
+    CV.progress = ''; CV.chosen = null; SETUP.drafts.delete('intake_resume:resume');
+    await loadCvStatus();
+    try { SETUP.plan = await api('/onboarding'); } catch { /* keep the last plan */ }
+    SETUP.busy = false; drawSetup();
+  }
+  function cvIntakeForm(plan) {
+    const fields = Object.fromEntries(plan.questions.map(field => [field.name, field]));
+    const choices = ['update_resume', 'convert_latex', 'all_upfront'].filter(name => fields[name]).map(name => ({name, ...setupField(fields[name], 'intake_resume')}));
+    const saved = plan.saved_answers?.intake_resume?.resume;
+    const chosen = CV.chosen || (saved ? {path: saved, name: saved.split('/').pop()} : null);
+    const picker = h('input', {type: 'file', accept: '.pdf,.docx,.tex,.txt,.md', 'aria-label': 'Upload your CV',
+      onchange: () => uploadCv(picker.files[0])});
+    const typed = h('input', {type: 'text', 'data-setup-field': 'resume', 'aria-label': 'Path to your CV', autocomplete: 'off',
+      placeholder: 'For example ~/Documents/cv.pdf', value: SETUP.drafts.get('intake_resume:resume') || '',
+      oninput: () => SETUP.drafts.set('intake_resume:resume', typed.value)});
+    const list = h('select', {'aria-label': 'A CV already in your folder', onfocus: () => { if (!CV.files) loadCvFiles(); },
+      onchange: () => { const row = (CV.files || []).find(f => f.path === list.value); if (row) { CV.chosen = {path: row.path, name: row.name}; drawSetup(); } }},
+      h('option', {value: ''}, CV.files ? 'Choose a file' : 'Show files in your folder'),
+      (CV.files || []).map(f => h('option', {value: f.path}, f.relative.replace(/^resume\//, ''))));
+    const form = h('form', {'data-setup-step': 'intake_resume', onsubmit: async event => {
+      event.preventDefault(); if (SETUP.busy) return;
+      try {
+        const path = typed.value.trim() || chosen?.path;
+        if (!path) throw Error('Upload your CV or choose one from your folder.');
+        const values = {resume: path, ...Object.fromEntries(choices.map(c => [c.name, c.read()]))};
+        await saveCv(plan, values);
+      } catch (failure) { SETUP.error = failure.message; drawSetup(); }
+    }}, h('h2', null, setupTitle('intake_resume')),
+      h('p', {class: 'small muted'}, 'A PDF, Word (.docx), LaTeX (.tex) or text file. We read it to fill in your profile; you confirm each detail before anything is saved to it.'),
+      h('label', {class: 'setup-field'}, h('span', null, 'Upload your CV'), picker),
+      h('label', {class: 'setup-field'}, h('span', null, 'Or choose one already in your folder'), list),
+      h('details', {class: 'setup-import'}, h('summary', null, 'Or type its path'), typed),
+      h('p', {class: 'cv-chosen', role: 'status'}, chosen ? 'Your CV: ' + chosen.name : 'No CV chosen yet.'),
+      choices.map(c => c.node),
+      fields.convert_latex ? h('p', {class: 'small muted'}, 'LaTeX turns your CV into a plain-text source you or your agent can edit and rebuild. Your original stays as it is. Keeping your CV as it is works too.') : null,
+      CV.progress ? h('p', {role: 'status', class: 'cv-progress'}, CV.progress) : null,
+      h('button', {type: 'submit', class: 'btn primary setup-save', disabled: SETUP.busy || !!CV.progress}, 'Save and read my CV'));
+    return form;
+  }
+  function cvCard() {
+    const receipts = CV.status?.receipts || {};
+    const facts = receipts.suggestion?.result?.proposals || [];
+    const conversion = receipts.conversion?.result;
+    const missing = receipts.tools?.result?.missing || [];
+    if (!receipts.extraction && !conversion && !CV.error && !missing.length) return null;
+    const source = CV.status?.source?.selected_path?.split('/').pop()?.replace(/^[0-9a-f]{64}-/, '');
+    const fresh = facts.filter(row => !row.matches_current).length;
+    return h('section', {class: 'card cv-card', 'aria-label': 'Your CV'}, h('h2', null, 'Your CV'),
+      source ? h('p', null, source) : null,
+      receipts.extraction ? h('p', {class: 'small'}, facts.length
+        ? `Read ${facts.length} details from your CV${fresh < facts.length ? `, ${fresh} of them new or different from your profile` : ''}. You confirm them at Profile facts; nothing is saved to your profile before that.`
+        : 'Your CV was read, but no common details were recognised. You can enter them at Profile facts.') : null,
+      missing.map(row => h('p', {class: 'warn-line small'}, `For ${row.neededFor}: ${row.install}`)),
+      CV.error ? h('p', {class: 'warn-line small', role: 'alert'}, CV.error) : null,
+      conversion ? h('div', null, h('h3', null, 'LaTeX version'),
+        h('p', {class: 'small muted'}, `Made from your CV${conversion.pages ? ` (${conversion.pages} pages)` : ''}. Check it against your original before using it.`),
+        materialRow({id: 'cv-latex'}, 'LaTeX source', conversion.tex.relative), materialRow({id: 'cv-latex'}, 'PDF built from it', conversion.pdf.relative)) : null);
+  }
+  function cvProfileRows(suggestion) {
+    const rows = suggestion.result.proposals;
+    const boxes = new Map();
+    const row = proposal => {
+      const box = h('input', {type: 'checkbox', checked: !proposal.current_present, 'data-fact-path': proposal.path});
+      boxes.set(proposal.path, box);
+      const field = proposal.path.split('.').pop();
+      return h('label', {class: 'cv-fact'}, box, h('span', null,
+        h('strong', null, (FACT_LABELS[field] || friendly(field)) + ': '), factText(proposal.value),
+        proposal.current_present && !proposal.matches_current ? h('span', {class: 'small muted'}, ' · Saved now: ' + factText(proposal.current_value)) : null,
+        h('span', {class: 'small muted cv-quote'}, 'From your CV: “' + proposal.evidence[0].quote + '”')));
+    };
+    const groups = new Map();
+    for (const proposal of rows.filter(r => !r.matches_current)) {
+      const name = factGroup(proposal.path);
+      if (!groups.has(name)) groups.set(name, []);
+      groups.get(name).push(proposal);
+    }
+    const same = rows.filter(r => r.matches_current);
+    const node = h('section', {class: 'setup-field cv-facts'}, h('h3', null, 'From your CV'),
+      h('p', {class: 'small muted'}, 'Tick the details to save to your profile. Details that would replace what is saved now start unticked.'),
+      [...groups].map(([name, items]) => h('fieldset', {class: 'info-group'}, h('legend', null, name), items.map(row))),
+      same.length ? h('details', null, h('summary', null, `Already in your profile (${same.length})`),
+        h('ul', {class: 'small'}, same.map(r => h('li', null, factGroup(r.path) + ' · ' + (FACT_LABELS[r.path.split('.').pop()] || r.path) + ': ' + factText(r.value))))) : null);
+    return {node, accepted: () => [...boxes].filter(([, box]) => box.checked).map(([path]) => path)};
+  }
+  function cvProfileForm(plan, suggestion) {
+    const facts = cvProfileRows(suggestion);
+    const field = plan.questions.find(q => q.name === 'facts');
+    const key = 'profile:facts';
+    if (!SETUP.drafts.has(key)) SETUP.drafts.set(key, '{}');
+    const extra = setupField({...field, prompt: 'Anything else to add or correct? Work permission, visa or sponsorship facts go here where relevant.'}, 'profile');
+    const form = h('form', {'data-setup-step': 'profile', onsubmit: async event => {
+      event.preventDefault(); if (SETUP.busy) return;
+      try {
+        const accepted = facts.accepted();
+        const body = {revision: plan.revision, step_id: 'profile', values: {facts: extra.read()}, by: BY};
+        if (accepted.length) body.cv_documents = {suggestion_id: suggestion.id, accepted_paths: accepted, seen: {suggestion: suggestion.seen}};
+        SETUP.busy = true; SETUP.error = ''; invalidateSetupProposal(); drawSetup();
+        SETUP.plan = await api('/onboarding/answer', {method: 'POST', body});
+        SETUP.drafts.delete(key); SETUP.receipt = null;
+      } catch (failure) { SETUP.error = failure.message; }
+      SETUP.busy = false; drawSetup();
+    }}, h('h2', null, setupTitle('profile')), facts.node, extra.node,
+      h('button', {type: 'submit', class: 'btn primary setup-save', disabled: SETUP.busy}, 'Confirm these details and continue'));
+    return form;
+  }
+
   function drawSetup() {
     if (!SETUP.node) return;
     const plan = SETUP.plan;
@@ -4480,7 +4652,12 @@
       out.push(h('p', {class: 'small setup-revision'}, index >= 0 ? `Step ${index + 1} of 11 · ${setupTitle(plan.next_step)}` : setupTitle(plan.next_step)),
         h('details', {class: 'setup-map'}, h('summary', null, 'Your setup'), h('ol', null, plan.ordered_steps.map(step =>
           h('li', {'aria-current': step.id === plan.next_step ? 'step' : null}, `${Object.hasOwn(plan.saved_answers, step.id) ? '✓ ' : ''}${step.title}`)))));
-      if (plan.next_step) {
+      const card = cvCard();
+      if (card) out.push(card);
+      const suggestion = CV.status?.receipts?.suggestion;
+      if (plan.next_step === 'intake_resume') out.push(cvIntakeForm(plan));
+      else if (plan.next_step === 'profile' && suggestion && !suggestion.stale) out.push(cvProfileForm(plan, suggestion));
+      else if (plan.next_step) {
         const step = plan.next_step;
         const controls = plan.questions.map(field => ({field, ...setupField(field, step)}));
         const form = h('form', {'data-setup-step': step, onsubmit: async event => {

@@ -119,11 +119,12 @@ def test_visible_web_setup_saves_previews_applies_and_explicitly_confirms_roles(
                 ui.wait("document.querySelector('.setup-error').textContent.includes('valid JSON')")
                 assert onboarding.plan(root)['next_step'] == 'profile'
             ui.answer(step, choices(step), steps[index + 1] if index + 1 < len(steps) else 'tour_offer')
-            assert not (root / 'settings.json').exists()
+            # Saving the CV step keeps a copy of the CV; nothing else is applied before Apply.
+            assert set(read_json(root / 'settings.json', {})) <= {'resume_source', 'resume', 'resume_pdf'}
         ui.preview()
         text = ui.eval("document.querySelector('.setup-proposal').textContent")
         assert 'profile.yml' in text and 'settings.json' in text and 'Kenya' in text
-        assert not (root / 'settings.json').exists()
+        assert set(read_json(root / 'settings.json', {})) <= {'resume_source', 'resume', 'resume_pdf'}
         ui.apply()
         settings = read_json(root / 'settings.json')
         assert settings['target_roles'] == ['Engineering']

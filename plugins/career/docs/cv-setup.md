@@ -47,6 +47,42 @@ configuration proposal. Existing recipe names and other roles' references remain
 unchanged, so an old dependency or another role's renderer cannot be silently
 merged into the new CV recipe.
 
+## Setup's CV step (web)
+
+The "Start with your CV" step uploads a CV (`POST /cv-setup/upload`, raw bytes with
+an `X-File-Name` header, kept in `resume/uploads/`), lists CVs already in `resume/`
+(`candidates`), or takes a typed path. Saving it answers `intake_resume` and applies
+only that step, so a copy of the CV lands in `resume/` and `settings.resume_source`
+points at it. The page then runs `tools` (discovery), `extract`, `read` and, when the
+person said yes to LaTeX, `convert`. `status` returns the newest complete receipt of
+each kind for the current CV, so the page survives a reload. At Profile facts the
+proposals are listed with their quotes; details that would replace a saved value
+start unticked, and identical ones are folded away. Confirming sends the ticked
+paths as the `cv_documents` selection of the profile answer. `profile.yml` changes
+only when the person applies the saved setup.
+
+- `read(home, *, extraction_id, source=None)` proposes name, contact, links,
+  education and work entries from the extracted text with `cv_reader.read_facts`,
+  without a model. Rows have the drafter's shape plus `matches_current`. The receipt
+  kind is `suggestion` with only the profile hash as context; it needs no drafter,
+  and configuring it does not check drafter choices.
+- `convert(home, *, extraction_id, tools_id, source=None)` makes an editable LaTeX
+  copy with `cv_latex.convert` and compiles it with the selected pinned LaTeX recipe.
+  Outputs go to `resume/latex/<name>.tex` and `.pdf` (never replacing different
+  bytes); scratch and logs stay in `resume/conversions/`. Receipt kind `conversion`.
+  A LaTeX CV is refused ("already LaTeX"): use it as it is.
+- `upload`, `candidates` and `status` are plain reads/writes inside `resume/` and
+  `.private/cv-setup/`; none applies a choice.
+- `tools` adds `missing`: the `documentTools` rows from `dependencies.json` for each
+  tool not found, with what it is needed for and how to install it. Nothing is
+  installed. `extract` refuses a PDF or LaTeX CV without pdftotext in plain words.
+
+PDF layout for conversion comes from Poppler's `pdftohtml -xml` (fonts, positions,
+links) and `pdftoppm` (rules under headings), found beside the pinned pdftotext and
+hashed into the receipt. Word files are read from `word/document.xml` with the
+standard library. The neutral template is `base/cv/converted-template.tex`; CV text
+is always escaped, and only the template's fixed macros are TeX.
+
 ## Operations
 
 ```python
@@ -61,7 +97,9 @@ guided = cv_setup.guidance(home, extraction_id=extracted['id'],
 ```
 
 - `tools(home, *, source=None, **options)` delegates to
-  `cv_documents.toolchain_proposal`. Discovery offers available paths and pins;
+  `cv_documents.toolchain_proposal`. Discovery offers available paths and pins,
+  and takes the TeX resource root from the compiler's own installation (the parent
+  holding `texmf-dist`), by path only;
   it executes no tool, installs nothing and chooses no model or strategy. A
   caller selecting that technical receipt passes its id to `extract`/`guidance`.
   There is no separate final approval flow for technical configuration.
