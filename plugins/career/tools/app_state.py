@@ -101,7 +101,10 @@ def save(root, body):
             # The whole displayed profile is bound by the revision; no inferred facts.
             if set(values) != {'profile'} or not isinstance(values['profile'], dict) or not values['profile']:
                 raise Refused('PROFILE_FORMAT', 'Save the displayed personal info.')
-            write_text(root / 'profile.yml', yaml.safe_dump(_preserve_dates(profile, values['profile']), sort_keys=False, allow_unicode=True))
+            # Only the changed values' lines are edited; the file's notes and order stay.
+            from profile_yaml import rewrite
+            path = root / 'profile.yml'
+            write_text(path, rewrite(path.read_text() if path.exists() else '', _preserve_dates(profile, values['profile'])))
         else:
             allowed = {'applying': {'review_mode', 'daily_target', 'learning_window', 'workers'},
                        'schedule': {'daily_run', 'mail', 'summary_on_whatsapp'}, 'preferences': {'target_roles', 'targets'}}[section]

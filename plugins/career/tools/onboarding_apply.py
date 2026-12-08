@@ -208,7 +208,10 @@ def _build(home, expected_revision, steps, *, by=None):
             selection = json.loads(files['resume/selection.json']) if 'resume/selection.json' in files else _object(root, 'resume/selection.json')
             put('resume/selection.json', _merge(selection, values))
         elif step == 'profile':
-            put('profile.yml', _merge(_object(root, 'profile.yml', yaml_file=True), values['facts']), kind='yaml')
+            from profile_yaml import rewrite
+            current = _path(root, 'profile.yml')
+            put('profile.yml', rewrite(current.read_text() if current.exists() else '',
+                                       _merge(_object(root, 'profile.yml', yaml_file=True), values['facts'])), kind='text')
         elif step == 'voice_claims':
             path = _path(root, 'writing.md')
             legacy = _path(root, 'WRITING.md')
