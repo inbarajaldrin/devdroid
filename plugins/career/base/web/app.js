@@ -4483,8 +4483,8 @@
     const step = (text) => { CV.progress = text; drawSetup(); };
     try {
       step('Saving your answers…');
+      // The CV form stays up, showing progress, until reading finishes; the next step comes after.
       const view = await api('/onboarding/answer', {method: 'POST', body: {revision: plan.revision, step_id: 'intake_resume', values}});
-      SETUP.plan = view;
       // Keep a copy of the chosen CV in the folder: reading and confirming its facts work on that copy.
       const preview = await api('/onboarding/proposal?revision=' + view.revision + '&step=intake_resume');
       await api('/onboarding/configure', {method: 'POST', body: {revision: preview.revision, digest: preview.digest, steps: ['intake_resume'], by: BY}});
