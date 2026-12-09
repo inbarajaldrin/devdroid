@@ -1289,12 +1289,27 @@ def _native(stage, plan, raw):
                     materials[key]=mapped.as_posix()
         _archive_legacy_forms(stage, rec)
         write_json(path, rec)
-    write_json(stage / 'data/chat.json', Workspace(source).listing('chat'))
+    chat = Workspace(source).listing('chat')
+    write_json(stage / 'data/chat.json', chat)
+    _chat_read_through_import(stage, chat)
     write_json(stage / '.private/import.json', {'version': 1, 'layout': 'harness', 'source': str(source)})
     # Questions start clean: answers move, old questions retire, live applications are re-checked.
     from question_recheck import move
     move(stage)
     return observations
+
+
+def _chat_read_through_import(stage, chat):
+    """Imported chat history is already read (U3): only agent messages after the move count as unread."""
+    from chat_read import MAX_SEQUENCE, _token
+    rows = sorted((row for row in chat if isinstance(row, dict) and type(row.get('n')) is int
+                   and 1 <= row['n'] <= MAX_SEQUENCE), key=lambda row: row['n'])
+    agents = [row['n'] for row in rows if row.get('from') == 'agent']
+    path = stage / '.private/chat-read.json'
+    if not agents or path.exists():
+        return
+    write_json(path, dict(version=1, through=agents[-1], revision=1, anchor=_token(rows, agents[-1]),
+                          updated_at=now(), by='import'))
 
 
 def _resume_paths(stage, plan):
