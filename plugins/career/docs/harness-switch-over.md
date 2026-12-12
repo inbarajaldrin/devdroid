@@ -210,7 +210,10 @@ His legal name is an answer to the Waymo form's exact question: the engine canno
 it from `profile.yml`, because no label rule maps that question to
 `name.legal_name_passport` (the harness left the box empty) and the engine drops any
 profile value still marked `confirm: true`, as the source copy stores it. `daily_target`
-is left out while he decides it (the import proposes 100 from volume.yml).
+is left out while he decides it (the import proposes 100 from volume.yml). He skipped
+both Neuralink postings ("No need to submit to Neuralink"); that is recorded in the live
+records, not as a choice: the import keeps a record's `status: "skipped"` and its ruling,
+and only resets an unattempted `queued` or `approved` record to `new`.
 
 ```json
 {"resume_mode": "as-is",
