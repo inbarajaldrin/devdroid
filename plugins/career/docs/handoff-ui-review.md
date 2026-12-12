@@ -140,3 +140,19 @@ The lead review instance (`~/.local/share/career-review/`, port 7495) now serves
 The review copy (`workspace-4`) has a real curated batch of 100 from the filter and
 curate stages, run with a no-tools `claude -p` run agent (Opus, medium) set in that copy
 only, pending Aldrin's choice of the six roles.
+
+## Aldrin's review, round 3 (2026-12-11)
+
+| Merge | What |
+| --- | --- |
+| merge of career-lead-chatfix | Every chat message shows its delivery state (Sending, Delivered, Not delivered with a plain reason and Try again; an unset role links to Settings > Agents); a review copy says "Chat is off in this review copy" and keeps messages visible; importer `--choices answers` (his transportation answers and legal name); his choices block: daily run 09:00 America/Phoenix, mail once a day |
+| b6dad88 (merge career-lead-qcontext) | `tools/question_context.py`: each question shows its role and location; what the profile answers becomes a pre-filled pick (degree mapped to the form's options, dates in the form's format); judgment questions get a context line and the drafter's suggestion with its reason; application labels open the posting (side pane on wide screens); sent items fold into "N waiting for the agent" and cards with only those sort last |
+
+Existing tests that now fail because of these deliberate changes (left as they are, per the
+no-test-edits rule): `test_job_search_web.py` (3: the folded waiting line and the Try again fold)
+and `test_web_client.py::test_floating_chat_unread_attachment_keyboard_delivery_and_no_old_page`
+(it expects the raw delivery error text; the chat now shows a plain reason).
+
+The review copy `workspace-4` got the same Questions enrichment through
+`~/.local/share/career-lead-qcontext/apply_to_copy.py --apply` (backup under
+`.private/history/question-context-*`), keeping every answer he gave.
