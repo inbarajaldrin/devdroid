@@ -1163,6 +1163,8 @@
   function parseRoute() {
     const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
     const id = parts[1] && ID_RE.test(parts[1]) ? parts[1] : null;
+    // A job opened from Questions keeps the Questions tab: the side pane on wide screens, a page with a way back on phones.
+    if (parts[0] === 'questions' && parts[1] === 'job') return { tab: 'questions', id: parts[2] && ID_RE.test(parts[2]) ? parts[2] : null, job: true };
     if (parts[0] === 'questions') return { tab: 'questions', id };
     if (parts[0] === 'posting') return { tab: 'inbox', id };
     if (['inbox', 'listings', 'jobs'].includes(parts[0])) return { tab: 'inbox', id: null };
@@ -1185,9 +1187,10 @@
   const LIST_OF = { today: ['#/home', 'Home'], applied: ['#/applied', 'Applied'], questions: ['#/questions', 'Questions'] };
   const listHash = () => (LIST_OF[S.route.tab] || ['#/inbox'])[0];
   const listName = () => S.route.tab === 'today' ? modWording('tabs.home', 'Home') : S.route.tab === 'applied' ? modWording('tabs.applied', 'Applied') :
-    modWording('tabs.jobs', 'Jobs');
+    S.route.tab === 'questions' ? modWording('questions.title', 'Questions') : modWording('tabs.jobs', 'Jobs');
   const isPostingTab = (tab) => tab === 'inbox' || tab === 'today' || tab === 'applied';
   const questionHash = (id) => '#/questions/' + encodeURIComponent(id);
+  const questionJobHash = (id) => '#/questions/job/' + encodeURIComponent(id);
 
   // ---------- render ----------
   function render(opts = {}) {
@@ -1195,11 +1198,11 @@
     const prev = S.route;
     S.route = parseRoute();
     // A merged follow-up id (an old WhatsApp link) shows the thread that holds it; the URL is fixed in place.
-    if (S.route.tab === 'questions' && S.route.id && S.loaded.questions) {
+    if (S.route.tab === 'questions' && S.route.id && !S.route.job && S.loaded.questions) {
       const shown = displayId(S.route.id);
       if (shown !== S.route.id) { history.replaceState(null, '', questionHash(shown)); S.route.id = shown; }
     }
-    const routeChanged = !prev || prev.tab !== S.route.tab || prev.id !== S.route.id;
+    const routeChanged = !prev || prev.tab !== S.route.tab || prev.id !== S.route.id || !!prev.job !== !!S.route.job;
     if (!routeChanged && S.route.tab === 'settings' && opts.data && !opts.preferencesSaved && $('.settings-card[data-dirty]')) {
       S.repaint = true; updateChrome(); return;
     }
@@ -1250,9 +1253,9 @@
       S.detailSig = sig;
       const scroll = routeChanged ? 0 : (WIDE.matches ? detail.scrollTop : window.scrollY);
       if (kind === 'today' && S.route.id && ['ready', 'applied', 'interview', 'offer', 'rejected', 'closed'].includes(S.byId.get(S.route.id)?.status)) renderPreviewPage(detail, S.route.id, opts);
-      else if (isPostingTab(kind)) renderPostingDetail(detail, S.route.id); else renderQuestionDetail(detail, S.route.id);
+      else if (isPostingTab(kind) || S.route.job) renderPostingDetail(detail, S.route.id); else renderQuestionDetail(detail, S.route.id);
       // A thread opens at its end (the latest ask, its controls and the composer), like any chat; so does a fresh reply.
-      const toEnd = kind === 'questions' && S.route.id && (routeChanged || S.scrollThreadEnd);
+      const toEnd = kind === 'questions' && S.route.id && !S.route.job && (routeChanged || S.scrollThreadEnd);
       S.scrollThreadEnd = false;
       if (toEnd) { if (WIDE.matches) detail.scrollTop = detail.scrollHeight; else window.scrollTo(0, document.documentElement.scrollHeight); }
       else if (WIDE.matches) detail.scrollTop = scroll; else if (routeChanged) window.scrollTo(0, 0);
@@ -1262,10 +1265,10 @@
   function detailSignature(kind, id) {
     if (!id) return `${kind}|none|${S.loaded.postings}|${S.loaded.questions}|${S.loaded.batch && JSON.stringify(todayCounts())}` +
       (kind === 'questions' ? `|${S.questionCompany}|${pendingQuestions().map(q => q.id + q.status).join()}` : '');
-    const rec = isPostingTab(kind) ? S.byId.get(id) : S.qById.get(id);
-    const extra = kind === 'questions' && rec ? JSON.stringify([conversation(rec).turns, rec.posting_id && S.byId.has(rec.posting_id)]) : '';
+    const rec = isPostingTab(kind) || S.route.job ? S.byId.get(id) : S.qById.get(id);
+    const extra = kind === 'questions' && rec && !S.route.job ? JSON.stringify([conversation(rec).turns, rec.posting_id && S.byId.has(rec.posting_id)]) : '';
     const rv = isPostingTab(kind) && S.reviews.get(id);
-    return `${MODS.generation}|${kind}|${id}|${rec ? JSON.stringify(rec) : 'missing'}|${extra}|${rv ? (rv.data ? 'r' : 'l') : ''}|${S.loaded.postings}|${S.loaded.questions}`;
+    return `${MODS.generation}|${kind}|${S.route.job ? 'job|' : ''}${id}|${rec ? JSON.stringify(rec) : 'missing'}|${extra}|${rv ? (rv.data ? 'r' : 'l') : ''}|${S.loaded.postings}|${S.loaded.questions}`;
   }
 
   function updateChrome() {
@@ -1274,7 +1277,7 @@
     const cur = $(`.tabs a[data-tab="${tab}"]`);
     if (cur) cur.setAttribute('aria-current', 'page');
     // Questions: open questions (minus the ones a top row already stands for) plus Ready to submit.
-    const open = pendingQuestions().length
+    const open = pendingQuestions().filter(q => !sentNotApplied(q)).length
       + S.postings.filter(readyToSend).length;   // in one tap, a filled application still here is held for him
     const badge = $('#qbadge');
     badge.hidden = !open;
@@ -1332,7 +1335,7 @@
         S.jobFilter = 'all'; S.query = ''; renderJobs(list);
       }
     } else {
-      const q = S.qById.get(S.route.id);
+      const q = S.route.job ? S.byId.get(S.route.id) : S.qById.get(S.route.id);
       if (!q) return;
       S.revealPending = false;
     }
@@ -2466,7 +2469,7 @@
       link = h('a', {href: !readyToSend(p) && ACTION_OF(p) === 'answer' ? '#/questions' : previewHash(p.id)}, !readyToSend(p) && ACTION_OF(p) === 'answer' ? 'Answer' : 'Review');
     } else if (['approved', 'tailored'].includes(p.status)) { state = 'filling'; text = 'Filling the application'; }
     if (!a && p.status !== 'ready') {
-      const open = pendingQuestions().filter(q => (q.posting_id || q.applies_to?.posting_id) === p.id).length;
+      const open = pendingQuestions().filter(q => (q.posting_id || q.applies_to?.posting_id) === p.id && !sentNotApplied(q)).length;
       if (open) {
         state = 'waiting'; text = `Waiting on you: ${open} ${open === 1 ? 'question' : 'questions'}`;
         link = h('a', {href: '#/questions'}, 'Answer');
@@ -3209,8 +3212,20 @@
     const last = conversation(q).turns.at(-1);
     return !last || last.role === 'user';
   }
+  // The job an item belongs to, linked to its posting: "Intern Software Engineer · Wilmington, MA (on-site)".
+  function jobLine(p, q) {
+    const job = q?.job || {};
+    const place = job.location || str(p.location) || str(p.posting?.location);
+    const where = place ? place + (job.workplace && !/\(/.test(place) ? ` (${job.workplace})` : '') : null;
+    return [p.title, where].filter(Boolean).join(' · ');
+  }
+  // Sent answers that could not be applied yet: never shown as unanswered, kept at the bottom with Try again.
+  const sentNotApplied = q => q.status === 'answered' && !!q.apply_error && !q.applied;
   function companyQuestionCard(company, rows, waiting = []) {
     rows = [...rows].sort((a, b) => cmp(a.posting_id || a.applies_to?.posting_id || '', b.posting_id || b.applies_to?.posting_id || ''));
+    const unapplied = rows.filter(sentNotApplied);
+    rows = rows.filter(q => !sentNotApplied(q));
+    const pids = [...new Set([...rows, ...waiting, ...unapplied].map(q => q.posting_id || q.applies_to?.posting_id).filter(pid => S.byId.has(pid)))];
     const body = h('div', {class: 'company-questions'});
     const count = h('span', {class: 'small muted'}), status = h('p', {class: 'small', role: 'status'});
     const send = h('button', {type: 'button', class: 'btn primary company-send'}, 'Send');
@@ -3223,13 +3238,17 @@
     let lastPosting = null;
     for (const q of rows) {
       const pid = q.posting_id || q.applies_to?.posting_id, p = S.byId.get(pid);
-      if (pid !== lastPosting && p) body.append(h('a', {class: 'application-label', href: postingHash(p.id)}, p.title));
+      if (pid !== lastPosting && p) body.append(h('a', {class: 'application-label', href: questionJobHash(p.id)}, jobLine(p, q)));
       lastPosting = pid;
       const d = draftOf(q.id), ask = conversation(q).latestAsk, kind = kindOf(ask), proposed = proposedAnswer(q);
       const item = h('section', {class: 'question-item', 'data-question-item': q.id, 'data-review-field': q.review_field?.name});
       const label = h('div', {class: 'question-label'}, h('span', null, q.question || q.title));
       item.append(label);
-      if (q.apply_error) item.append(h('p', {class: 'small warn-line', role: 'alert'}, `Not applied yet: ${q.apply_error}`));
+      // The agent's context and proposal: a pick he confirms (U17), with the reason in one line.
+      const hint = q.status === 'open' ? q.suggestion : null;
+      if (hint?.context) item.append(h('p', {class: 'small muted suggestion-context'}, hint.context));
+      if (hint?.reason && hint.value != null) item.append(h('p', {class: 'small muted suggestion-reason'},
+        ['choice', 'yesno', 'multiselect'].includes(kind) ? `Suggested: ${hint.value}. ${hint.reason}` : hint.reason));
       // A drafted email reply says who receives it; Send on this card is the request to send it (Q20).
       const offer = q.applies_to?.followup;
       if (offer?.kind === 'reply') item.append(h('p', {class: 'small muted reply-to'},
@@ -3330,13 +3349,33 @@
       } else toast('Sent');
       refreshAll({quiet: true});
     });
-    // Notes sent as questions wait under their company until the agent answers.
-    for (const q of waiting) body.append(h('section', {class: 'question-item waiting-item'},
-      h('div', {class: 'question-label'}, h('span', null, q.question || q.title)),
-      h('p', {class: 'small muted'}, 'Waiting for the agent’s reply'), h('a', {class: 'small', href: questionHash(q.id)}, 'View conversation')));
+    // Sent items move out of the way: notes waiting for the agent's reply, and answers not applied yet, fold into one
+    // line at the bottom of the card.
+    if (waiting.length || unapplied.length) {
+      const parts = [waiting.length ? `${waiting.length} waiting for the agent` : null,
+        unapplied.length ? `${unapplied.length} sent, not applied yet` : null].filter(Boolean);
+      const sent = h('details', {class: 'sent-items'}, h('summary', {class: 'small muted'}, parts.join(' · ')));
+      for (const q of waiting) sent.append(h('div', {class: 'sent-item', 'data-sent-item': q.id},
+        h('span', null, q.question || q.title), h('p', {class: 'small muted'}, 'Waiting for the agent’s reply'),
+        h('a', {class: 'small', href: questionHash(q.id)}, 'View conversation')));
+      for (const q of unapplied) {
+        const retry = h('button', {type: 'button', class: 'btn link small', onclick: async () => {
+          retry.disabled = true;
+          try { const saved = await api(`/questions/${encodeURIComponent(q.id)}/answer`, {method: 'POST', body: {by: BY, answer: q.answer}});
+            upsertQuestion(saved); if (saved.apply_error) toast(`Not applied yet: ${saved.apply_error}`, 'error', 9000); else toast('Applied');
+            render({data: true, detail: true});
+          } catch (error) { toast(error.message, 'error', 9000); retry.disabled = false; }
+        }}, 'Try again');
+        sent.append(h('div', {class: 'sent-item', 'data-sent-item': q.id}, h('span', null, q.question || q.title),
+          h('p', {class: 'small'}, `You answered: ${q.answer}`), h('p', {class: 'small muted'}, `Not applied yet: ${q.apply_error}`), retry));
+      }
+      body.append(sent);
+    }
     update();
-    if (!rows.length) return h('section', {class: 'company-card'}, h('header', {class: 'hstack'}, h('h3', {class: 'grow'}, company)), body);
-    return h('section', {class: 'company-card'}, h('header', {class: 'hstack'}, h('h3', {class: 'grow'}, company), count), body, status, send);
+    // The company name opens its job when the card is about one application.
+    const name = pids.length === 1 ? h('a', {href: questionJobHash(pids[0])}, company) : company;
+    if (!rows.length) return h('section', {class: 'company-card waiting-only'}, h('header', {class: 'hstack'}, h('h3', {class: 'grow'}, name)), body);
+    return h('section', {class: 'company-card'}, h('header', {class: 'hstack'}, h('h3', {class: 'grow'}, name), count), body, status, send);
   }
   const waitingHeading = n => { const label = modWording('questions.waiting', 'Waiting on you');
     return h('h2', {class: 'section-heading'}, n ? `${label} · ${n} ${n === 1 ? 'company' : 'companies'}` : label); };
@@ -3375,6 +3414,10 @@
       if (!waiting.has(company)) waiting.set(company, []);
       waiting.get(company).push(q);
     }
+    // A company whose items are all sent (waiting for the agent, or not applied yet) sorts below those that need him.
+    const companiesNeedingFirst = map => [...map].map((entry, i) => [entry, i])
+      .sort(([[, a], i], [[, b], j]) => Number(!a.some(q => !sentNotApplied(q))) - Number(!b.some(q => !sentNotApplied(q))) || i - j)
+      .map(([entry]) => entry);
     // Wide screens: the list holds Ready to send and one line per company; the chosen company's card fills the right pane.
     if (!onlyCompany && WIDE.matches && pane.classList.contains('pane-list')) {
       const chosen = groups.has(S.questionCompany) ? S.questionCompany : [...groups.keys()][0];
@@ -3388,7 +3431,7 @@
     }
     pane.replaceChildren(...(onlyCompany && pane.classList.contains('pane-detail') ? [] : [pageTitle(modWording('questions.title', 'Questions'))]),
       ...(!onlyCompany ? [readySection, waitingHeading(groups.size)] : []),
-      ...[...groups].map(([company, rows]) => companyQuestionCard(company, rows, waiting.get(company))),
+      ...companiesNeedingFirst(groups).map(([company, rows]) => companyQuestionCard(company, rows, waiting.get(company))),
       ...(!groups.size ? [h('p', {class: 'empty'}, modWording('questions.empty', 'Nothing is waiting on you.'))] : []));
   }
 
@@ -3427,6 +3470,11 @@
         if (['choice', 'yesno'].includes(q.kind)) d.choice = q.answer;
         else if (q.kind === 'multiselect') d.selections = q.answer.split('; ').filter(Boolean);
         else if (!(q.kind === 'confirm' && q.answer === 'Confirmed')) d.answered = q.answer;
+      } else if (q?.status === 'open' && q.proposed_answer != null) {
+        // The agent's proposal starts picked (U17): untouched, it is what Send carries.
+        const options = q.kind === 'yesno' ? ['Yes', 'No'] : arr(q.options);
+        if (['choice', 'yesno'].includes(q.kind) && options.includes(q.proposed_answer)) d.choice = q.proposed_answer;
+        else if (q.kind === 'multiselect') d.selections = String(q.proposed_answer).split('; ').filter(o => options.includes(o));
       }
       S.drafts.set(id, d);
     }
