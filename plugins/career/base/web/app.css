@@ -690,6 +690,14 @@ body:has(.pane-detail .composer) .chat-panel { bottom: 214px; height: min(600px,
 .chat-attach { border-top: 1px solid var(--sep); background: var(--card); padding: 8px 12px; max-height: 45%; display: flex; flex-direction: column; gap: 6px; }
 .chat-attach .text { min-height: 34px; padding: 6px 10px; }
 .chat-attach-list { overflow-y: auto; display: flex; flex-direction: column; }
+/* Where each message stands: sending, delivered, or not delivered with a way to fix or send it again. */
+.chat-status { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; justify-content: flex-end;
+  font-size: 12.5px; color: var(--fg2); margin: 4px 10px 0; text-align: right; }
+.chat-status.failed, .chat-status.off { color: var(--orange); }
+.chat-status.delivered { color: var(--green); }
+.chat-status .btn.small { min-height: 30px; }
+.turn.local .bubble { opacity: 0.85; }
+.chat-off { padding: 8px 14px; font-size: 13px; background: var(--card); border-top: 1px solid var(--sep); color: var(--orange); }
 .chat-attach-row { border: 0; background: none; text-align: left; padding: 6px 4px; border-radius: 6px; cursor: pointer; display: flex; flex-direction: column; }
 .chat-attach-row:hover { background: var(--fill); }
 .chat-attach-row .t { font-size: 14px; }

@@ -14,6 +14,20 @@ All HTTP routes use the existing bearer token:
 - `POST /chat/read` accepts `{through, seen, by}` copied from the displayed
   `read_target`, with `by` identifying `web`, `phone` or `terminal-person`.
 
+- `POST /chat/retry` accepts `{n, by}` and sends one of the person's own messages
+  whose delivery failed to the agent again. It keeps its place in the thread and
+  records the attempt under `retries`.
+
+Every message the person sends carries `delivery_state`: `sending` while the agent
+is being reached, `delivered` once it accepted the message (`delivery` holds the
+receipt), or `not_sent` with `delivery_error` `{code, error}` saying why. A role
+that is not set up adds `role` (the coordinator, which reads chat) so the app can
+point to Settings > Agents. The web client shows the message in the thread as
+soon as it is sent and keeps it there with that state; if the server never
+stored it, the bubble stays with the reason and Try again. In a marked review
+copy chat is off: messages are kept with `delivery_error.code` `REVIEW_COPY` and
+nothing is sent to any agent or copied to WhatsApp.
+
 `since` is optional and defaults to zero. A client with a preceding page sends its
 `last` and `thread_token` as `since` and `known`. Changed history or a replaced
 thread returns `reset:true` and a complete message snapshot. Delivery metadata can
