@@ -102,7 +102,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', type=Path, required=True)
     parser.add_argument('--destination', type=Path, required=True)
-    parser.add_argument('--choices', type=Path, help='JSON import choices: daily_target, resume_pdf, resume, resume_mode, review_mode, daily_run, mail, locations')
+    parser.add_argument('--choices', type=Path, help='JSON import choices: daily_target, resume_pdf, resume, resume_mode, review_mode, daily_run, mail, locations, answers')
     args = parser.parse_args()
     print(json.dumps(copy_for_review(args.source, args.destination, read_json(args.choices) if args.choices else None), indent=2))
 

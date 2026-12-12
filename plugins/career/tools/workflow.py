@@ -368,12 +368,18 @@ class Workflow:
         if action == "save":
             return self.save_decision(**body)
         if action == "chat":
+            # A review copy keeps every message in its thread and sends nothing: no agent, no WhatsApp copy.
+            review = self.review_copy()
             with locked(self.root, blocking=False):
-                message = self.chat(**body)
+                message = self.chat(**body, off=review and not body.get("reply"))
+            if review:
+                return message
             if message["from"] == "user":
                 self.deliver_chat(message)
             self.receipt(("You: " if message["from"] == "user" else "Your agent: ")+message["text"],kind="chat")
             return message
+        if action == "chat-retry":
+            return self.retry_chat(**body)
         if action == 'chat-read':
             from chat_read import mark
             return mark(self, **body)
@@ -2855,7 +2861,11 @@ class Workflow:
     def recipe(self, rec, **kwargs):
         raise Refused('OPENCLI_ADAPTER_REQUIRED', 'Site knowledge belongs in the site OpenCLI adapter commands and notes.')
 
-    def chat(self, text=None, by="web", reply=False, resolve=None, posting_id=None, field_name=None):
+    def review_copy(self):
+        from review_workspace import marker
+        return marker(self.root)
+
+    def chat(self, text=None, by="web", reply=False, resolve=None, posting_id=None, field_name=None, off=False):
         if not isinstance(text, str) or not text.strip() or len(text) > 8000:
             raise Refused("CHAT_TEXT", "Write a message of 1 to 8000 characters.")
         if posting_id:
@@ -2866,6 +2876,12 @@ class Workflow:
         messages = self.messages()
         message = {"n": max((m['n'] for m in messages), default=0) + 1, "at": now(), "from": "agent" if reply else "user",
                    "text": text, "by": by, "posting_id": posting_id, "field_name": field_name}
+        if not reply:
+            # Every surface shows where a message stands: sending, delivered, or not delivered and why.
+            message["delivery_state"] = "sending"
+            if off:
+                message.update(delivery_state="not_sent", delivery_error={"code": "REVIEW_COPY",
+                    "error": "Chat is off in this review copy. This message was not sent to any agent."})
         if resolve is not None:
             previous = next((item for item in messages if item["n"] == resolve), None)
             if not reply or not previous or previous["from"] != "user":
@@ -2883,16 +2899,39 @@ class Workflow:
         try:
             receipt = self.agents.message(f"[Career app message {message['n']}] {message['text']}\nField: {message.get('field_name') or 'application'}\n"
                 f"Application: {message.get('posting_id') or 'general'}. Reply with the career chat command.")
-            fields = {"delivery": receipt}
+            fields = {"delivery": receipt, "delivery_state": "delivered"}
         except Refused as error:
-            fields = {"delivery_error": {"code": error.code, "error": str(error)}}
+            failure = {"code": error.code, "error": str(error)}
+            if error.code.startswith("ROLE_"):
+                failure["role"] = "coordinator"   # the role that reads chat; Settings > Agents sets it up
+            fields = {"delivery_error": failure, "delivery_state": "not_sent"}
         with locked(self.root):
             messages = self.messages()
             for stored in messages:
                 if stored["n"] == message["n"]:
+                    if "delivery" in fields:
+                        stored.pop("delivery_error", None)
+                        message.pop("delivery_error", None)
                     stored.update(fields)
                     message.update(fields)
             self.save_messages(messages)
+
+    def retry_chat(self, n=None, by="web"):
+        """Send a stored chat message that did not reach the agent again; it keeps its place in the thread."""
+        if self.review_copy():
+            raise Refused("REVIEW_COPY", "Chat is off in this review copy. Nothing is sent to any agent.")
+        with locked(self.root, blocking=False):
+            messages = self.messages()
+            message = next((m for m in messages if m.get("n") == n and type(n) is int), None)
+            if not message or message.get("from") != "user":
+                raise Refused("CHAT_RETRY", "Choose one of your own messages to send again.")
+            if not message.get("delivery_error") or message["delivery_error"].get("code") == "REVIEW_COPY":
+                raise Refused("CHAT_RETRY", "This message has no failed delivery to retry.")
+            message["delivery_state"] = "sending"
+            message.setdefault("retries", []).append({"at": now(), "by": by, "after": message["delivery_error"].get("code")})
+            self.save_messages(messages)
+        self.deliver_chat(message)
+        return message
 
     def messages(self):
         if self.harness:

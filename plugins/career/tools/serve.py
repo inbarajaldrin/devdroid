@@ -1086,6 +1086,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(409, dict(code=error.code, error=str(error)))
             except (ValueError, UnicodeDecodeError) as error:
                 return self._error(400, str(error))
+        if parts == ['chat', 'retry']:
+            try:
+                body = self._read_body()
+                if not isinstance(body, dict):
+                    return self._error(400, 'Supply the number of the message to send again.')
+                return self._json(200, self.store.workflow().dispatch('chat-retry', n=body.get('n'), by=body.get('by', 'web')))
+            except Refused as error:
+                return self._json(409, dict(code=error.code, error=str(error)))
+            except (ValueError, UnicodeDecodeError) as error:
+                return self._error(400, str(error))
         if parts == ["chat"] or (len(parts) == 3 and parts[0] == "postings" and parts[2] == "review"):
             try:
                 body = self._read_body()

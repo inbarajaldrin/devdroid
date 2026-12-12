@@ -148,10 +148,23 @@ is a JSON object with any of `daily_target`, `resume_pdf`, `resume` (paths insid
 source folder), `resume_mode`, `review_mode`, `daily_run` (`at`, `timezone`,
 `interval_seconds`, `retry_seconds`, `enabled` and the stage switches), `mail` (`at`,
 `timezone`, `interval_seconds`, `retry_seconds`, `enabled`, `query`,
-`immediate_categories`) and `locations` (`{posting id: location text}`). A value
-overrides the derived one (for `daily_run` and `mail`, key by key); `null` declines
-it. The object is part of the plan digest. The mail account is `--mail-account`
-(below), not a choice key.
+`immediate_categories`), `locations` (`{posting id: location text}`) and `answers`
+(below). A value overrides the derived one (for `daily_run` and `mail`, key by key);
+`null` declines it. The object is part of the plan digest. The mail account is
+`--mail-account` (below), not a choice key.
+
+`answers` is a list of saved answers the person already gave, each
+`{question, value, scope, company | posting_id, given}`: `question` is the form's exact
+question text, `scope` is `person` (every application with that question), `employer`
+(with `company`, as the source records name it) or `application` (with `posting_id`), and
+`given` says where and when he gave it. Work-authorization questions are refused here,
+since their answer depends on the job's country. The preview lists each under
+`settings_choices.answers.effects` with who it applies to, the source questions it
+settles, and whether it adds an answer or replaces one the move would carry. The import
+saves them after the harvested answers and before the re-check, as `answers/saved.json`
+entries (`answer_source: "import choice"`, `imported_from.given`) with a person label rule
+in `answers/labels.json`, so the re-check uses them and Questions does not ask them again.
+The receipt lists them under `chosen_answers`.
 
 `record_transformations.locations` lists postings whose saved location is only a
 degree's fields of study in the posting text (for example "Robotics, Computer
@@ -187,14 +200,33 @@ the last step of the import:
 
 Aldrin's choices for the switch-over (the eleven locations are read from each
 posting's saved page header; one tap and mail once a day are his choices, Q7a and
-Q10; the 07:00 Phoenix run is the old launchd time, written out so it does not
-depend on the machine's zone):
+Q10). The daily run is at 09:00 Phoenix time, once a day: his change in the review copy
+on 2026-12-09 (the old launchd time was 07:00); the time zone is written out so it does
+not depend on the machine's zone, and the run stays off until he turns it on. The
+answers are the ones he gave in the review copy on 2026-12-09. "Do you have reliable
+transportation?" is the same for every employer, so it is a `person` answer; the
+Symbotic question names that office's commuter rail station, so it stays with Symbotic.
+His legal name is an answer to the Waymo form's exact question: the engine cannot take
+it from `profile.yml`, because no label rule maps that question to
+`name.legal_name_passport` (the harness left the box empty) and the engine drops any
+profile value still marked `confirm: true`, as the source copy stores it. `daily_target`
+is left out while he decides it (the import proposes 100 from volume.yml). He skipped
+both Neuralink postings ("No need to submit to Neuralink"); that is recorded in the live
+records, not as a choice: the import keeps a record's `status: "skipped"` and its ruling,
+and only resets an unattempted `queued` or `approved` record to `new`.
 
 ```json
 {"resume_mode": "as-is",
  "review_mode": "one_tap",
- "daily_run": {"at": "07:00", "timezone": "America/Phoenix", "interval_seconds": 86400},
+ "daily_run": {"at": "09:00", "timezone": "America/Phoenix", "interval_seconds": 86400},
  "mail": {"enabled": true, "interval_seconds": 86400},
+ "answers": [
+  {"question": "Do you have reliable transportation?", "value": "Yes", "scope": "person",
+   "given": "2026-12-09 in the review copy (Bosch Group)"},
+  {"question": "Will you require a mode of transportation during the timeframe of this internship? *Note- the closest commuter rail station is 5 miles from the office, so a car is the preferred method.",
+   "value": "Yes", "scope": "employer", "company": "Symbotic", "given": "2026-12-09 in the review copy (Symbotic)"},
+  {"question": "Please provide your full legal name as it appears on your government ID",
+   "value": "Aldrin Inbaraj Augustin Ponraj", "scope": "person", "given": "2026-12-09 in the review copy (Waymo)"}],
  "locations": {
   "akoncagua-ai--ai-ml-engineer-intern-winter-spring-2027-masters-or-phd--20261114": "Lakeland, FL",
   "bosch-group--robot-learning-research-intern-pittsburgh-pa-15222-indeed-com--20261117": "Pittsburgh, PA",
@@ -334,7 +366,7 @@ preview and apply ends in `MIGRATION_STALE` (start again with a fresh preview).
    | Helpers kept as notes | | 18 items (`adapters.notes_only`) |
    | Live checks for the proving run | | 44 (`adapters.deferred_live_checks`): Workday 21, Lever 5, SmartRecruiters 4, two each for Amazon, Jobtoolz, LinkedIn, Meta, RealHand, Workable, one each for BambooHR and Indeed |
    | `jobs` login registrations | | 21 site keys with exact domains |
-   | Settings | none | `daily_target` 100, `review_mode` one_tap, `resume_mode` as-is, `daily_run` 07:00 America/Phoenix (off until turned on), `mail` on, once a day |
+   | Settings | none | `daily_target` 100, `review_mode` one_tap, `resume_mode` as-is, `daily_run` 09:00 America/Phoenix (off until turned on), `mail` on, once a day; 3 saved answers he gave (transportation, Symbotic transportation, legal name) |
 
    Every one of the 3,864 source files is accounted for: 2,329 copied or imported,
    50 converted into adapter code or notes, 1 into settings, 630 stay in
@@ -351,7 +383,7 @@ preview and apply ends in `MIGRATION_STALE` (start again with a fresh preview).
      role (Q19a). Until the worker role is chosen, an Apply is held with
      `ROLE_INCOMPLETE`; the import never chooses them.
    - The daily run stays off until he turns it on (Settings > Schedule); it then
-     runs at 07:00 Phoenix time.
+     runs at 09:00 Phoenix time.
    - Postings bound to a starter adapter (`origin: "new adapter"`) apply through the
      shared engine; their worker writes what it learns into that adapter.
 
@@ -548,13 +580,13 @@ The old launchd daily label is `com.aldrin.career-daily-run`, with
 `com.aldrin.career-phone-deploy`. Preserve their definitions and verify absence
 before switching. The new scheduler invokes the installed Python environment
 and installed `tools/schedule.py --watch`, with `CAREER_HOME=$HOME/.devdroid/career`
-and the real OS HOME. The import writes 07:00 and its timezone into
-`settings.daily_run` (`"at": "07:00", "timezone": "America/Phoenix",
-"interval_seconds": 86400`, from his choices file and the old launchd agent) and his
+and the real OS HOME. The import writes 09:00 and its timezone into
+`settings.daily_run` (`"at": "09:00", "timezone": "America/Phoenix",
+"interval_seconds": 86400`; his choices file replaces the old launchd agent's 07:00) and his
 mail choice, once a day (`settings.mail`: `enabled: true`, `interval_seconds: 86400`,
 the `--mail-account` and the watcher's position). Before bootstrapping, check
 `python3 tools/schedule.py --home "$CAREER_HOME" --deadlines` shows the next
-07:00; the watcher computes that deadline and the independent mail/scan deadlines.
+09:00 once the run is on; the watcher computes that deadline and the independent mail/scan deadlines.
 Its launchd `RunAtLoad`/`KeepAlive` start the watcher rather than an unconditional
 daily run. On Linux install the watcher service and stop any old hourly timer.
 See [scheduler service](scheduler-service.md) for catch-up and restart semantics. The scheduler

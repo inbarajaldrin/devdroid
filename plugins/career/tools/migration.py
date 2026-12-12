@@ -692,7 +692,11 @@ def _misparsed_location(rec):
 DAILY_STAGES = ('gather', 'intake', 'scan', 'filter', 'curate', 'mail', 'remind')
 DAILY_RUN_KEYS = {'at', 'timezone', 'interval_seconds', 'retry_seconds', 'enabled', *DAILY_STAGES}
 MAIL_KEYS = {'at', 'timezone', 'interval_seconds', 'retry_seconds', 'enabled', 'query', 'immediate_categories'}
-CHOICE_KEYS = ('daily_target', 'resume_pdf', 'resume', 'resume_mode', 'review_mode', 'locations', 'daily_run', 'mail')
+CHOICE_KEYS = ('daily_target', 'resume_pdf', 'resume', 'resume_mode', 'review_mode', 'locations', 'daily_run', 'mail', 'answers')
+# A saved answer he gave: the exact form question, his answer, and who it is for: everyone (person),
+# one company (employer) or one application. `given` records where and when he gave it.
+ANSWER_KEYS = {'question', 'value', 'scope', 'company', 'posting_id', 'given'}
+ANSWER_SCOPES = {'person': (), 'employer': ('company',), 'application': ('posting_id',)}
 
 
 def _launch_agents(script):
@@ -762,6 +766,25 @@ def _choices(choices):
     if not isinstance(locations, dict) or any(not isinstance(k, str) or not isinstance(v, str) or not v.strip() or len(v) > 200
                                               for k, v in locations.items()):
         raise Refused('MIGRATION_OPTIONS', 'Location corrections map a posting id to its location text.')
+    answers = choices.get('answers', [])
+    if not isinstance(answers, list):
+        raise Refused('MIGRATION_OPTIONS', 'Saved answers are a list of {question, value, scope} choices.')
+    from workflow import AUTH_FACT, normalize
+    seen = set()
+    for row in answers:
+        if (not isinstance(row, dict) or set(row) - ANSWER_KEYS or row.get('scope') not in ANSWER_SCOPES
+                or any(not isinstance(row.get(key), str) or not row[key].strip() or len(row[key]) > 2000
+                       for key in ('question', 'value', *ANSWER_SCOPES[row['scope']]))
+                or any(key in row for key in ('company', 'posting_id') if key not in ANSWER_SCOPES[row['scope']])
+                or row.get('given') is not None and not isinstance(row['given'], str)):
+            raise Refused('MIGRATION_OPTIONS', 'Each saved answer names its form question, value and scope: person, '
+                                               'employer with company, or application with posting_id.')
+        if AUTH_FACT.search(row['question']):
+            raise Refused('MIGRATION_OPTIONS', 'A work-authorization answer depends on the job\'s country; answer it in Questions.')
+        identity = (normalize(row['question']), row['scope'], row.get('company') or row.get('posting_id'))
+        if identity in seen:
+            raise Refused('MIGRATION_OPTIONS', 'Give each question one saved answer per scope: ' + row['question'])
+        seen.add(identity)
     return choices
 
 
@@ -875,6 +898,8 @@ def _settings_choices(source, material, harness, files, mappings, records, choic
             plan[key] = dict(value=choices[key], origin='explicit choice')
             if choices[key] is None:
                 plan[key]['reason'] = 'Declined; the setting stays as imported.'
+    if choices.get('answers'):
+        plan['answers'] = _answer_choices(source, harness, records, choices['answers'])
     for key in ('resume_pdf', 'resume'):
         value = (plan.get(key) or {}).get('value')
         if value is None:
@@ -890,6 +915,41 @@ def _settings_choices(source, material, harness, files, mappings, records, choic
                 except UnicodeError as error:
                     raise Refused('MIGRATION_RESUME', 'The resume setting needs UTF-8 text, such as the CV\'s LaTeX source.') from error
     return plan
+
+
+def _answer_choices(source, harness, records, answers):
+    """His saved answers, each with the source questions it settles and whether it adds or replaces an answer."""
+    from workflow import normalize
+    from workspace import Workspace
+    questions = Workspace(source).records('questions') if harness and (source / 'harness/data/questions').is_dir() else []
+    companies = {rec.get('company') for rec in records}
+    company = {rec['id']: rec.get('company') for rec in records}
+    effects = []
+    for row in answers:
+        if row['scope'] == 'employer' and row['company'] not in companies:
+            raise Refused('MIGRATION_OPTIONS', 'A saved answer names a company the source does not have: ' + row['company'])
+        if row['scope'] == 'application' and row['posting_id'] not in company:
+            raise Refused('MIGRATION_OPTIONS', 'A saved answer names a posting the source does not have: ' + row['posting_id'])
+        settles = []
+        for q in questions:
+            asked = (q.get('applies_to') or {}).get('form_question') if isinstance(q.get('applies_to'), dict) else None
+            pid = q.get('posting_id') or (q.get('applies_to') or {}).get('posting_id')
+            # A harness question names the form question in its own words around it, or exactly in applies_to.
+            text = normalize(' '.join(str(q.get(key) or '') for key in ('title', 'question')))
+            if (normalize(asked) != normalize(row['question']) and normalize(row['question']).rstrip('?') not in text
+                    or row['scope'] == 'employer' and company.get(pid) != row['company']
+                    or row['scope'] == 'application' and pid != row['posting_id']):
+                continue
+            settles.append(dict(id=q.get('id'), posting_id=pid, status=q.get('status'), answer=q.get('answer')))
+        earlier = {str(q['answer']) for q in settles if q['answer'] not in (None, '')}
+        effects.append(dict(row, applies_to={'person': 'every application', 'employer': row.get('company'),
+                                             'application': row.get('posting_id')}[row['scope']],
+                            action=('replaces ' + ', '.join(sorted(earlier)) if earlier - {row['value']} else
+                                    'keeps the same answer' if earlier else 'adds'),
+                            source_questions=settles))
+    return dict(value=copy.deepcopy(answers), origin='explicit choice', effects=effects,
+                reason='Saved before the re-check, so live applications use them and Questions does not ask them again. '
+                       'They replace an answer the move would carry for the same question.')
 
 
 def _apply_settings_choices(stage, plan, raw):
@@ -1295,7 +1355,7 @@ def _native(stage, plan, raw):
     write_json(stage / '.private/import.json', {'version': 1, 'layout': 'harness', 'source': str(source)})
     # Questions start clean: answers move, old questions retire, live applications are re-checked.
     from question_recheck import move
-    move(stage)
+    move(stage, answers=((plan.get('settings_choices') or {}).get('answers') or {}).get('value'))
     return observations
 
 
@@ -1748,7 +1808,8 @@ def main(argv=None):
     parser.add_argument('--binding-catalog', type=Path, help='Reviewed JSON fixture proof catalog included in the preview')
     parser.add_argument('--web-only', action='store_true', help='Explicitly confirm no existing paired phone needs switching')
     parser.add_argument('--choices', type=Path, help='JSON import choices shown in the preview: daily_target, resume_pdf, '
-                        'resume, resume_mode, review_mode, daily_run, mail (null declines a derived proposal) and locations {posting id: text}')
+                        'resume, resume_mode, review_mode, daily_run, mail (null declines a derived proposal), locations {posting id: text} '
+                        'and answers [{question, value, scope: person|employer|application, company|posting_id, given}]')
     args = parser.parse_args(argv)
     if args.action == 'preview':
         if not args.source:

@@ -4245,11 +4245,11 @@
   // the server, posted to the session and copied to the selected WhatsApp destination when notifications are enabled; replies come back here on the next poll.
   // The workspace owns the read cursor, shared by every paired web/phone client.
   const CHAT_POLL_OPEN = 4000, CHAT_POLL_CLOSED = 30000;
-  const C = { messages: [], last: 0, loaded: false, open: false, sending: false, error: null, timer: null,
+  const C = { messages: [], pending: [], last: 0, loaded: false, open: false, sending: false, error: null, timer: null,
     seen: 0, readRevision: 0, readTarget: null, renderedTarget: null, threadToken: null, polling: false, reading: false, generation: 0 };
   const chatReady = () => {
     if (C.context !== S.token) {
-      C.context = S.token; C.generation++; C.messages = []; C.last = 0; C.loaded = false;
+      C.context = S.token; C.generation++; C.messages = []; C.pending = []; C.last = 0; C.loaded = false;
       C.seen = 0; C.readRevision = 0; C.readTarget = null; C.renderedTarget = null; C.threadToken = null;
       C.polling = false; C.reading = false; C.notifications = null;
     }
@@ -4300,6 +4300,8 @@
         h('button', { type: 'button', class: 'icon-btn', id: 'chat-close', 'aria-label': 'Close chat', title: 'Close (Esc)' }, icon('x'))),
       h('div', { class: 'chat-body', id: 'chat-body', 'aria-live': 'polite' }),
       h('div', { class: 'chat-attach', id: 'chat-attach', hidden: true }),
+      h('div', { class: 'chat-off', id: 'chat-off', role: 'status', hidden: true },
+        h('strong', null, 'Chat is off in this review copy.'), ' Messages stay here and are not sent to any agent.'),
       h('div', { class: 'chat-foot' },
         h('button', { type: 'button', class: 'icon-btn chat-attach-btn', id: 'chat-attach-btn', title: 'Attach job', 'aria-label': 'Attach job',
           'aria-expanded': 'false', onclick: () => chatAttachToggle() }, icon('link')),
@@ -4358,7 +4360,7 @@
     ta.addEventListener('keydown', (e) => {
       if (sendKey(e)) { e.preventDefault(); if (!send.disabled) chatSend(); }
     });
-    send.addEventListener('click', chatSend);
+    send.addEventListener('click', () => chatSend());
     panel.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); chatToggle(false); }
       if (e.key === 'Tab') {
@@ -4448,11 +4450,17 @@
     }, C.open ? CHAT_POLL_OPEN : CHAT_POLL_CLOSED);
   }
 
+  // A message already shown is replaced by its newer copy, so its delivery state stays current.
   function chatMerge(list) {
     const have = new Set(C.messages.map((m) => m.n));
     let added = false;
     for (const m of Array.isArray(list) ? list : []) {
-      if (!m || typeof m.n !== 'number' || have.has(m.n)) continue;
+      if (!m || typeof m.n !== 'number') continue;
+      if (have.has(m.n)) {
+        const i = C.messages.findIndex((x) => x.n === m.n);
+        if (JSON.stringify(C.messages[i]) !== JSON.stringify(m)) { C.messages[i] = m; added = true; }
+        continue;
+      }
       C.messages.push(m);
       have.add(m.n);
       added = true;
@@ -4496,28 +4504,76 @@
     if (chatCurrent(context, generation)) chatChrome();
   }
 
-  async function chatSend() {
+  // A sent message joins the thread at once as "Sending"; the stored copy replaces it with its delivery state.
+  // If the server never stored it, the bubble stays with the reason and a way to send it again.
+  async function chatSend(again) {
     const ta = $('#chat-input'), btn = $('#chat-send');
-    const text = ta.value.trim();
-    if (!text || C.sending) return;
+    const local = again || { local: true, from: 'user', text: ta.value.trim(), posting_id: C.postingContext || null };
+    if (!local.text || C.sending) return;
+    if (!again) { C.pending.push(local); ta.value = ''; ta.style.height = 'auto'; }
+    Object.assign(local, { at: new Date().toISOString(), failed: null, after: C.last });
     C.sending = true;
     btn.disabled = true;
-    btn.textContent = 'Sending…';
+    chatRender(true);
     try {
-      const m = await api('/chat', { method: 'POST', body: { text, by: BY, ...(C.postingContext ? {posting_id: C.postingContext} : {}) } });
+      const m = await api('/chat', { method: 'POST', body: { text: local.text, by: BY, ...(local.posting_id ? {posting_id: local.posting_id} : {}) } });
+      C.pending = C.pending.filter((p) => p !== local);
       chatMerge([m]);
-      ta.value = '';
-      ta.style.height = 'auto';
       C.error = null;
-      chatRender(true);
     } catch (e) {
+      local.failed = e.message;
+    } finally {
+      C.sending = false;
+      btn.disabled = !ta.value.trim();
+      chatRender(true);
+      ta.focus();
+    }
+  }
+
+  async function chatRetry(m) {
+    if (C.sending) return;
+    C.sending = true;
+    m.delivery_state = 'sending';
+    chatRender(false);
+    try {
+      chatMerge([await api('/chat/retry', { method: 'POST', body: { n: m.n, by: BY } })]);
+    } catch (e) {
+      m.delivery_state = 'not_sent';
       toast(e.message, 'error');
     } finally {
       C.sending = false;
-      btn.textContent = 'Send';
-      btn.disabled = !ta.value.trim();
-      ta.focus();
+      chatRender(false);
     }
+  }
+
+  // Plain words for why a message did not reach the agent.
+  const CHAT_REASONS = {
+    OFFLINE: 'your agent could not be reached.',
+    DEPENDENCY_UNAVAILABLE: 'your agent could not be reached.',
+    DEPENDENCY_MISSING: 'the tool that passes messages to your agent is not installed on this computer.',
+    DEPENDENCY_REFUSED: 'your agent app turned the message down.',
+    COORDINATOR_DELIVERY: 'your agent did not confirm it got the message.',
+    BAD_RECEIPT: 'your agent did not confirm it got the message.',
+  };
+  function chatStatus(m) {
+    if (m.from !== 'user') return null;
+    const line = (cls, ...kids) => h('div', { class: 'chat-status ' + cls, role: cls === 'failed' ? 'alert' : null }, ...kids);
+    const again = (onclick) => h('button', { type: 'button', class: 'btn small', onclick }, 'Try again');
+    const error = m.delivery_error && typeof m.delivery_error === 'object' ? m.delivery_error : m.delivery_error ? { error: String(m.delivery_error) } : null;
+    // In a review copy nothing is ever sent, so any earlier failure there reads the same way.
+    if (error?.code === 'REVIEW_COPY' || error && S.context?.review_copy === true) return line('off', 'Not sent to any agent. Chat is off in this review copy.');
+    if (m.local) return m.failed ? line('failed', h('span', null, 'Not sent: ' + m.failed), again(() => chatSend(m))) : line('sending', 'Sending…');
+    if (m.delivery_state === 'sending') return line('sending', 'Sending…');
+    if (error) {
+      if (error.role || /^ROLE_/.test(error.code || '')) {
+        const role = friendly(error.role || 'coordinator');
+        return line('failed', h('span', null, `Not delivered: the ${role} agent, which reads chat, is not set up yet.`),
+          h('a', { href: '#/settings/agents', onclick: () => chatToggle(false) }, 'Set it up in Settings > Agents'), again(() => chatRetry(m)));
+      }
+      return line('failed', h('span', null, 'Not delivered: ' + (CHAT_REASONS[error.code] || error.error || 'something went wrong.')), again(() => chatRetry(m)));
+    }
+    if (m.delivery || m.delivery_state === 'delivered') return line('delivered', 'Delivered to your agent');
+    return null;
   }
 
   function chatWhen(at) {
@@ -4529,18 +4585,23 @@
   function chatRender(scroll) {
     const body = $('#chat-body');
     if (!body || !C.open) return;
+    const off = S.context?.review_copy === true;
+    $('#chat-off').hidden = !off;
+    $('#chat-input').placeholder = off ? 'Message (stays in this copy)' : 'Message';
     const nearEnd = body.scrollHeight - body.scrollTop - body.clientHeight < 80;
     const kids = [];
     if (!C.loaded && !C.error) kids.push(h('div', { class: 'chat-empty' }, 'Loading…'));
-    else if (!C.messages.length) {
+    else if (!C.messages.length && !C.pending.length) {
       kids.push(h('div', { class: 'chat-empty' }, h('div', { class: 'big' }, 'Ask anything'),
         'Questions, changes, or something that looks wrong. Your agent replies here.'));
     }
-    for (const m of C.messages) {
+    // A message being sent shows until the server's stored copy arrives, by reply or by poll.
+    const waiting = C.pending.filter((p) => !C.messages.some((m) => m.from === 'user' && m.n > p.after && m.text === p.text));
+    for (const m of [...C.messages, ...waiting]) {
       const mine = m.from === 'user';
-      kids.push(h('div', { class: `turn ${mine ? 'user' : 'ask latest'}`, 'data-n': m.n },
+      kids.push(h('div', { class: `turn ${mine ? 'user' : 'ask latest'}${m.local ? ' local' : ''}`, 'data-n': m.n ?? '' },
         h('div', { class: 'bubble' }, markdown(m.text || '')),
-        m.delivery_error ? h('div',{class:'warn-line small'},'Saved; agent delivery failed: '+m.delivery_error.error) : null,
+        chatStatus(m),
         h('div', { class: 'turn-meta' }, [mine ? 'You' : 'Agent', chatWhen(m.at)].filter(Boolean).join(' · '))));
     }
     if (C.error) kids.push(h('div', { class: 'warn-line small' }, icon('alert'), C.error));
