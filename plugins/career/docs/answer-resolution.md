@@ -12,3 +12,17 @@ data helper. Its native planner consumption and wider writer/retry effects remai
 pending; installing that descriptor alone does not execute them.
 
 Observed native `id` and `aid` values remain structural metadata in verified templates so the same resolver can prepare a requested preview. A plan remains memory-only until a worker reads and fills the real form. Actual content must still match the current exact request before submission. Helper-file, profile, interpretation or screening-rule changes invalidate affected material; no helper result creates approval.
+
+## Questions context and proposals
+
+`tools/question_context.py` runs wherever a form question becomes a Question (`Workflow.missing_questions`, so
+also the harness move's re-check). Each item gets `job` (role, location, workplace as the record states them).
+A question the profile already answers in another shape is never asked blank: degree questions map the profile's
+education onto the form's options (highest completed or in progress as the form asks, with a one-line reason when
+both readings differ), and date questions take the profile's availability in the form's own format (`01/27 – 12/27`,
+`January 2027 to December 2027`, a season list). Judgment questions (housing, relocation, transportation,
+availability, fit) get a deterministic context line (company, job location and workplace, where he lives) and the
+drafter's proposal through `Agents.task('drafter', {operation: 'suggest', ...})`; an unconfigured or refusing
+drafter leaves only the context line. The value is `proposed_answer`, shown as the U17 pre-filled pick: untouched,
+it is what the company's Send carries; nothing is sent without that Send. `question_context.py --home WORKSPACE`
+enriches the open questions again, for example after the drafter is configured.
