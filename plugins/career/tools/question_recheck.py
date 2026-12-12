@@ -9,6 +9,8 @@ each live application's stored form through the engine's planning fill and asks 
 - Saved answers: a short answer he gave (a question he answered, a box he approved or edited himself) becomes an
   `answers/saved.json` entry with its meaning, scope and provenance, plus the label rule that maps the form label
   to it in `answers/labels.json`. Only unambiguous answers move; the rest are listed in the report for him.
+- Chosen answers: answers he gave as import choices (`--choices` answers) are saved after the harvest with the
+  scope he chose and a person label rule, replacing a carried answer to the same question.
 - Label rules: a harness profile mapping that reproduces the filled value becomes a classifier label rule.
 - Old questions: every record moves to `.private/history/imported-questions/<digest>/`, with a manifest.
 - Live applications (picked or queued, filled, never submitted, not closed): each stored form runs through
@@ -616,7 +618,33 @@ def after(root):
     return sorted(rows, key=lambda r: (str(r['company']), str(r['application']), str(r['question'])))
 
 
-def move(root):
+def chosen_answers(root, answers):
+    """Answers he chose for the move: saved with their scope and a person label rule, replacing a carried answer."""
+    from workflow import Workflow, normalize
+    workflow = Workflow(root, browser=_planning_browser(), agents=NoAgents())
+    saved_path, labels_path = workflow.answer_path('saved.json', write=True), workflow.answer_path('labels.json', write=True)
+    saved, labels = read_json(saved_path, {}) or {}, read_json(labels_path, {}) or {}
+    recs, applied = records(root), []
+    for row in answers or []:
+        label, scope = row['question'], row['scope']
+        replaced = sorted(key for key, entry in saved.items() if normalize(entry.get('name')) == normalize(label)
+                          and (scope != 'employer' or entry.get('scope') != 'employer' or entry.get('company') == row['company']))
+        for key in replaced:
+            saved.pop(key)
+        labels[label] = dict(disposition='ask', scope=scope, meaning=label, origin='person', imported_from='import choice')
+        write_json(labels_path, labels)
+        rec = recs.get(row.get('posting_id')) or {'id': 'import-choice', 'company': row.get('company')}
+        key = workflow.cache_key({'name': label, 'scope': scope, 'meaning': label}, rec, personal=True)
+        saved[key] = dict(value=row['value'], name=label, field_name=label, scope=scope, meaning=label, approved_at=now(),
+                          posting_id=row.get('posting_id'), answer_source='import choice', country=None, personal=True,
+                          imported_from=dict(choice='answers', given=row.get('given')),
+                          **({'company': row['company']} if scope == 'employer' else {}))
+        applied.append(dict(row, key=key, replaced=replaced))
+    write_json(saved_path, saved)
+    return applied
+
+
+def move(root, answers=None):
     """The whole step for a harness import: answers move, old questions retire, live applications are re-checked."""
     root = Path(root)
     from workflow import Workflow
@@ -627,6 +655,8 @@ def move(root):
     report = dict(version=1, at=now(), before=before(old, recs), approved_wording=len(approved_wording(root)),
                   label_rules=sorted(profile_rules(root, recs)))
     report['harvested'], report['not_harvested'] = harvest(root, old, recs)
+    # His explicit import choices come after the harvest, so they win, and before the re-check, so it uses them.
+    report['chosen_answers'] = chosen_answers(root, answers)
     report['retired_to'] = retire(root)
     report['retired'] = len(files)
     report['ask_rules'] = sorted(ask_rules(root, recs, Workflow(root, browser=_planning_browser(), agents=NoAgents()).threshold()))
