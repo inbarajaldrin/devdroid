@@ -468,8 +468,12 @@ def form(rec, boxes, labels, threshold, profile):
 
 def ask_rules(root, recs, threshold):
     """Label rules for the required fields of live forms that only he can answer, so his answer is kept per company."""
+    import yaml
+    from answer_fields import profile_value
+    from workflow import confirmed_material
     path = Path(root) / 'answers/labels.json'
     labels = read_json(path, {}) or {}
+    profile = confirmed_material(yaml.safe_load((Path(root) / 'profile.yml').read_text()) or {}) if (Path(root) / 'profile.yml').is_file() else {}
     added = {}
     for rec in recs.values():
         if not live(rec):
@@ -478,7 +482,12 @@ def ask_rules(root, recs, threshold):
             label = flat(b['label'])
             flags = ' '.join(flat(f.get('text') or f.get('message')) for f in b.get('flags') or [] if isinstance(f, dict))
             essay = is_essay(b, label, '', flags, threshold)
-            if (_upload(b) or not b.get('required') or not _empty(b) or b.get('profile_key') or essay or label in labels):
+            key = b.get('profile_key') if isinstance(b.get('profile_key'), str) and b['profile_key'].strip() else None
+            # A key that names no single confirmed fact (the harness's "education (Hindustan ...)", a whole section) is
+            # his to answer here, so his answer is kept per company like any other.
+            known = profile_value(profile, key) if key else None
+            fact = known is not None and not isinstance(known, (dict, list))
+            if (_upload(b) or not b.get('required') or not _empty(b) or fact or essay or label in labels):
                 continue
             labels[label] = added[label] = dict(disposition='ask', scope='application' if POSITION.match(label) else 'employer',
                                                 meaning=label, origin='classifier',

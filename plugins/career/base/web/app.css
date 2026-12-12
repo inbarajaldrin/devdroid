@@ -921,7 +921,7 @@ button.home-row { width: 100%; text-align: left; background: none; border: 0; bo
 .company-card > header { align-items: baseline; gap: 10px; }
 .company-card > header h3 { font-size: 15px; font-weight: 650; margin: 0; }
 .company-card > header .small { font-size: 12px; color: var(--fg2); flex: none; }
-.application-label { display: block; color: var(--fg2); font-size: 12px; font-weight: 600; padding: 0; margin: 10px 0 0; }
+.application-label { display: block; color: var(--accent); font-size: 12px; font-weight: 600; padding: 0; margin: 10px 0 0; }
 .question-item { background: #f7f7f9; border-radius: 10px; padding: 9px 11px; margin: 6px 0 0; font-size: 13px; }
 .question-item.marked { background: #eef6ff; }
 .question-label { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0; font-size: 13px; line-height: 1.4; }
@@ -933,6 +933,13 @@ button.home-row { width: 100%; text-align: left; background: none; border: 0; bo
 .clamped { max-height: 7.4em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
 .long-text .show-all { font-size: 12px; font-weight: 500; }
 .question-item.waiting-item { background: none; border: 1px dashed #d2d2d7; }
+.question-item > p.suggestion-context, .question-item > p.suggestion-reason { margin: 4px 0 0; font-size: 12px; line-height: 1.4; }
+.company-card > header h3 a { color: inherit; }
+.sent-items { margin: 10px 0 0; }
+.sent-items > summary { cursor: pointer; font-size: 12px; padding: 4px 0; }
+.sent-item { border-top: 1px solid var(--sep); padding: 7px 0 2px; font-size: 12.5px; }
+.sent-item p { margin: 3px 0 0; }
+.sent-item > a, .sent-item > .btn { font-size: 12px; }
 .question-item.waiting-item p, .question-item.waiting-item a { margin: 4px 0 0; display: block; font-size: 12px; }
 .question-item .options, .question-item .btn-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
 .question-item .opt, .question-item > .btn.small:not(.link), .question-item .btn-row > .btn {

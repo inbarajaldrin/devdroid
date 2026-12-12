@@ -2404,9 +2404,15 @@ class Workflow:
                 if current and duplicate['id']!=current['id'] and duplicate.get('status')=='open':questions.dismiss(paths,duplicate['id'],by='career')
             if current and current.get('status')=='open' and current.get('applies_to')==target and current.get('options')==(options or None) and current['kind']==kind:continue
             if current:
-                questions.reply(paths,current['id'],text=prompt,title=title,kind=kind,options=options,context=context,applies_to=target)
+                asked=questions.reply(paths,current['id'],text=prompt,title=title,kind=kind,options=options,context=context,applies_to=target)
             else:
-                questions.add(paths,topic='application',title=title,question=prompt,kind=kind,options=options,context=context,posting_id=rec['id'],applies_to=target)
+                asked=questions.add(paths,topic='application',title=title,question=prompt,kind=kind,options=options,context=context,posting_id=rec['id'],applies_to=target)
+            # The job, and a proposal he confirms for what the profile already answers or only he can judge.
+            import question_context
+            try:
+                question_context.enrich(self,rec,asked)
+            except (Refused,OSError,ValueError,KeyError,TypeError):
+                pass
 
     def close_help_questions(self, rec):
         import questions
