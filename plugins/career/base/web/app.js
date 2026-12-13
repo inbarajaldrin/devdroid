@@ -2432,14 +2432,179 @@
         : [h('p', {class: 'muted small'}, 'The duties and requirements are in the full description.')]));
   }
 
-  function fullDescription(p, fold) {
+  // ---------- the posting's full description ----------
+  // The stored text is often a whole scraped page: site navigation, cookie banners, "Apply now", then the job, then
+  // footer links; or one run-together paragraph from a flattened page. It is cleaned conservatively and drawn as real
+  // headings, lists and paragraphs, built from DOM nodes (stored HTML is read through an inert DOMParser document and
+  // only its text and structure are kept). A page with no job text left shows only the link to the posting.
+  const DESC_CHROME = new RegExp('^(?:' + [
+    'skip to [a-z ]+', 'start of main content', 'apply(?: now| for this job| on company site)?', 'easy apply', 'save(?: job)?',
+    'sign in', 'sign up', 'log ?in', 'share(?: this job)?', 'back to (?:jobs|search|results)', 'show (?:more|less|\\d+ more)',
+    '(?:…|\\.\\.\\.) ?more', 'see more', 'read more', 'report job', 'decline', 'accept(?: all)?(?: cookies)?', 'deny ?accept', 'reject all',
+    'cookie (?:policy|settings|preferences)', 'privacy notice', 'manage cookies', '.{0,80} page is loaded', 'jobs powered by.*',
+    '.{0,60} home page', 'search(?: for jobs)?', 'careers(?: page)?', 'english', 'job details', 'full job description', 'about the job',
+    'job description:?', 'description', 'my career', 'messages unread count \\d+', '\\d+ notifications?', 'employers / post job',
+    'promoted by hirer.*', 'use ai to assess how you fit', 'show match details', 'tailor my resume', 'help me stand out',
+    'retry premium', 'for business', 'notifications', 'messaging', 'network', 'home', 'me', 'more', 'jobs', 'company reviews',
+    'find salaries', 'new update', '[·•|\\-–—\\s]*', '\\d{1,3}', '[\\p{Extended_Pictographic}\\s]+'].join('|') + ')$', 'iu');
+  // Lines dropped even from a clean description: page buttons that leaked into it.
+  const DESC_BUTTONS = /^(?:skip to [a-z ]+|apply(?: now| for this job| on company site)?|easy apply|show (?:more|less)|(?:…|\.\.\.) ?more|see more)$/i;
+  const DESC_COOKIE = /\b(?:uses? cookies|use of cookies|cookie policy|we use cookies)\b/i;
+  const DESC_START = /^(?:about the job|full job description|job description:?|description|job details)$/i;
+  const DESC_END = /^(?:report job|set alert for similar jobs|(?:…|\.\.\.) ?more|similar jobs(?: \(\d+\))?|related jobs|more jobs|follow us|privacy and data|jobs powered by.*|looking for talent\?|about the company|recruitment process & tips|hiring lab|©.*)$/i;
+  const DESC_HEADS = ['about the job', 'about the role', 'about the team', 'about the position', 'about you', 'about us', 'who we are', 'company overview',
+    'overview', 'position overview', 'role overview', 'job summary', 'summary', 'the opportunity', 'the role', 'responsibilities', 'key responsibilities',
+    'key job responsibilities', 'job responsibilities', "what you'll do", 'what you will do', "what you'll be doing", 'what you will be doing',
+    'what you could work on', "what you'll work on", 'your role', 'your impact', 'qualifications', 'basic qualifications', 'minimum qualifications',
+    'preferred qualifications', 'required qualifications', 'desired qualifications', 'additional qualifications', 'requirements', 'required skills',
+    'preferred skills', 'desired skills', 'required specific experience', 'desired specific experience', 'preferred experience', 'required experience', "what we're looking for", 'what we are looking for',
+    'what we need to see', 'ways to stand out from the crowd', 'who you are', 'you might be a good fit if', 'nice to have', 'nice to haves', 'bonus points',
+    'bonus', 'benefits', 'perks', 'perks and benefits', 'compensation', 'pay', 'salary', 'why join us', 'why us', 'internship details',
+    'additional information', 'job description summary', 'job description', 'duties/responsibilities', 'duties and responsibilities', 'equal opportunity', 'a day in the life', 'about the team', 'how we work', 'the team', 'education', 'skills', 'location'];
+  const DESC_LISTY = /responsibilit|qualification|requirement|skills|experience|looking for|need to see|stand out|you are|good fit|nice to|bonus|benefits|perks|what you|work on|your role/i;
+  const descWords = text => (String(text).match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu) || []).length;
+  const isHeadLine = line => {
+    const t = line.trim().replace(/:$/, '');
+    if (!t || t.length > 60 || /[.!?,;]$/.test(t) || descWords(t) > 8 || !/^[\p{Lu}\p{N}]/u.test(t)) return false;
+    return DESC_HEADS.includes(t.toLowerCase().replace(/[’]/g, "'")) || /:$/.test(line.trim()) || /^[\p{Lu}\p{N}\s&/,'’()-]{4,}$/u.test(t)
+      || /^About\s\S/.test(t) && descWords(t) <= 6;
+  };
+  // Stored HTML: block structure and text only, through an inert document (no scripts, no loads), never innerHTML.
+  function descFromHtml(raw) {
+    const doc = new DOMParser().parseFromString(String(raw), 'text/html');
+    const lines = [];
+    const walk = node => {
+      for (const child of node.childNodes) {
+        if (child.nodeType === Node.TEXT_NODE) { const t = child.textContent.replace(/\s+/g, ' '); if (t.trim()) lines.push((lines.pop() ?? '') + t); continue; }
+        if (child.nodeType !== Node.ELEMENT_NODE || /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|SVG|IFRAME|BUTTON|NAV|FOOTER|HEADER|FORM)$/.test(child.tagName)) continue;
+        const tag = child.tagName;
+        if (tag === 'BR') { lines.push(''); continue; }
+        const block = /^(P|DIV|SECTION|ARTICLE|UL|OL|LI|H[1-6]|TR|BLOCKQUOTE|PRE|TABLE)$/.test(tag);
+        if (!block) { walk(child); continue; }
+        lines.push('', tag === 'LI' ? '- ' : /^H[1-6]$/.test(tag) ? '### ' : '');
+        walk(child);
+        lines.push('');
+      }
+    };
+    walk(doc.body);
+    return lines.map(l => l.replace(/^(- |### )\s+/, '$1').trimEnd()).join('\n').replace(/^(?:- |### )$/gm, '');
+  }
+  // A flattened page: one long line with headings inside it. Break before a known heading that follows a sentence,
+  // or a Title Case one of three words or more. Short generic words (Location, Pay) stay inline labels.
+  const DESC_INLINE_HEADS = DESC_HEADS.filter(x => x.includes(' ') || ['responsibilities', 'qualifications', 'requirements', 'benefits', 'perks'].includes(x));
+  function splitRunTogether(line) {
+    if (line.length < 400) return [line];
+    const heads = [...DESC_INLINE_HEADS].sort((a, b) => b.length - a.length).map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/'/g, "['’]"));
+    const re = new RegExp(`(^|\\s+)(${heads.join('|')}):?\\s+(?=[\\p{Lu}\\p{N}])`, 'giu');
+    const parts = [];
+    let last = 0, m;
+    while ((m = re.exec(line))) {
+      const before = line.slice(0, m.index).trimEnd(), words = m[2].split(/\s+/);
+      const titled = words.length >= 3 && words.every(w => /^[\p{Lu}\p{N}]/u.test(w) || ['a', 'an', 'the', 'to', 'of', 'for', 'on', 'in', 'we', 'you'].includes(w));
+      if (before && !/[.!?:)”"]$/.test(before) && !titled) continue;
+      const at = m.index + m[1].length;
+      if (at > last) parts.push(line.slice(last, at).trim());
+      parts.push('### ' + m[2].replace(/^\p{Ll}/u, c => c.toUpperCase()));
+      last = m.index + m[0].length;
+    }
+    parts.push(line.slice(last).trim());
+    return parts.filter(Boolean);
+  }
+  const ABBREV = /\b(?:Ph\.D|M\.S|B\.S|B\.A|M\.A|U\.S|U\.K|e\.g|i\.e|etc|vs|Inc|Ltd|Co|Jr|Sr|Dr|Mr|Ms|No|approx)\.$/i;
+  function sentences(text) {
+    const out = [];
+    let cur = '';
+    for (const piece of text.split(/(?<=[.!?])\s+(?=[\p{Lu}\p{N}(“"])/u)) {
+      cur = cur ? cur + ' ' + piece : piece;
+      if (!ABBREV.test(cur)) { out.push(cur); cur = ''; }
+    }
+    if (cur) out.push(cur);
+    return out;
+  }
+  function descriptionBlocks(raw) {
+    let text = String(raw ?? '');
+    if (/<\/?(?:p|div|ul|ol|li|br|h[1-6]|strong|b|em|span)\b[^>]*>/i.test(text)) text = descFromHtml(text);
+    let lines = mdText(text).replace(/\u00a0/g, ' ').replace(/\t/g, ' ').split('\n').map(l => l.replace(/\s+$/, ''));
+    // A scraped page: keep what lies between the page's own "About the job"-style start and its footer.
+    const chromeAt = lines.slice(0, 60).findIndex(l => DESC_CHROME.test(l.trim()) && l.trim() && !DESC_START.test(l.trim()));
+    const scraped = chromeAt >= 0 || lines.some(l => DESC_COOKIE.test(l) && l.length < 400);
+    if (scraped) {
+      const start = lines.findIndex((l, i) => i < lines.length * 0.6 && DESC_START.test(l.trim()));
+      if (start >= 0) lines = lines.slice(start + 1);
+      // The footer starts at its first marker after the job text has begun (some 60 words in).
+      let words = 0;
+      const end = lines.findIndex(l => (words += descWords(l)) > 60 && DESC_END.test(l.trim()));
+      if (end >= 0) lines = lines.slice(0, end);
+    }
+    lines = lines.filter(l => !(scraped ? DESC_CHROME : DESC_BUTTONS).test(l.trim()) && !(DESC_COOKIE.test(l) && l.length < 400)).flatMap(l => splitRunTogether(l.trim()));
+    // Navigation left at either end: a run of short label lines (Home, Network, Jobs...) before or after the text.
+    const shortLine = l => !l || (descWords(l) <= 5 && !/[$€£]/.test(l) && !/[.!?:]$/.test(l) && !/^(?:[-*•·▪◦–]|\d+[.)])\s/.test(l) && !isHeadLine(l));
+    const trimEnds = () => {
+      let a = 0; while (a < lines.length && shortLine(lines[a])) a++;
+      let b = lines.length; while (b > a && shortLine(lines[b - 1])) b--;
+      lines = lines.slice(a, b);
+    };
+    if (scraped) trimEnds();
+    // Blocks: a heading, a list (marked bullets, or plain short lines under a list-type heading), or a paragraph.
+    const blocks = [];
+    let list = null, lastHead = '';
+    const push = b => { list = null; blocks.push(b); };
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (!line) { continue; }
+      let m;
+      if ((m = line.match(/^#{1,6}\s+(.*)$/)) || isHeadLine(line) && (lines[i + 1] !== undefined)) {
+        const t = (m ? m[1] : line).replace(/:$/, '').replace(/^\*\*(.*)\*\*$/, '$1').trim();
+        if (t) { push({type: 'h', text: t}); lastHead = t; }
+        continue;
+      }
+      if ((m = line.match(/^(?:[-*+•·▪◦–]|\d{1,3}[.)])\s+(.*)$/))) {
+        if (!list) { list = {type: 'ul', items: []}; blocks.push(list); }
+        list.items.push(m[1].trim()); continue;
+      }
+      // Plain lines straight under a list-type heading, one item per line, read as a list.
+      const afterHead = blocks.at(-1)?.type === 'h';
+      const nextPlain = lines[i + 1] && !isHeadLine(lines[i + 1]) && !/^#/.test(lines[i + 1]);
+      if (DESC_LISTY.test(lastHead) && line.length < 320 && (list?.plain || afterHead && nextPlain)) {
+        if (!list) { list = {type: 'ul', items: [], plain: true}; blocks.push(list); }
+        list.items.push(line); continue;
+      }
+      // A run-together list under a list-type heading: one sentence per item.
+      if (DESC_LISTY.test(lastHead) && afterHead && line.length >= 320) {
+        // The list ends where the closing notes (equal opportunity, pay range, accommodations) begin.
+        const items = sentences(line), stop = items.findIndex(t => /equal opportunity|discriminat|accommodation|inclusive culture|(?:pay|salary) range|starting pay|fair chance|los angeles county/i.test(t));
+        const listed = stop < 0 ? items : items.slice(0, stop);
+        if (listed.length >= 3) { push({type: 'ul', items: listed}); if (stop >= 0) push({type: 'p', text: items.slice(stop).join(' ')}); continue; }
+      }
+      // A wall of text reads as paragraphs of three sentences.
+      if (line.length > 700) {
+        const parts = sentences(line);
+        for (let k = 0; k < parts.length; k += 3) push({type: 'p', text: parts.slice(k, k + 3).join(' ')});
+        continue;
+      }
+      push({type: 'p', text: line});
+    }
+    // A heading with nothing under it is dropped.
+    const out = blocks.filter((b, i) => b.type !== 'h' || (blocks[i + 1] && blocks[i + 1].type !== 'h'));
+    const boilerplate = /artificial intelligence \(AI\) tools|equal opportunity|cookies|privacy/i;
+    const content = out.filter(b => b.type !== 'h').reduce((n, b) => n + (b.type === 'p' ? (boilerplate.test(b.text) && b.text.length < 700 ? 0 : descWords(b.text))
+      : b.items.reduce((k, t) => k + descWords(t), 0)), 0);
+    return {blocks: out, clean: content > 0 && (!scraped || content >= 60)};
+  }
+  function descriptionView(p) {
     const b = p.posting || {};
-    const parts = str(b.description) ? [markdown(b.description)] : [
-      arr(b.responsibilities).length ? [h('h2', null, 'The job'), bullets(arr(b.responsibilities))] : null,
-      arr(b.requirements).length ? [h('h2', null, 'Required'), bullets(arr(b.requirements))] : null,
-      arr(b.preferred).length ? [h('h2', null, 'Preferred'), bullets(arr(b.preferred))] : null].filter(Boolean);
-    return h('section', {class: 'posting-section full-description', 'aria-label': 'Full description'},
-      parts.length ? parts : h('p', {class: 'muted'}, 'The posting text was not saved. Open link shows the posting on its own site.'),
+    const url = safeUrl(b.apply_url || p.url);
+    const openLink = () => url ? extLink(url, 'Open the posting ↗') : h('span', {class: 'muted'}, 'The posting text was not saved.');
+    if (str(b.description)) {
+      const {blocks, clean} = descriptionBlocks(b.description);
+      if (clean) return blocks.map(block => block.type === 'h' ? h('h3', null, block.text) :
+        block.type === 'ul' ? h('ul', null, block.items.map(t => h('li', null, ...mdInline(t)))) : h('p', null, ...mdInline(block.text)));
+    }
+    return [h('p', {class: 'desc-missing'}, openLink())];
+  }
+
+  function fullDescription(p, fold) {
+    return h('section', {class: 'posting-section full-description', 'aria-label': 'Full description'}, descriptionView(p),
       h('button', {type: 'button', class: 'btn link small', onclick: fold}, 'Show less'));
   }
 
@@ -2537,10 +2702,7 @@
       const facts = [b.term && `Term ${b.term}`, b.duration, b.degree && `Degree ${b.degree}`, b.deadline ? `Deadline ${b.deadline}` : 'Deadline not stated', b.team].filter((x) => typeof x === 'string' && x);
       inside = [
         h('div', { class: 'small muted' }, facts.join(' · ')),
-        str(b.description) ? markdown(b.description) : null,
-        arr(b.responsibilities).length ? [h('div', { class: 'sub-head' }, 'Responsibilities'), bullets(arr(b.responsibilities))] : null,
-        arr(b.requirements).length ? [h('div', { class: 'sub-head' }, 'Requirements'), bullets(arr(b.requirements))] : null,
-        arr(b.preferred).length ? [h('div', { class: 'sub-head' }, 'Preferred'), bullets(arr(b.preferred))] : null,
+        h('div', { class: 'full-description' }, descriptionView(p)),
         h('div', { class: 'sub-head' }, 'Work authorization'),
         str(b.work_authorization) ? h('blockquote', { class: 'quote' }, `“${b.work_authorization}”`) : h('div', { class: 'muted' }, 'Posting says nothing.'),
         str(b.pay) ? [h('div', { class: 'sub-head' }, 'Pay'), h('div', null, b.pay)] : null,
