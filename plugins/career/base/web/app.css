@@ -769,14 +769,17 @@ body:has(.pane-detail .composer) .chat-panel { bottom: 214px; height: min(600px,
 /* a long "1 question: <label>" wraps instead of widening the page on a phone */
 .ready-item .chips .chip.state { white-space: normal; max-width: 100%; }
 
-/* "Edit": he writes an answer himself */
+/* He writes an answer himself by tapping the answer box; the pencil beside the comment icon is only a hint */
 .ff-edit {
-  position: absolute; top: -3px; right: 32px; height: 26px; padding: 0 8px; border: 0; border-radius: 8px; background: none;
+  position: absolute; top: -3px; right: 32px; height: 26px; padding: 0 6px; border: 0; border-radius: 8px; background: none;
   color: var(--accent); font-size: 13px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 4px;
 }
 .ff-edit:hover { background: var(--fill); }
 .ff-edit svg { width: 13px; height: 13px; }
-.ff.editable .ff-label { padding-right: 96px; }
+.ff.editable .ff-label { padding-right: 68px; }
+.ff-tap { cursor: text; border-radius: 8px; transition: box-shadow .12s; }
+.ff-tap:hover, .ff-tap:focus-visible { box-shadow: 0 0 0 1px var(--accent); outline: none; }
+.ff-value.ff-tap { padding: 6px 8px; margin: 0 -8px; background: var(--fill); }
 .ff.waits .ff-edit { top: 7px; right: 38px; }
 @media (pointer: coarse) { .ff-edit { height: 36px; top: -8px; right: 34px; } }
 dialog:has(.dlg.editor) { width: min(720px, calc(100vw - 32px)); }
@@ -935,6 +938,12 @@ button.home-row { width: 100%; text-align: left; background: none; border: 0; bo
 .question-label { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0; font-size: 13px; line-height: 1.4; }
 .question-label .btn { flex: none; font-size: 12px; font-weight: 500; }
 .question-item > p, .question-item .long-text, .question-item > .md { margin: 6px 0 0; font-size: 12.5px; }
+.draft-box { position: relative; cursor: text; border-radius: 8px; }
+.draft-box .question-value { padding-right: 30px; }
+.draft-box:hover .question-value, .draft-box:focus-visible .question-value { border-color: var(--accent); }
+.draft-box:focus-visible { outline: none; }
+.draft-hint { position: absolute; top: 14px; right: 9px; color: var(--fg3); pointer-events: none; }
+.draft-hint svg { width: 13px; height: 13px; display: block; }
 .question-value { margin-top: 6px; padding: 8px 10px; background: var(--card); border: 1px solid #e5e5ea; border-radius: 8px; white-space: pre-wrap; font-size: 12.5px; }
 .question-item textarea { display: block; margin-top: 6px; font-size: 12.5px; border-radius: 8px; background: var(--card); padding: 7px 9px; }
 .question-item textarea.question-note { border-color: #c7d9f2; }

@@ -2030,9 +2030,11 @@
     // Every field has a visible comment icon. A field with no review box (the skills summary) comments on the application.
     const icn = doc.submitted || doc.read_only ? null : h('button', { type: 'button', class: 'ff-comment', title: 'Comment on this field', 'aria-label': `Comment on ${f.label}`,
       onclick: () => (box && box.key ? boxComment(p, f, box) : commentOnApplication(p, f.label)) }, icon('bubble'));
-    // "Edit": he writes the answer himself (review.py use_own_text). Not offered where a refill could not use it.
-    const editBtn = !doc.submitted && !doc.read_only && !doc.submit_approved_at && box && f.edit ? h('button', { type: 'button', class: 'ff-edit', title: 'Edit this answer yourself',
-      'aria-label': `Edit ${f.label}`, onclick: () => editField(p, f, box, el) }, icon('pencil'), 'Edit') : null;
+    // He writes the answer himself (review.py use_own_text) by tapping the answer box; the small pencil is only a hint.
+    // Not offered where a refill could not use it.
+    const editable = !doc.submitted && !doc.read_only && !doc.submit_approved_at && box && f.edit;
+    const editBtn = editable ? h('button', { type: 'button', class: 'ff-edit', title: 'Edit this answer yourself',
+      'aria-label': `Edit ${f.label}`, onclick: () => editField(p, f, box, el) }, icon('pencil')) : null;
     const el = h('div', { class: `ff ${waits ? 'waits' : ''} ${editBtn ? 'editable' : ''}` },
       icn, editBtn, kids,
       yours.map((c) => h('div', { class: 'ff-your pre' }, h('strong', null, 'Your note: '), c.text || '')),
@@ -2040,8 +2042,21 @@
       waits ? h('div', { class: 'ff-actions' },
         h('button', { type: 'button', class: 'btn small primary', onclick: (e) => { e.stopPropagation(); boxApprove(p, f, box); } }, icon('check'), box.question && box.question.approve === 'Leave it empty' ? 'Leave it empty' : 'Approve'),
         h('button', { type: 'button', class: 'btn small', onclick: (e) => { e.stopPropagation(); boxComment(p, f, box); } }, icon('bubble'), 'Comment')) : null);
+    if (editable) {
+      const target = el.querySelector('.ff-value, .ff-input, .ff-radios, .ff-checks, .ff-check, .ff-note-text');
+      if (target) {
+        const open = event => { if (event.target.closest?.('a, button') || getSelection()?.toString()) return; editField(p, f, box, el); };
+        Object.assign(target, {tabIndex: 0, title: 'Tap to edit'});
+        target.setAttribute('role', 'button'); target.setAttribute('aria-label', `Edit ${f.label}`); target.classList.add('ff-tap');
+        target.addEventListener('click', open);
+        target.addEventListener('keydown', event => { if (event.key === 'Enter' && event.target === target) { event.preventDefault(); open(event); } });
+      }
+      // An edit he had open survives a repaint of the page, with what he typed.
+      if (S.fieldEdits?.has(fieldEditKey(p, box))) editField(p, f, box, el, {restore: true});
+    }
     return el;
   }
+  const fieldEditKey = (p, box) => p.id + '|' + box.key;
 
   // The editor: the form's own options when it has them, else a text box. Enter is a new line here (essays have
   // paragraphs); Ctrl or Cmd + Enter uses the text.
@@ -2081,21 +2096,26 @@
     });
   }
 
-  async function editField(p, f, box, inline = null) {
+  async function editField(p, f, box, inline = null, {restore = false} = {}) {
     const displayed = inline?.querySelector('.ff-value');
     if (displayed && !f.edit?.options?.length) {
+      S.fieldEdits ||= new Map();
+      const key = fieldEditKey(p, box);
       const input = h('textarea', {class: 'ed-text', rows: f.edit?.long ? 6 : 2, 'aria-label': f.label});
-      input.value = f.edit?.value ?? f.value ?? '';
+      input.value = S.fieldEdits.get(key) ?? f.edit?.value ?? f.value ?? '';
+      S.fieldEdits.set(key, input.value);
+      input.addEventListener('input', () => S.fieldEdits.set(key, input.value));
       const message = h('p', {class: 'small', role: 'status'});
       const editor = h('div', {class: 'stack inline-field-editor'}, input);
       const edit = inline.querySelector('.ff-edit'); if (edit) edit.hidden = true;
-      const undo = () => { editor.replaceWith(displayed); if (edit) edit.hidden = false; };
+      const undo = () => { S.fieldEdits.delete(key); editor.replaceWith(displayed); if (edit) edit.hidden = false; };
       const save = async rewrite => {
         if (!rewrite && !input.value.trim()) { message.textContent = 'Enter an answer, or add a note to ask your agent.'; return; }
         editor.querySelectorAll('button,textarea').forEach(node => { node.disabled = true; });
         try {
           await api(`/postings/${encodeURIComponent(p.id)}/review/${encodeURIComponent(box.key)}/${rewrite ? 'comment' : 'edit'}`,
             {method: 'POST', body: {by: BY, text: rewrite ? 'Please rewrite this answer.' : input.value.trim()}});
+          S.fieldEdits.delete(key);
           toast(rewrite ? 'Rewrite requested' : 'Saved');
           await afterPreviewChange(p);
         } catch (error) {
@@ -2107,7 +2127,9 @@
         h('button', {type: 'button', class: 'btn small primary', onclick: () => save(false)}, 'Done'),
         h('button', {type: 'button', class: 'btn small', onclick: undo}, 'Undo'),
         h('button', {type: 'button', class: 'btn small', onclick: () => save(true)}, 'Rewrite')), message);
-      displayed.replaceWith(editor); input.focus(); return;
+      displayed.replaceWith(editor);
+      if (!restore) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
+      return;
     }
     const text = await editorDialog(f);
     if (text == null) return;
@@ -3529,18 +3551,34 @@
         item.append(optionBox);
       } else {
         const field = h('div');
+        // The draft itself is the edit target (round 4): a tap or click on the box opens it for typing, with the
+        // caret at the end; Show all inside it still only unfolds. Untouched, the draft is what Send carries.
         const draw = () => {
-          label.querySelector('button')?.remove();
           if (proposed && !d.editing) {
-            if (!q.review_field || q.review_field.editable) label.append(h('button', {type: 'button', class: 'btn link small', onclick: () => { d.editing = true; d.editStart = d.answered ?? proposed; draw(); field.querySelector('textarea')?.focus(); }}, 'Edit'));
-            field.replaceChildren(longText(d.rewrite ? 'Rewrite requested. Send to ask your agent.' : d.answered ?? proposed, 'question-value'));
+            const value = longText(d.rewrite ? 'Rewrite requested. Send to ask your agent.' : d.answered ?? proposed, 'question-value');
+            if (!q.review_field || q.review_field.editable) {
+              const open = event => {
+                if (event.target.closest?.('.show-all, a') || getSelection()?.toString()) return;
+                d.editing = true; d.editStart = d.answered ?? proposed; draw();
+                const box = field.querySelector('textarea');
+                if (box) { box.focus(); box.setSelectionRange(box.value.length, box.value.length); }
+              };
+              field.replaceChildren(h('div', {class: 'draft-box', role: 'button', tabindex: '0', title: 'Tap to edit',
+                'aria-label': `Edit your answer to ${q.question || q.title}`, onclick: open,
+                onkeydown: event => { if ((event.key === 'Enter' || event.key === ' ') && event.target === event.currentTarget) { event.preventDefault(); open(event); } }},
+                value, h('span', {class: 'draft-hint', 'aria-hidden': 'true'}, icon('pencil'))));
+            } else field.replaceChildren(value);
           } else {
             const input = h('textarea', {rows: proposed ? 4 : 2, placeholder: 'Type your answer', 'aria-label': q.question || q.title});
             input.value = d.answered ?? proposed ?? '';
             input.addEventListener('input', () => { d.answered = input.value; d.rewrite = false; update(); });
             field.replaceChildren(input);
             if (proposed) field.append(h('div', {class: 'btn-row'},
-              h('button', {type: 'button', class: 'btn small primary', onclick: () => { d.answered = input.value; d.editing = false; draw(); update(); }}, 'Done'),
+              h('button', {type: 'button', class: 'btn small primary', onclick: () => {
+                // Done on an unchanged draft leaves it as the agent's draft, so Send still approves it as is.
+                if (input.value === proposed && d.editStart === proposed) delete d.answered; else d.answered = input.value;
+                d.editing = false; draw(); update();
+              }}, 'Done'),
               h('button', {type: 'button', class: 'btn small', onclick: () => { delete d.answered; d.rewrite = false; d.editing = false; draw(); update(); }}, 'Undo'),
               h('button', {type: 'button', class: 'btn small', onclick: () => { delete d.answered; d.rewrite = true; d.editing = false; draw(); update(); }}, 'Rewrite')));
           }
