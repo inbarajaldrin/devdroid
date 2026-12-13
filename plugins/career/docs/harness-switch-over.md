@@ -215,7 +215,7 @@ His legal name is an answer to the Waymo form's exact question: the engine canno
 it from `profile.yml`, because no label rule maps that question to
 `name.legal_name_passport` (the harness left the box empty) and the engine drops any
 profile value still marked `confirm: true`, as the source copy stores it. `daily_target`
-is left out while he decides it (the import proposes 100 from volume.yml). He skipped
+is 30, his decision of 2026-12-13 (the import alone would propose 100 from volume.yml). He skipped
 both Neuralink postings ("No need to submit to Neuralink"); that is recorded in the live
 records, not as a choice: the import keeps a record's `status: "skipped"` and its ruling,
 and only resets an unattempted `queued` or `approved` record to `new`.
@@ -223,6 +223,7 @@ and only resets an unattempted `queued` or `approved` record to `new`.
 ```json
 {"resume_mode": "as-is",
  "review_mode": "one_tap",
+ "daily_target": 30,
  "daily_run": {"at": "21:00", "timezone": "America/Phoenix", "interval_seconds": 86400},
  "mail": {"enabled": true, "interval_seconds": 86400},
  "answers": [
@@ -388,7 +389,7 @@ preview and apply ends in `MIGRATION_STALE` (start again with a fresh preview).
    | Helpers kept as notes | | 18 items (`adapters.notes_only`) |
    | Live checks for the proving run | | 44 (`adapters.deferred_live_checks`): Workday 21, Lever 5, SmartRecruiters 4, two each for Amazon, Jobtoolz, LinkedIn, Meta, RealHand, Workable, one each for BambooHR and Indeed |
    | `jobs` login registrations | | 21 site keys with exact domains |
-   | Settings | none | `daily_target` 100, `review_mode` one_tap, `resume_mode` as-is, `daily_run` 21:00 America/Phoenix (off until turned on), `mail` on, once a day; 3 saved answers he gave (transportation, Symbotic transportation, legal name) |
+   | Settings | none | `daily_target` 30, `review_mode` one_tap, `resume_mode` as-is, `daily_run` 21:00 America/Phoenix (off until turned on), `mail` on, once a day; 3 saved answers he gave (transportation, Symbotic transportation, legal name) |
 
    Every one of the 3,864 source files is accounted for: 2,329 copied or imported,
    50 converted into adapter code or notes, 1 into settings, 630 stay in

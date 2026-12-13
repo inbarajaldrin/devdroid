@@ -187,8 +187,8 @@ The resulting settings, all in `settings_choices`:
   86400` (the operations script refuses to switch without them). The import never
   turns the run on: it stays off until Aldrin turns it on in Settings > Schedule.
 - `mail`: `"enabled": true`, `"interval_seconds": 86400` (once a day).
-- `daily_target`: 100, from `harness/volume.yml` (the sum of each channel's `max`:
-  LinkedIn 50, Indeed 50, company 0). Aldrin's number to keep or change.
+- `daily_target`: 30, his choice (2026-12-13); without the choice the import would
+  propose 100 from `harness/volume.yml`.
 - `review_mode`: `one_tap`, his choice; a moved user keeps his mode.
 - The six roles (coordinator, run agent, worker, drafter, reviewer, curator) are not
   chosen by the import. Aldrin confirms app, model and reasoning effort for each in
@@ -848,7 +848,7 @@ The harness is retired only when every item holds, each confirmed with Aldrin:
 - [ ] The six roles have Aldrin's explicit app, model and reasoning effort (the
       import leaves them unchosen), and `career.py check --offline` passes.
 - [ ] `review_mode` is `one_tap` (his choice, carried by the import) and
-      `daily_target` is his number (the import proposes 100 from volume.yml).
+      `daily_target` is 30 (his choice, carried by the import).
 - [ ] He turned the daily run on (Settings > Schedule); the import leaves it off.
 - [ ] The first 21:00 scheduled run under `dev.career.scan` ran and wrote its daily
       summary; Home shows the curated "New for you".
