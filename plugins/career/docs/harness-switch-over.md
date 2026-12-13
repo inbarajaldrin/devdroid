@@ -203,9 +203,14 @@ posting's saved page header; one tap and mail once a day are his choices, Q7a an
 Q10). The daily run is at 21:00 (9 PM) Phoenix time, once a day: his choice in the review copy
 on 2026-12-11 (the old launchd time was 07:00; a Settings bug had saved his 9 PM as 09:00); the time zone is written out so it does
 not depend on the machine's zone, and the run stays off until he turns it on. The
-answers are the ones he gave in the review copy on 2026-12-09. "Do you have reliable
-transportation?" is the same for every employer, so it is a `person` answer; the
-Symbotic question names that office's commuter rail station, so it stays with Symbotic.
+answers are the ones he gave in the review copy on 2026-12-09 and 2026-12-12. "Do you have reliable
+transportation?" is Yes for every employer (his decision of 2026-12-13: he can arrange a commute, no car yet), so it
+is a `person` answer; the Symbotic question names that office's commuter rail station, so it stays with Symbotic.
+"Do you have published code?" is a fact about him, so `person`. MERL's "available time frame" keeps all of 2027
+for every MERL application (`employer`). His "No" to MERL's "Do you have the Required Specific Experience listedin
+the description of this position?" (the form's own spelling) is kept per application, since each posting lists
+different experience. Both Bosch internship start/end-date questions are Summer 2027, "05/27 – 08/27", per
+application: neither posting offers CPT or another term, and his profile's availability is not changed by it.
 His legal name is an answer to the Waymo form's exact question: the engine cannot take
 it from `profile.yml`, because no label rule maps that question to
 `name.legal_name_passport` (the harness left the box empty) and the engine drops any
@@ -226,7 +231,24 @@ and only resets an unattempted `queued` or `approved` record to `new`.
   {"question": "Will you require a mode of transportation during the timeframe of this internship? *Note- the closest commuter rail station is 5 miles from the office, so a car is the preferred method.",
    "value": "Yes", "scope": "employer", "company": "Symbotic", "given": "2026-12-09 in the review copy (Symbotic)"},
   {"question": "Please provide your full legal name as it appears on your government ID",
-   "value": "Aldrin Inbaraj Augustin Ponraj", "scope": "person", "given": "2026-12-09 in the review copy (Waymo)"}],
+   "value": "Aldrin Inbaraj Augustin Ponraj", "scope": "person", "given": "2026-12-09 in the review copy (Waymo)"},
+  {"question": "Do you have published code?", "value": "Yes", "scope": "person",
+   "given": "2026-12-12 in the review copy (round 4) (MERL)"},
+  {"question": "What is your available time frame (from Month/Year to Month/Year)?", "value": "January 2027 to December 2027",
+   "scope": "employer", "company": "Mitsubishi Electric Research Laboratories",
+   "given": "2026-12-12 in the review copy (round 4) (MERL; all of 2027, as he accepted)"},
+  {"question": "Do you have the Required Specific Experience listedin the description of this position?", "value": "No",
+   "scope": "application", "posting_id": "mitsubishi-electric-research-laboratorie--internship-3d-reconstruction-of-dynamic-scenes--20261114",
+   "given": "2026-12-12 in the review copy (round 4) (MERL 3D Reconstruction of Dynamic Scenes)"},
+  {"question": "Do you have the Required Specific Experience listedin the description of this position?", "value": "No",
+   "scope": "application", "posting_id": "mitsubishi-electric-research-laboratorie--internship-embodied-multi-agent-cooperation--20261123",
+   "given": "2026-12-12 in the review copy (round 4) (MERL Embodied Multi-Agent Cooperation)"},
+  {"question": "What would be your anticipated start and end dates if selected for this internship? (MM/YY)", "value": "05/27 – 08/27",
+   "scope": "application", "posting_id": "bosch-group--robot-learning-research-intern-pittsburgh-pa-15222-indeed-com--20261117",
+   "given": "2026-12-12 in the review copy (round 4) (Bosch Group: Summer 2027, the posting offers no CPT or other term)"},
+  {"question": "What would be your anticipated start and end dates if selected for this internship? (MM/YY)", "value": "05/27 – 08/27",
+   "scope": "application", "posting_id": "bosch-usa--robotics-research-intern--20261031",
+   "given": "2026-12-12 in the review copy (round 4) (Bosch USA: Summer 2027, the posting offers no CPT or other term)"}],
  "locations": {
   "akoncagua-ai--ai-ml-engineer-intern-winter-spring-2027-masters-or-phd--20261114": "Lakeland, FL",
   "bosch-group--robot-learning-research-intern-pittsburgh-pa-15222-indeed-com--20261117": "Pittsburgh, PA",
