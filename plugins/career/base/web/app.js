@@ -53,6 +53,7 @@
     request: null,
     revealPending: false,
     blockedUntil: 0,              // after a 429: no token-checked request before this time (ms)
+    seen: new Map(),              // list -> ids he has been shown; newer ones wait behind "N new, tap to show"
   };
   const SETUP = { node: null, plan: null, busy: false, error: '', proposal: null, receipt: null, drafts: new Map() };
 
@@ -645,6 +646,7 @@
     document.body.classList.toggle('review-copy', S.context?.review_copy === true);
     if (p.status === 'rejected' || q.status === 'rejected' || b.status === 'rejected') S.dataStamp = null;   // try again
     if (opts.announce) {
+      S.seen.clear();   // he asked for a refresh: show everything
       if (p.status === 'rejected' && q.status === 'rejected') toast(p.reason.message, 'error');
       else toast('Refreshed');
     }
@@ -659,8 +661,10 @@
   // preview is always fetched fresh on arrival. Fresh data never lands on top of what he is doing: while a dialog or a
   // text box in the page is open it waits, and paints when he leaves it. A new build of the page reloads it, same rule.
   const POLL_MS = 12000;
-  const editing = () => $('#dialog').open || $('#viewer').open || S.busy
-    || (document.activeElement instanceof Element && !!document.activeElement.closest('#main input, #main textarea, #main select'));
+  // A finger or mouse still down counts too: a repaint between press and release would move the button he is tapping.
+  const editing = () => $('#dialog').open || $('#viewer').open || S.busy || S.pointerDown
+    || (document.activeElement instanceof Element && !!document.activeElement.closest('#main textarea, #main select, ' +
+      '#main input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit])'));
   const unsent = () => !!$('.settings-card[data-dirty]') || [...S.drafts.values()].some((d) => (d.comment || '').trim() || (d.draft || '').trim()
     || d.answered !== undefined || d.choice || d.selections?.length || d.rewrite || d.approve)
     || !!($('#chat-input') && $('#chat-input').value.trim());
@@ -682,10 +686,14 @@
     settle();
   }
 
-  // Whatever had to wait for him: a held-back paint, then a new build.
+  // Whatever had to wait for him: a held-back paint. The paint keeps his place (render's keepPlace).
   function settle() {
     if (editing()) return;
     if (S.repaint && !$('.settings-card[data-dirty]')) { S.repaint = false; render({ data: true }); }
+  }
+  // A new build of the page reloads it only when he is between screens (a navigation) or away from the page, never
+  // under him while he reads or types.
+  function reloadForBuild() {
     if (S.newBuild && !unsent()) {
       let done = null;
       try { done = sessionStorage.getItem('careerapp.reloadedFor'); sessionStorage.setItem('careerapp.reloadedFor', S.newBuild); } catch { /* storage blocked */ }
@@ -1193,7 +1201,65 @@
   const questionJobHash = (id) => '#/questions/job/' + encodeURIComponent(id);
 
   // ---------- render ----------
+  // Fresh data never moves him (round 4): a repaint of the same screen keeps his scroll place, the sections he opened
+  // and the long texts he expanded. A new screen starts at the top as before.
   function render(opts = {}) {
+    const before = S.route, place = keepPlace();
+    renderScreen(opts);
+    const same = before && before.tab === S.route.tab && before.id === S.route.id && !!before.job === !!S.route.job;
+    if (same && !S.placedOnPurpose) place.restore();
+    S.placedOnPurpose = false;
+  }
+
+  // What a repaint must give back: open <details>, expanded long texts, and one anchor per scroller (the first item
+  // that starts in view) so content added or removed above it does not shift what he is looking at.
+  const ANCHOR = '[data-id], [data-question-item], [data-sent-item], [data-keep], .application-label, .company-card > header, ' +
+    '.section-heading, .pv-section > h2, .ff, .posting-section > h2, .full-description > *, .set-group, h1, h2, h3, p, li';
+  function uiKey(el) {
+    const tagged = el.dataset.keep || el.dataset.id || el.dataset.questionItem || el.dataset.sentItem;
+    if (tagged) return el.tagName + '#' + tagged;
+    if (el.tagName === 'DETAILS') return 'details#' + ($(':scope > summary', el)?.textContent || '').trim();
+    return el.tagName + '|' + el.className + '|' + el.textContent.trim().slice(0, 80);
+  }
+  function keyed(nodes) {
+    const seen = new Map();
+    return nodes.map(el => { const k = uiKey(el), n = seen.get(k) || 0; seen.set(k, n + 1); return [k + '@' + n, el]; });
+  }
+  function keepPlace() {
+    const main = $('#main');
+    if (!main || !main.firstChild) return {restore() {}};
+    const opened = new Set(keyed($$('details', main)).filter(([, el]) => el.open).map(([k]) => k));
+    const shut = new Set(keyed($$('details', main)).filter(([, el]) => !el.open).map(([k]) => k));
+    const expanded = new Set(keyed($$('.long-text', main)).filter(([, el]) => !$(':scope > .clamped', el)).map(([k]) => k));
+    // The page scrolls on a phone; on wide screens the list and detail panes scroll on their own.
+    const panes = () => $$('.pane-list, .pane-detail', main).filter(el => el.scrollHeight > el.clientHeight + 1 && getComputedStyle(el).overflowY !== 'visible');
+    const pool = (box, scrolling) => keyed($$(ANCHOR, box || main).filter(el => el.getClientRects().length
+      && (box || !scrolling.some(pane => pane.contains(el)))));
+    const scrolling = panes();
+    const anchors = [null, ...scrolling].map(box => {
+      const top = box ? box.getBoundingClientRect().top : 0;
+      const items = pool(box, scrolling);
+      const hit = items.find(([, el]) => el.getBoundingClientRect().top >= top - 1) || items.find(([, el]) => el.getBoundingClientRect().bottom > top);
+      return hit && {pane: box && (box.classList.contains('pane-list') ? '.pane-list' : '.pane-detail'), key: hit[0],
+        offset: hit[1].getBoundingClientRect().top - top};
+    });
+    return {restore() {
+      for (const [k, el] of keyed($$('details', main))) { if (opened.has(k)) el.open = true; else if (shut.has(k)) el.open = false; }
+      for (const [k, el] of keyed($$('.long-text', main))) if (expanded.has(k) && $(':scope > .clamped', el)) $(':scope > .show-all', el)?.click();
+      const now = panes();
+      for (const a of anchors) {
+        if (!a) continue;
+        const box = a.pane ? $(a.pane, main) : null;
+        const top = box ? box.getBoundingClientRect().top : 0;
+        const el = pool(box, now).find(([k]) => k === a.key)?.[1];
+        if (!el) continue;
+        const delta = el.getBoundingClientRect().top - top - a.offset;
+        if (Math.abs(delta) >= 1) { if (box) box.scrollTop += delta; else window.scrollBy(0, delta); }
+      }
+    }};
+  }
+
+  function renderScreen(opts = {}) {
     scheduleMods();
     const prev = S.route;
     S.route = parseRoute();
@@ -1207,6 +1273,7 @@
       S.repaint = true; updateChrome(); return;
     }
     if (opts.preferencesSaved) S.repaint = false;
+    if (routeChanged && prev) reloadForBuild();
     if (routeChanged) window.scrollTo(0, 0);
     if (S.route.tab === 'preview' && prev && prev.tab !== 'preview') S.previewBack = routeHash(prev);
     if (routeChanged && prev) setTimeout(() => { if (['preview', 'today'].includes(S.route.tab) && S.route.id) refreshPreview(S.route.id); checkFresh(); }, 0);
@@ -1236,6 +1303,7 @@
         h('section', { class: 'pane-detail', 'aria-label': 'Detail' }));
       main.replaceChildren(split);
       S.view = kind;
+      S.seen.clear();
       S.detailSig = null;
     }
     split.classList.toggle('has-detail', !!S.route.id);
@@ -1257,7 +1325,7 @@
       // A thread opens at its end (the latest ask, its controls and the composer), like any chat; so does a fresh reply.
       const toEnd = kind === 'questions' && S.route.id && !S.route.job && (routeChanged || S.scrollThreadEnd);
       S.scrollThreadEnd = false;
-      if (toEnd) { if (WIDE.matches) detail.scrollTop = detail.scrollHeight; else window.scrollTo(0, document.documentElement.scrollHeight); }
+      if (toEnd) { S.placedOnPurpose = true; if (WIDE.matches) detail.scrollTop = detail.scrollHeight; else window.scrollTo(0, document.documentElement.scrollHeight); }
       else if (WIDE.matches) detail.scrollTop = scroll; else if (routeChanged) window.scrollTo(0, 0);
     }
   }
@@ -1593,11 +1661,30 @@
     dlg.onclose = null; dlg.showModal();
   }
 
+  // Items that arrive while he is on a list wait behind one line, "2 new, tap to show", so the list never moves under
+  // him. `ids` is everything the list could show (before his search); a new screen, the Refresh button or the line
+  // itself shows them all.
+  function arrivals(list, ids) {
+    const seen = S.seen.get(list);
+    if (!seen) { S.seen.set(list, new Set(ids)); return {held: () => false, line: null}; }
+    const fresh = new Set(ids.filter(id => !seen.has(id)));
+    if (!fresh.size) return {held: () => false, line: null};
+    return {held: id => fresh.has(id), line: h('button', {type: 'button', class: 'new-items', onclick: () => {
+      S.seen.delete(list); S.placedOnPurpose = true; render({data: true, detail: true}); window.scrollTo(0, 0);
+    }}, `${fresh.size} new, tap to show`)};
+  }
+
+  const lineOf = news => news.line ? [news.line] : [];
+
   function renderJobs(pane) {
     const state = loadState('postings', 'your jobs');
     if (state) return pane.replaceChildren(pageTitle(modWording('jobs.title', 'Jobs')), state);
     const input = h('input', {type: 'search', class: 'search', placeholder: modWording('listings.search', 'Search jobs'), 'aria-label': 'Search jobs', value: S.query});
     const rows = h('div', {class: 'jobs-list list-body'}), selection = h('div', {class: 'job-selection'});
+    // New for you: only the run agent's curated batch, in its order. All jobs: the full list, newest first.
+    const picks = curatedPicks(), every = S.postings.filter(p => p.status !== 'variant' && (p.kind || 'job') === 'job')
+      .sort((a, b) => String(b.first_seen || '').localeCompare(String(a.first_seen || '')));
+    const news = arrivals('jobs:' + S.jobFilter, (S.jobFilter === 'new' ? picks : every).map(p => p.id));
     const update = () => {
       selection.replaceChildren();
       if (S.request) selection.append(requestStatus(S.request));
@@ -1612,10 +1699,7 @@
     const draw = () => {
       const q = S.query.trim().toLowerCase();
       const match = p => !q || `${p.title} ${p.company} ${p.location || ''}`.toLowerCase().includes(q);
-      // New for you: only the run agent's curated batch, in its order. All jobs: the full list, newest first.
-      const posts = S.jobFilter === 'new' ? curatedPicks().filter(match) :
-        S.postings.filter(p => p.status !== 'variant' && (p.kind || 'job') === 'job' && match(p))
-          .sort((a, b) => String(b.first_seen || '').localeCompare(String(a.first_seen || '')));
+      const posts = (S.jobFilter === 'new' ? picks : every).filter(p => match(p) && !news.held(p.id));
       const row = p => {
         const tick = isOpenStatus(p.status) ? h('input', {type: 'checkbox', checked: S.selectedJobs.has(p.id), 'data-job-select': p.id,
           'aria-label': `Select ${p.title} at ${p.company}`, onchange: event => {
@@ -1647,7 +1731,7 @@
     input.addEventListener('input', () => { S.query = input.value; draw(); });
     pane.replaceChildren(pageTitle(modWording('jobs.title', 'Jobs')), h('div', {class: 'segmented', 'aria-label': 'Jobs shown'},
       [['new', modWording('listings.review', 'New for you')], ['all', modWording('jobs.all', 'All jobs')]].map(([id, label]) => h('button', {type: 'button', class: 'seg',
-        'aria-pressed': String(S.jobFilter === id), onclick: () => { S.jobFilter = id; renderJobs(pane); }}, label))), input, rows, selection);
+        'aria-pressed': String(S.jobFilter === id), onclick: () => { S.jobFilter = id; S.seen.delete('jobs:' + id); renderJobs(pane); }}, label))), input, ...lineOf(news), rows, selection);
     draw(); update();
   }
 
@@ -3466,10 +3550,12 @@
         if (remark) item.append(remark);
       }
       if (approve) item.append(approve);
-      const note = h('textarea', {class: 'question-note', rows: 2, placeholder: 'Add a note', 'aria-label': `Note for ${q.title}`, hidden: !d.comment});
+      const note = h('textarea', {class: 'question-note', rows: 2, placeholder: 'Add a note', 'aria-label': `Note for ${q.title}`, hidden: !d.comment && !d.noteOpen});
       note.value = d.comment;
       note.addEventListener('input', () => { d.comment = note.value; update(); });
-      item.append(h('button', {type: 'button', class: 'btn link small note-toggle', onclick: () => { note.hidden = !note.hidden; if (!note.hidden) note.focus(); }}, 'Add a note'), note);
+      item.append(h('button', {type: 'button', class: 'btn link small note-toggle', onclick: () => {
+        note.hidden = !note.hidden; d.noteOpen = !note.hidden; if (!note.hidden) note.focus();
+      }}, 'Add a note'), note);
       body.append(item);
     }
     send.addEventListener('click', async () => {
@@ -3544,9 +3630,11 @@
   function renderCompanyQuestions(pane, onlyCompany = null) {
     const state = loadState('questions', 'questions') || loadState('postings', 'your applications');
     if (state) return pane.replaceChildren(pageTitle(modWording('questions.title', 'Questions')), state);
-    const ready = S.postings.filter(readyToSend);   // in one tap only held applications are still here
+    const news = arrivals('questions', [...S.postings.filter(readyToSend).map(p => 'ready:' + p.id), ...pendingQuestions().map(q => q.id)]);
+    const ready = S.postings.filter(p => readyToSend(p) && !news.held('ready:' + p.id));   // in one tap only held applications are still here
     const groups = new Map();
     for (const q of pendingQuestions()) {
+      if (news.held(q.id)) continue;
       const company = companyOfQuestion(q);
       if (onlyCompany && onlyCompany !== company) continue;
       if (!groups.has(company)) groups.set(company, []);
@@ -3584,14 +3672,14 @@
     if (!onlyCompany && WIDE.matches && pane.classList.contains('pane-list')) {
       const chosen = groups.has(S.questionCompany) ? S.questionCompany : [...groups.keys()][0];
       S.questionCompany = chosen;
-      return pane.replaceChildren(pageTitle(modWording('questions.title', 'Questions')), readySection, waitingHeading(groups.size),
+      return pane.replaceChildren(pageTitle(modWording('questions.title', 'Questions')), ...lineOf(news), readySection, waitingHeading(groups.size),
         groups.size ? h('nav', {class: 'company-index', 'aria-label': 'Companies'}, [...groups].map(([company, rows]) =>
           h('a', {href: '#/questions', 'aria-current': String(company === chosen), onclick: event => {
             event.preventDefault(); S.questionCompany = company; render({data: true, detail: true});
           }}, h('span', null, company), h('span', {class: 'small'}, String(rows.length))))) :
           h('p', {class: 'empty'}, modWording('questions.empty', 'Nothing is waiting on you.')));
     }
-    pane.replaceChildren(...(onlyCompany && pane.classList.contains('pane-detail') ? [] : [pageTitle(modWording('questions.title', 'Questions'))]),
+    pane.replaceChildren(...(onlyCompany && pane.classList.contains('pane-detail') ? [] : [pageTitle(modWording('questions.title', 'Questions')), ...lineOf(news)]),
       ...(!onlyCompany ? [readySection, waitingHeading(groups.size)] : []),
       ...companiesNeedingFirst(groups).map(([company, rows]) => companyQuestionCard(company, rows, waiting.get(company))),
       ...(!groups.size ? [h('p', {class: 'empty'}, modWording('questions.empty', 'Nothing is waiting on you.'))] : []));
@@ -5286,7 +5374,7 @@
     WIDE.addEventListener('change', () => render({ data: true, detail: true }));
     // Stay current without a manual refresh: on return to the tab, and every two minutes while it is visible.
     // Stopped while hidden: checkFresh and chatPoll return at once. Coming back looks straight away.
-    const back = () => { if (document.visibilityState === 'visible') { checkFresh(); chatPoll(); } };
+    const back = () => { if (document.visibilityState === 'visible') { checkFresh(); chatPoll(); } else reloadForBuild(); };
     document.addEventListener('visibilitychange', back);
     window.addEventListener('focus', back);
     window.addEventListener('pageshow', (e) => { if (e.persisted) back(); });
@@ -5295,6 +5383,8 @@
     $('#dialog').addEventListener('close', () => setTimeout(settle, 0));
     $('#viewer').addEventListener('close', () => setTimeout(settle, 0));
     document.addEventListener('focusout', () => setTimeout(settle, 0));
+    document.addEventListener('pointerdown', () => { S.pointerDown = true; }, true);
+    for (const end of ['pointerup', 'pointercancel']) document.addEventListener(end, () => { S.pointerDown = false; setTimeout(settle, 60); }, true);
     const opening = location.hash.match(/^#\/open\/([A-Za-z0-9_-]+)$/);
     if (opening) return openWithCode(opening[1]);
     if (S.token) { render(); refreshAll(); return; }
