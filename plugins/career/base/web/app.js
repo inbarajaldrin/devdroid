@@ -3984,21 +3984,46 @@
     current.timezone = current.timezone || S.context?.schedule?.timezone || browserZone();
     const summary = h('span', {class: 'set-value'}, scheduleName(current, daily));
     const editor = h('div', {class: 'set-editor', hidden: true});
+    // A control he is still using is never rebuilt under him: a redraw waits until focus leaves the editor.
+    let redrawLater = false;
+    const redraw = () => { if (editor.contains(document.activeElement)) redrawLater = true; else draw(); };
+    editor.addEventListener('focusout', () => setTimeout(() => {
+      if (redrawLater && !editor.contains(document.activeElement)) { redrawLater = false; draw(); }
+    }, 0));
+    let saved = {...current};
+    // What is saved, in words, so a wrong save is obvious at a glance.
+    const savedLine = () => saved.enabled ? `Saved: ${daily && (saved.interval_seconds ?? 86400) === 86400 && saved.at
+      ? `runs at ${clockName(saved.at)} every day, ${String(saved.timezone || '').replace(/_/g, ' ')} time`
+      : frequencyName(saved.interval_seconds ?? 86400).toLowerCase()}` : 'Saved: off';
     const save = patch => {
-      Object.assign(current, patch); summary.textContent = scheduleName(current, daily); draw();
+      Object.assign(current, patch); summary.textContent = scheduleName(current, daily); redraw();
       const sent = {enabled: current.enabled, interval_seconds: current.interval_seconds, timezone: current.timezone,
         at: daily && current.interval_seconds === 86400 ? current.at || '07:00' : null};
       if (sent.at) current.at = sent.at;
-      // Redraw once saved so Next shows the scheduler's new time.
-      saveSetting(group, 'schedule', {[key]: sent}).then(() => { if (editor.isConnected) draw(); });
+      // Redraw once saved so Next and the saved line show what the scheduler will use.
+      saveSetting(group, 'schedule', {[key]: sent}).then(() => {
+        saved = {...current};
+        // The saved line updates at once, even while he is still in a field (the controls wait for focus to leave).
+        const line = editor.querySelector('.set-saved'); if (line) line.textContent = savedLine();
+        if (editor.isConnected) redraw();
+      });
     };
     const draw = () => {
       const frequency = h('select', {'aria-label': `${label} frequency`}, FREQUENCIES.map(([v, name]) => h('option', {value: v}, name)));
       if (!FREQUENCIES.some(([v]) => v === current.interval_seconds)) frequency.append(h('option', {value: current.interval_seconds}, frequencyName(current.interval_seconds)));
       frequency.value = String(current.interval_seconds);
       frequency.addEventListener('change', () => save({interval_seconds: Number(frequency.value), enabled: true}));
+      // The time saves when he is done with it (focus leaves, or Enter), never on the first keystroke:
+      // typing "9" already reads as 09:00, before he switches AM to PM.
       const time = h('input', {type: 'time', value: current.at || '07:00', 'aria-label': `${label} time`});
-      time.addEventListener('change', () => { if (time.value) save({at: time.value, enabled: true}); });
+      let pause;
+      const commitTime = () => { clearTimeout(pause); if (time.value && time.value !== current.at) save({at: time.value, enabled: true}); };
+      // Any change only restarts a short pause (AM/PM included); leaving the field or Enter saves at once.
+      const later = () => { clearTimeout(pause); pause = setTimeout(commitTime, 2500); };
+      time.addEventListener('change', later);
+      time.addEventListener('input', later);
+      time.addEventListener('blur', commitTime);
+      time.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); commitTime(); } });
       const zones = (Intl.supportedValuesOf ? Intl.supportedValuesOf('timeZone') : []).filter(zone => zone !== current.timezone);
       const zone = h('select', {'aria-label': `${label} time zone`},
         [current.timezone, ...zones].map(name => h('option', {value: name}, name.replace(/_/g, ' '))));
@@ -4012,6 +4037,7 @@
         setRow('How often', frequency),
         timed ? setRow('Time', time) : null,
         timed ? setRow('Time zone', zone) : null,
+        h('p', {class: 'small set-saved'}, savedLine()),
         current.enabled && upcoming ? h('p', {class: 'small muted set-next'}, `Next: ${zoneStamp(upcoming, timed ? current.timezone : null)}`) : null);
     };
     draw();
