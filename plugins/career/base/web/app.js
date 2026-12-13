@@ -4668,7 +4668,7 @@
       h('div', { class: 'chat-body', id: 'chat-body', 'aria-live': 'polite' }),
       h('div', { class: 'chat-attach', id: 'chat-attach', hidden: true }),
       h('div', { class: 'chat-off', id: 'chat-off', role: 'status', hidden: true },
-        h('strong', null, 'Chat is off in this review copy.'), ' Messages stay here and are not sent to any agent.'),
+        h('strong', {id: 'chat-off-title'}, 'Chat is off in this review copy.'), h('span', {id: 'chat-off-text'}, ' Messages stay here and are not sent to any agent.')),
       h('div', { class: 'chat-foot' },
         h('button', { type: 'button', class: 'icon-btn chat-attach-btn', id: 'chat-attach-btn', title: 'Attach job', 'aria-label': 'Attach job',
           'aria-expanded': 'false', onclick: () => chatAttachToggle() }, icon('link')),
@@ -4928,7 +4928,7 @@
     const again = (onclick) => h('button', { type: 'button', class: 'btn small', onclick }, 'Try again');
     const error = m.delivery_error && typeof m.delivery_error === 'object' ? m.delivery_error : m.delivery_error ? { error: String(m.delivery_error) } : null;
     // In a review copy nothing is ever sent, so any earlier failure there reads the same way.
-    if (error?.code === 'REVIEW_COPY' || error && S.context?.review_copy === true) return line('off', 'Not sent to any agent. Chat is off in this review copy.');
+    if (error?.code === 'REVIEW_COPY' || error && S.context?.review_copy === true && !S.context?.chat_live) return line('off', 'Not sent to any agent. Chat is off in this review copy.');
     if (m.local) return m.failed ? line('failed', h('span', null, 'Not sent: ' + m.failed), again(() => chatSend(m))) : line('sending', 'Sending…');
     if (m.delivery_state === 'sending') return line('sending', 'Sending…');
     if (error) {
@@ -4939,6 +4939,7 @@
       }
       return line('failed', h('span', null, 'Not delivered: ' + (CHAT_REASONS[error.code] || error.error || 'something went wrong.')), again(() => chatRetry(m)));
     }
+    if (m.delivery?.via === 'session') return line('delivered', 'Delivered to ' + (m.delivery.name ? `the ${m.delivery.name} session` : 'the review session'));
     if (m.delivery || m.delivery_state === 'delivered') return line('delivered', 'Delivered to your agent');
     return null;
   }
@@ -4954,7 +4955,11 @@
     if (!body || !C.open) return;
     const off = S.context?.review_copy === true;
     $('#chat-off').hidden = !off;
-    $('#chat-input').placeholder = off ? 'Message (stays in this copy)' : 'Message';
+    // A review copy whose chat reaches the lead's session says that only chat is live.
+    $('#chat-off-title').textContent = S.context?.chat_live ? 'Only chat is live in this review copy.' : 'Chat is off in this review copy.';
+    $('#chat-off-text').textContent = S.context?.chat_live ? ' Messages go to the review session and replies come back here. Websites, agents and sending stay paused.'
+      : ' Messages stay here and are not sent to any agent.';
+    $('#chat-input').placeholder = off && !S.context?.chat_live ? 'Message (stays in this copy)' : 'Message';
     const nearEnd = body.scrollHeight - body.scrollTop - body.clientHeight < 80;
     const kids = [];
     if (!C.loaded && !C.error) kids.push(h('div', { class: 'chat-empty' }, 'Loading…'));

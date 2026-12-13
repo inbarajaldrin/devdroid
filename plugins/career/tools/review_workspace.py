@@ -80,7 +80,15 @@ def contain(root):
         value = Path(os.fsdecode(path)).absolute().resolve()
         if value != root and not value.is_relative_to(root):
             raise Refused('REVIEW_COPY', 'This review can change only its own copied workspace.')
+    def owner_socket(event, args):
+        # The one outbound path a review copy keeps: its registered chat owner's local inbox socket (chat_owner.py).
+        if event not in ('socket.connect', 'socket.connect_ex') or len(args) < 2 or not isinstance(args[1], str):
+            return False
+        from chat_owner import sockets
+        return os.path.realpath(args[1]) in sockets(root)
     def audit(event, args):
+        if owner_socket(event, args):
+            return
         if event in ('subprocess.Popen', 'os.system', 'os.exec', 'os.posix_spawn', 'socket.connect', 'socket.connect_ex'):
             raise Refused('REVIEW_COPY', 'Websites, agents, mail and sending are paused in this review copy.')
         if event == 'open':

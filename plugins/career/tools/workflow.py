@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import re
+import shlex
 import os
 import subprocess
 import tempfile
@@ -369,10 +370,15 @@ class Workflow:
             return self.save_decision(**body)
         if action == "chat":
             # A review copy keeps every message in its thread and sends nothing: no agent, no WhatsApp copy.
+            # Its one live path is a registered chat owner session (chat_owner.py), when there is one.
             review = self.review_copy()
+            from chat_owner import owners
+            live = review and bool(owners(self.root))
             with locked(self.root, blocking=False):
-                message = self.chat(**body, off=review and not body.get("reply"))
+                message = self.chat(**body, off=review and not live and not body.get("reply"))
             if review:
+                if live and message["from"] == "user":
+                    self.deliver_chat(message)
                 return message
             if message["from"] == "user":
                 self.deliver_chat(message)
@@ -2903,7 +2909,14 @@ class Workflow:
 
     def deliver_chat(self, message):
         try:
-            receipt = self.agents.message(f"[Career app message {message['n']}] {message['text']}\nField: {message.get('field_name') or 'application'}\n"
+            if self.review_copy():
+                from chat_owner import deliver
+                tools = Path(__file__).resolve().parent
+                receipt = deliver(self.root, f"[Job Search review copy chat, message {message['n']}] {message['text']}\n"
+                    f"Application: {message.get('posting_id') or 'general'}. Reply into the app's thread with:\n"
+                    f"CAREER_HOME={shlex.quote(str(self.root))} python3 {shlex.quote(str(tools / 'career.py'))} chat --reply --text-file FILE")
+            else:
+                receipt = self.agents.message(f"[Career app message {message['n']}] {message['text']}\nField: {message.get('field_name') or 'application'}\n"
                 f"Application: {message.get('posting_id') or 'general'}. Reply with the career chat command.")
             fields = {"delivery": receipt, "delivery_state": "delivered"}
         except Refused as error:
@@ -2924,7 +2937,8 @@ class Workflow:
 
     def retry_chat(self, n=None, by="web"):
         """Send a stored chat message that did not reach the agent again; it keeps its place in the thread."""
-        if self.review_copy():
+        from chat_owner import owners
+        if self.review_copy() and not owners(self.root):
             raise Refused("REVIEW_COPY", "Chat is off in this review copy. Nothing is sent to any agent.")
         with locked(self.root, blocking=False):
             messages = self.messages()

@@ -68,6 +68,9 @@ def snapshot(root):
     out['phone'] = dict(installed=bool(phone.get('installed_shell_hash') and phone.get('installed_build')))
     from review_workspace import marker
     out['review_copy'] = marker(root)
+    # A review copy's chat reaches a registered owner session (chat_owner.py); everything else stays paused.
+    from chat_owner import owners as chat_owners
+    out['chat_live'] = bool(out['review_copy'] and chat_owners(root))
     out['run'] = read_json(root / 'data/daily-summary.json', {})
     # The same deadlines the watcher waits for: the run's next time, and mail's.
     out['next_run'] = None
