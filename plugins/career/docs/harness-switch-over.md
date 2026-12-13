@@ -215,41 +215,19 @@ His legal name is an answer to the Waymo form's exact question: the engine canno
 it from `profile.yml`, because no label rule maps that question to
 `name.legal_name_passport` (the harness left the box empty) and the engine drops any
 profile value still marked `confirm: true`, as the source copy stores it. `daily_target`
-is 30, his decision of 2026-12-13 (the import alone would propose 100 from volume.yml). He skipped
+is 30, his decision of 2026-12-13 (the import alone would propose 100 from volume.yml). His other 2026-12-13 decisions ride
+in the same file: `one_tap_drafts: "person"` (a long drafted answer is held for him in one tap) and `roles`
+(coordinator, run agent, worker, drafter and curator on Claude Opus; the reviewer on Codex gpt-5.5; effort high
+for worker, drafter, reviewer and coordinator, medium for run agent and curator). The import saves each role through
+the role catalog as his confirmed choice (Q19a); without `roles` it leaves them unchosen. He skipped
 both Neuralink postings ("No need to submit to Neuralink"); that is recorded in the live
 records, not as a choice: the import keeps a record's `status: "skipped"` and its ruling,
 and only resets an unattempted `queued` or `approved` record to `new`.
 
 ```json
-{"resume_mode": "as-is",
+{
+ "resume_mode": "as-is",
  "review_mode": "one_tap",
- "daily_target": 30,
- "daily_run": {"at": "21:00", "timezone": "America/Phoenix", "interval_seconds": 86400},
- "mail": {"enabled": true, "interval_seconds": 86400},
- "answers": [
-  {"question": "Do you have reliable transportation?", "value": "Yes", "scope": "person",
-   "given": "2026-12-09 in the review copy (Bosch Group)"},
-  {"question": "Will you require a mode of transportation during the timeframe of this internship? *Note- the closest commuter rail station is 5 miles from the office, so a car is the preferred method.",
-   "value": "Yes", "scope": "employer", "company": "Symbotic", "given": "2026-12-09 in the review copy (Symbotic)"},
-  {"question": "Please provide your full legal name as it appears on your government ID",
-   "value": "Aldrin Inbaraj Augustin Ponraj", "scope": "person", "given": "2026-12-09 in the review copy (Waymo)"},
-  {"question": "Do you have published code?", "value": "Yes", "scope": "person",
-   "given": "2026-12-12 in the review copy (round 4) (MERL)"},
-  {"question": "What is your available time frame (from Month/Year to Month/Year)?", "value": "January 2027 to December 2027",
-   "scope": "employer", "company": "Mitsubishi Electric Research Laboratories",
-   "given": "2026-12-12 in the review copy (round 4) (MERL; all of 2027, as he accepted)"},
-  {"question": "Do you have the Required Specific Experience listedin the description of this position?", "value": "No",
-   "scope": "application", "posting_id": "mitsubishi-electric-research-laboratorie--internship-3d-reconstruction-of-dynamic-scenes--20261114",
-   "given": "2026-12-12 in the review copy (round 4) (MERL 3D Reconstruction of Dynamic Scenes)"},
-  {"question": "Do you have the Required Specific Experience listedin the description of this position?", "value": "No",
-   "scope": "application", "posting_id": "mitsubishi-electric-research-laboratorie--internship-embodied-multi-agent-cooperation--20261123",
-   "given": "2026-12-12 in the review copy (round 4) (MERL Embodied Multi-Agent Cooperation)"},
-  {"question": "What would be your anticipated start and end dates if selected for this internship? (MM/YY)", "value": "05/27 – 08/27",
-   "scope": "application", "posting_id": "bosch-group--robot-learning-research-intern-pittsburgh-pa-15222-indeed-com--20261117",
-   "given": "2026-12-12 in the review copy (round 4) (Bosch Group: Summer 2027, the posting offers no CPT or other term)"},
-  {"question": "What would be your anticipated start and end dates if selected for this internship? (MM/YY)", "value": "05/27 – 08/27",
-   "scope": "application", "posting_id": "bosch-usa--robotics-research-intern--20261031",
-   "given": "2026-12-12 in the review copy (round 4) (Bosch USA: Summer 2027, the posting offers no CPT or other term)"}],
  "locations": {
   "akoncagua-ai--ai-ml-engineer-intern-winter-spring-2027-masters-or-phd--20261114": "Lakeland, FL",
   "bosch-group--robot-learning-research-intern-pittsburgh-pa-15222-indeed-com--20261117": "Pittsburgh, PA",
@@ -261,7 +239,114 @@ and only resets an unattempted `queued` or `approved` record to `new`.
   "robonex-88-technologies--grad-engineering-intern--20261117": "Atlanta, GA",
   "tetramem--us-2026-software-machine-learning-intern--20261114": "San Jose, CA",
   "toyota-research-institute--robotics-intern-teleoperation-and-spatial-computing--20261117": "Cambridge, MA",
-  "toyota-research-institute--robotics-intern-world-action-models-for-robot-policy--20261117": "Cambridge, MA"}}
+  "toyota-research-institute--robotics-intern-world-action-models-for-robot-policy--20261117": "Cambridge, MA"
+ },
+ "daily_run": {
+  "at": "21:00",
+  "timezone": "America/Phoenix",
+  "interval_seconds": 86400
+ },
+ "mail": {
+  "enabled": true,
+  "interval_seconds": 86400
+ },
+ "answers": [
+  {
+   "question": "Do you have reliable transportation?",
+   "value": "Yes",
+   "scope": "person",
+   "given": "2026-12-09 in the review copy (Bosch Group)"
+  },
+  {
+   "question": "Will you require a mode of transportation during the timeframe of this internship? *Note- the closest commuter rail station is 5 miles from the office, so a car is the preferred method.",
+   "value": "Yes",
+   "scope": "employer",
+   "company": "Symbotic",
+   "given": "2026-12-09 in the review copy (Symbotic)"
+  },
+  {
+   "question": "Please provide your full legal name as it appears on your government ID",
+   "value": "Aldrin Inbaraj Augustin Ponraj",
+   "scope": "person",
+   "given": "2026-12-09 in the review copy (Waymo)"
+  },
+  {
+   "question": "Do you have published code?",
+   "value": "Yes",
+   "scope": "person",
+   "given": "2026-12-12 in the review copy (round 4) (MERL)"
+  },
+  {
+   "question": "What is your available time frame (from Month/Year to Month/Year)?",
+   "value": "January 2027 to December 2027",
+   "scope": "employer",
+   "company": "Mitsubishi Electric Research Laboratories",
+   "given": "2026-12-12 in the review copy (round 4) (MERL; all of 2027, as he accepted)"
+  },
+  {
+   "question": "Do you have the Required Specific Experience listedin the description of this position?",
+   "value": "No",
+   "scope": "application",
+   "posting_id": "mitsubishi-electric-research-laboratorie--internship-3d-reconstruction-of-dynamic-scenes--20261114",
+   "given": "2026-12-12 in the review copy (round 4) (MERL 3D Reconstruction of Dynamic Scenes)"
+  },
+  {
+   "question": "Do you have the Required Specific Experience listedin the description of this position?",
+   "value": "No",
+   "scope": "application",
+   "posting_id": "mitsubishi-electric-research-laboratorie--internship-embodied-multi-agent-cooperation--20261123",
+   "given": "2026-12-12 in the review copy (round 4) (MERL Embodied Multi-Agent Cooperation)"
+  },
+  {
+   "question": "What would be your anticipated start and end dates if selected for this internship? (MM/YY)",
+   "value": "05/27 – 08/27",
+   "scope": "application",
+   "posting_id": "bosch-group--robot-learning-research-intern-pittsburgh-pa-15222-indeed-com--20261117",
+   "given": "2026-12-12 in the review copy (round 4) (Bosch Group: Summer 2027, the posting offers no CPT or other term)"
+  },
+  {
+   "question": "What would be your anticipated start and end dates if selected for this internship? (MM/YY)",
+   "value": "05/27 – 08/27",
+   "scope": "application",
+   "posting_id": "bosch-usa--robotics-research-intern--20261031",
+   "given": "2026-12-12 in the review copy (round 4) (Bosch USA: Summer 2027, the posting offers no CPT or other term)"
+  }
+ ],
+ "daily_target": 30,
+ "one_tap_drafts": "person",
+ "roles": {
+  "coordinator": {
+   "app": "claude",
+   "model": "opus",
+   "reasoning_effort": "high"
+  },
+  "run-agent": {
+   "app": "claude",
+   "model": "opus",
+   "reasoning_effort": "medium"
+  },
+  "worker": {
+   "app": "claude",
+   "model": "opus",
+   "reasoning_effort": "high"
+  },
+  "drafter": {
+   "app": "claude",
+   "model": "opus",
+   "reasoning_effort": "high"
+  },
+  "curator": {
+   "app": "claude",
+   "model": "opus",
+   "reasoning_effort": "medium"
+  },
+  "reviewer": {
+   "app": "codex",
+   "model": "gpt-5.5",
+   "reasoning_effort": "high"
+  }
+ }
+}
 ```
 
 For an existing paired phone, readiness requires both clients. Aldrin's switch-over
@@ -403,8 +488,8 @@ preview and apply ends in `MIGRATION_STALE` (start again with a fresh preview).
    - `"$CAREER_PYTHON" "$CAREER_TOOLS/schedule.py" --home ~/.devdroid/career --deadlines`
      shows mail at its next daily time, and the daily run once it is turned on.
    - In Settings > Agents, Aldrin chooses app, model and reasoning effort for each
-     role (Q19a). Until the worker role is chosen, an Apply is held with
-     `ROLE_INCOMPLETE`; the import never chooses them.
+     role (Q19a). With his `roles` choice the import saves all six
+     roles; without it an Apply is held with `ROLE_INCOMPLETE` until he chooses them.
    - The daily run stays off until he turns it on (Settings > Schedule); it then
      runs at 21:00 (9 PM) Phoenix time.
    - Postings bound to a starter adapter (`origin: "new adapter"`) apply through the

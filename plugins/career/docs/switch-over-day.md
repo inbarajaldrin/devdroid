@@ -153,8 +153,8 @@ Expected: nothing listens on 7490 (new server), 7496 (proving server) or 19351 (
 
 `~/.devdroid/career` exists today: a trial home from 2026-11-03 that contains
 `tools/`. It blocks two things: `migration.py apply` refuses with `MIGRATION_EXISTS`,
-and every write under the standard home refuses with `MIGRATION_REQUIRED`. Before
-step 5, and only with Aldrin's yes, set it aside (nothing is deleted):
+and every write under the standard home refuses with `MIGRATION_REQUIRED`. Aldrin said
+yes (2026-12-13): before step 5, set it aside, a rename only (nothing is deleted):
 
 ```sh
 mv ~/.devdroid/career ~/.devdroid/career-trial-20261103
@@ -190,10 +190,11 @@ The resulting settings, all in `settings_choices`:
 - `daily_target`: 30, his choice (2026-12-13); without the choice the import would
   propose 100 from `harness/volume.yml`.
 - `review_mode`: `one_tap`, his choice; a moved user keeps his mode.
-- The six roles (coordinator, run agent, worker, drafter, reviewer, curator) are not
-  chosen by the import. Aldrin confirms app, model and reasoning effort for each in
-  Settings > Agents (Q19a); until the worker is chosen, an Apply is held with
-  `ROLE_INCOMPLETE`.
+- `one_tap_drafts`: `person`, his choice (2026-12-13): a long drafted answer is held for him in one tap.
+- `roles`, his choice (2026-12-13, Q19a), saved through the role catalog by the import:
+  coordinator, run agent, worker, drafter and curator on Claude `opus`; the reviewer on
+  Codex `gpt-5.5`; reasoning effort `high` for worker, drafter, reviewer and coordinator,
+  `medium` for run agent and curator.
 
 ## 2. Import the `jobs` login and carry it offline
 
@@ -206,7 +207,7 @@ sign-ins, so the harness loses its logins on the day of the carry, not at the fi
 switch. The profile also sits under `~/Documents`, which launchd-started processes
 cannot read without a privacy prompt.
 
-The kit therefore imports a clone (recommended; Aldrin's decision):
+The kit therefore imports a clone (Aldrin's decision, 2026-12-13: copy the profile, the harness stays the fallback):
 `jobs-registry.json` is a one-bridge registry with the same `jobs` entry but
 `profileDir` `~/.devdroid/browser/profiles/jobs` (sign-in's own folder) and port
 `19351` (no other login uses it; the harness bridge keeps 19226). The harness profile
@@ -387,7 +388,7 @@ grant indeed-apply    fill   https://smartapply.indeed.com/
 grant indeed-apply    upload https://smartapply.indeed.com/
 ```
 
-If Aldrin picks NVIDIA for the Workday check (4.2), use site `nvidia` and resource
+Aldrin picked NVIDIA for the Workday check (4.2): use site `nvidia` and resource
 `https://nvidia.wd5.myworkdayjobs.com/` instead of `analog-devices`.
 
 Expected each time: `{"ok": true, "data": {"account": "jobs", "site": ..., "action":
@@ -451,10 +452,9 @@ CAREER_HOME="$PROVE" "$CAREER_PYTHON" "$CAREER_TOOLS/career.py" --home "$PROVE" 
 
 (`open` finds the running server through `CAREER_HOME`, not `--home`.)
 
-The fills run from the terminal. The app's Apply tap goes through the coordinator,
-whose six roles (app, model, reasoning effort) are not configured in the imported
-settings and are Aldrin's explicit choice; that path is checked after the switch
-(section 7). The terminal path drives the same engine, sign-in proof, display check
+The fills run from the terminal. The app's Apply tap goes through the coordinator and
+the six roles the import configured from his choices (Opus, the reviewer on Codex
+gpt-5.5); that path is checked after the switch (section 7). The terminal path drives the same engine, sign-in proof, display check
 and guards.
 
 ### 4.2 Which posting for each check
@@ -462,19 +462,20 @@ and guards.
 Candidates are open, unapplied records in the harness data (status `queued`,
 `enriched` or `approved` in the source; no submission attempt). "Open" is only what
 the data says: Aldrin opens the link first and confirms the posting still takes
-applications. **Aldrin picks one per site.**
+applications. **Aldrin's picks (2026-12-13) are marked "his pick"**; the others stay as fallbacks if a
+pick turns out closed.
 
 | Check | Site key | Posting id | Notes |
 | --- | --- | --- | --- |
-| Workday | `analog-devices` | `analog-devices--robot-learning-engineer-intern--20261123` | Robot Learning Engineer Intern, closes 2027-03-23. A new Workday tenant: he may need to create an account there himself |
-| Workday (alt) | `nvidia` | `nvidia--hardware-applications-engineering-intern-physical-ai-summer-2027--20261204` | NVIDIA tenant where he already has an account (8 earlier applications); closes 2027-04-23 |
-| SmartRecruiters | `smartrecruiters` | `bosch-usa--robotics-research-intern--20261031` | Bosch USA; the only SmartRecruiters postings are from 2026-10-31 and may have closed |
-| SmartRecruiters (alt) | `smartrecruiters` | `bosch-usa--agentic-ai-r-and-d-intern--20261031` | same caveat |
-| Greenhouse (Figure) | `figure` | `figure--middleware-intern-winter-2027--20261204` | Middleware Intern [Winter 2027], the only open Figure posting |
-| LinkedIn Easy Apply | `linkedin` | `pivotal--internship-autonomy-path-planning-summer-2027--20261123` | Saved page shows "Easy Apply" |
-| LinkedIn (alt) | `linkedin` | `lila-sciences--co-op-robot-perception-state-estimation--20261123` | Saved page shows "Easy Apply" |
-| Indeed | `indeed` | `flexion-robotics--research-intern-world-representations--20261204` | Must show "Apply now" (Indeed's own form), not "Apply on company site" |
-| Indeed (alt) | `indeed` | `roboforce--machine-learning-engineer-intern-ai-robotics-milpitas-ca-indeed-com--20261117` | same |
+| Workday, **his pick** | `nvidia` | `nvidia--software-engineering-intern-simulation-technology-summer-2027--20261203` | NVIDIA Software Engineering Intern, Simulation Technology (Summer 2027); NVIDIA tenant where he already has an account |
+| Workday (fallback) | `nvidia` | `nvidia--hardware-applications-engineering-intern-physical-ai-summer-2027--20261204` | same tenant; closes 2027-04-23 |
+| SmartRecruiters, **his pick** | `smartrecruiters` | `bosch-usa--robotics-research-intern--20261031` | Bosch USA; from 2026-10-31, so confirm it is still open |
+| SmartRecruiters (fallback) | `smartrecruiters` | `bosch-usa--agentic-ai-r-and-d-intern--20261031` | same caveat |
+| Greenhouse (Figure), **his pick** | `figure` | `figure--middleware-intern-winter-2027--20261204` | Middleware Intern [Winter 2027], the only open Figure posting |
+| LinkedIn Easy Apply, **his pick** | `linkedin` | `lila-sciences--co-op-robot-perception-state-estimation--20261123` | Lila Sciences; saved page shows "Easy Apply" |
+| LinkedIn (fallback) | `linkedin` | `pivotal--internship-autonomy-path-planning-summer-2027--20261123` | Saved page shows "Easy Apply" |
+| Indeed, **his pick** | `indeed` | `roboforce--machine-learning-engineer-intern-ai-robotics-milpitas-ca-indeed-com--20261117` | RoboForce; must show "Apply now" (Indeed's own form), not "Apply on company site" |
+| Indeed (fallback) | `indeed` | `flexion-robotics--research-intern-world-representations--20261204` | same |
 
 Avoid LinkedIn postings from Toyota Research Institute: the import gives TRI the
 Lever login, whose origin is not LinkedIn's, so the fill would refuse with
@@ -845,8 +846,8 @@ The harness is retired only when every item holds, each confirmed with Aldrin:
 - [ ] The importer completed: receipt `status: complete`, `health` ok, data counts
       equal the preview, harness job data archived read-only, nothing deleted.
 - [ ] Web and phone switched together and work through the Funnel address (Q17).
-- [ ] The six roles have Aldrin's explicit app, model and reasoning effort (the
-      import leaves them unchosen), and `career.py check --offline` passes.
+- [ ] The six roles show his choices in Settings > Agents (Opus; the reviewer on Codex
+      gpt-5.5; efforts as chosen), and `career.py check --offline` passes.
 - [ ] `review_mode` is `one_tap` (his choice, carried by the import) and
       `daily_target` is 30 (his choice, carried by the import).
 - [ ] He turned the daily run on (Settings > Schedule); the import leaves it off.

@@ -692,7 +692,9 @@ def _misparsed_location(rec):
 DAILY_STAGES = ('gather', 'intake', 'scan', 'filter', 'curate', 'mail', 'remind')
 DAILY_RUN_KEYS = {'at', 'timezone', 'interval_seconds', 'retry_seconds', 'enabled', *DAILY_STAGES}
 MAIL_KEYS = {'at', 'timezone', 'interval_seconds', 'retry_seconds', 'enabled', 'query', 'immediate_categories'}
-CHOICE_KEYS = ('daily_target', 'resume_pdf', 'resume', 'resume_mode', 'review_mode', 'locations', 'daily_run', 'mail', 'answers')
+CHOICE_KEYS = ('daily_target', 'resume_pdf', 'resume', 'resume_mode', 'review_mode', 'one_tap_drafts', 'locations', 'daily_run', 'mail',
+               'answers', 'roles')
+ROLE_CHOICE_KEYS = {'app', 'model', 'reasoning_effort', 'count', 'enabled'}
 # A saved answer he gave: the exact form question, his answer, and who it is for: everyone (person),
 # one company (employer) or one application. `given` records where and when he gave it.
 ANSWER_KEYS = {'question', 'value', 'scope', 'company', 'posting_id', 'given'}
@@ -762,6 +764,15 @@ def _choices(choices):
         raise Refused('MIGRATION_OPTIONS', 'Choose a CV strategy: ' + ', '.join(CV_STRATEGIES) + '.')
     if choices.get('review_mode') is not None and choices['review_mode'] not in ('one_tap', 'two_tap'):
         raise Refused('MIGRATION_OPTIONS', 'Choose one_tap or two_tap; a moved user keeps the tap mode they chose.')
+    if choices.get('one_tap_drafts') is not None and choices['one_tap_drafts'] not in ('person', 'reviewer'):
+        raise Refused('MIGRATION_OPTIONS', 'one_tap_drafts is person (long drafts held for him) or reviewer.')
+    roles = choices.get('roles') or {}
+    from roles import ROLE_NAMES
+    if (not isinstance(roles, dict) or set(roles) - set(ROLE_NAMES)
+            or any(not isinstance(row, dict) or not row or set(row) - ROLE_CHOICE_KEYS
+                   or row.get('app') not in (None, 'claude', 'codex') for row in roles.values())):
+        raise Refused('MIGRATION_OPTIONS', 'Role choices map a role (' + ', '.join(ROLE_NAMES) + ') to its app (claude or codex), '
+                                           'model, reasoning_effort and optional count or enabled.')
     locations = choices.get('locations', {})
     if not isinstance(locations, dict) or any(not isinstance(k, str) or not isinstance(v, str) or not v.strip() or len(v) > 200
                                               for k, v in locations.items()):
@@ -893,13 +904,17 @@ def _settings_choices(source, material, harness, files, mappings, records, choic
                              **({'derived': plan[key]} if key in plan else {}))
         elif key in choices:
             plan.pop(key, None)
-    for key in ('daily_target', 'resume_pdf', 'resume', 'resume_mode', 'review_mode'):
+    for key in ('daily_target', 'resume_pdf', 'resume', 'resume_mode', 'review_mode', 'one_tap_drafts'):
         if key in choices:
             plan[key] = dict(value=choices[key], origin='explicit choice')
             if choices[key] is None:
                 plan[key]['reason'] = 'Declined; the setting stays as imported.'
     if choices.get('answers'):
         plan['answers'] = _answer_choices(source, harness, records, choices['answers'])
+    if choices.get('roles'):
+        # Q19a: the person's own explicit choice of app, model and effort per role; the import never picks them itself.
+        plan['roles'] = dict(value=copy.deepcopy(choices['roles']), origin='explicit choice',
+                             reason='Confirmed by the person for the move; each role is saved through the role catalog.')
     for key in ('resume_pdf', 'resume'):
         value = (plan.get(key) or {}).get('value')
         if value is None:
@@ -971,13 +986,17 @@ def _apply_settings_choices(stage, plan, raw):
         else:
             target = _mapped_relative(plan, Path(row['value']))
         settings['resume'] = target.as_posix()
-    for key in ('resume_mode', 'review_mode'):
+    for key in ('resume_mode', 'review_mode', 'one_tap_drafts'):
         if chosen.get(key, {}).get('value') is not None:
             settings[key] = chosen[key]['value']
     for key in ('daily_run', 'mail'):
         if chosen.get(key, {}).get('value'):
             settings[key] = {**(settings.get(key) or {}), **chosen[key]['value']}
     write_json(stage / 'settings.json', settings)
+    if chosen.get('roles', {}).get('value'):
+        from roles import RoleCatalog
+        for name, values in chosen['roles']['value'].items():
+            RoleCatalog(stage, read_json(stage / 'settings.json', {})).configure(name, values, confirmed=True)
 
 
 def _question_transformations(records, questions):
