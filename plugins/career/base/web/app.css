@@ -1169,3 +1169,6 @@ button.set-link[aria-expanded=true] .set-value::after { content: ' ⌄'; }
 .home-apply-wrap:last-child { border: 0; }
 .home-apply { width: 100%; }
 .home-card .home-apply-note { margin: 7px 0 0; color: var(--fg2); }
+
+/* An answer that could not be applied stays editable in the fold. */
+.sent-item .unapplied-answer { display: block; width: 100%; margin-top: 4px; font-size: 12.5px; padding: 6px 8px; border-radius: 8px; background: var(--card); }

@@ -3650,15 +3650,21 @@
         h('span', null, q.question || q.title), h('p', {class: 'small muted'}, 'Waiting for the agent’s reply'),
         h('a', {class: 'small', href: questionHash(q.id)}, 'View conversation')));
       for (const q of unapplied) {
+        // His answer stays editable here (Aldrin, 2026-12-13): tap it to change it, then Try again sends the box's text.
+        const answer = h('textarea', {class: 'unapplied-answer', rows: 1, 'aria-label': `Your answer: ${q.question || q.title}`});
+        answer.value = String(q.answer ?? '');
         const retry = h('button', {type: 'button', class: 'btn link small', onclick: async () => {
-          retry.disabled = true;
-          try { const saved = await api(`/questions/${encodeURIComponent(q.id)}/answer`, {method: 'POST', body: {by: BY, answer: q.answer}});
+          const text = answer.value.trim();
+          if (!text) { toast('Enter an answer, or add a note to ask your agent.', 'error', 6000); return; }
+          retry.disabled = true; answer.disabled = true;
+          try { const saved = await api(`/questions/${encodeURIComponent(q.id)}/answer`, {method: 'POST', body: {by: BY, answer: text}});
             upsertQuestion(saved); if (saved.apply_error) toast(`Not applied yet: ${saved.apply_error}`, 'error', 9000); else toast('Applied');
             render({data: true, detail: true});
-          } catch (error) { toast(error.message, 'error', 9000); retry.disabled = false; }
+          } catch (error) { toast(error.message, 'error', 9000); retry.disabled = false; answer.disabled = false; }
         }}, 'Try again');
+        answer.addEventListener('input', () => { retry.textContent = answer.value.trim() === String(q.answer ?? '').trim() ? 'Try again' : 'Send change'; });
         sent.append(h('div', {class: 'sent-item', 'data-sent-item': q.id}, h('span', null, q.question || q.title),
-          h('p', {class: 'small'}, `You answered: ${q.answer}`), h('p', {class: 'small muted'}, `Not applied yet: ${q.apply_error}`), retry));
+          h('label', {class: 'small'}, 'You answered: ', answer), h('p', {class: 'small muted'}, `Not applied yet: ${q.apply_error}`), retry));
       }
       body.append(sent);
     }
