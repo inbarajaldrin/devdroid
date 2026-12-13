@@ -1198,7 +1198,6 @@
     S.route.tab === 'questions' ? modWording('questions.title', 'Questions') : modWording('tabs.jobs', 'Jobs');
   const isPostingTab = (tab) => tab === 'inbox' || tab === 'today' || tab === 'applied';
   const questionHash = (id) => '#/questions/' + encodeURIComponent(id);
-  const questionJobHash = (id) => '#/questions/job/' + encodeURIComponent(id);
 
   // ---------- render ----------
   // Fresh data never moves him (round 4): a repaint of the same screen keeps his scroll place, the sections he opened
@@ -3487,6 +3486,12 @@
     const where = place ? place + (job.workplace && !/\(/.test(place) ? ` (${job.workplace})` : '') : null;
     return [p.title, where].filter(Boolean).join(' · ');
   }
+  // A link to the actual job posting (its apply or posting page) in a new tab; plain text when none was saved.
+  function postingLink(p, label, cls = null) {
+    const url = safeUrl(p?.posting?.apply_url || p?.apply_url || p?.url);
+    return url ? h('a', {class: cls, href: url, target: '_blank', rel: 'noopener noreferrer', title: 'Open the job posting'}, label, ' ↗')
+      : h('span', {class: cls}, label);
+  }
   // Sent answers that could not be applied yet: never shown as unanswered, kept at the bottom with Try again.
   const sentNotApplied = q => q.status === 'answered' && !!q.apply_error && !q.applied;
   function companyQuestionCard(company, rows, waiting = []) {
@@ -3506,7 +3511,7 @@
     let lastPosting = null;
     for (const q of rows) {
       const pid = q.posting_id || q.applies_to?.posting_id, p = S.byId.get(pid);
-      if (pid !== lastPosting && p) body.append(h('a', {class: 'application-label', href: questionJobHash(p.id)}, jobLine(p, q)));
+      if (pid !== lastPosting && p) body.append(postingLink(p, jobLine(p, q), 'application-label'));
       lastPosting = pid;
       const d = draftOf(q.id), ask = conversation(q).latestAsk, kind = kindOf(ask), proposed = proposedAnswer(q);
       const item = h('section', {class: 'question-item', 'data-question-item': q.id, 'data-review-field': q.review_field?.name});
@@ -3658,8 +3663,8 @@
       body.append(sent);
     }
     update();
-    // The company name opens its job when the card is about one application.
-    const name = pids.length === 1 ? h('a', {href: questionJobHash(pids[0])}, company) : company;
+    // The company name opens the job posting on its own site when the card is about one application.
+    const name = pids.length === 1 ? postingLink(S.byId.get(pids[0]), company) : company;
     if (!rows.length) return h('section', {class: 'company-card waiting-only'}, h('header', {class: 'hstack'}, h('h3', {class: 'grow'}, name)), body);
     return h('section', {class: 'company-card'}, h('header', {class: 'hstack'}, h('h3', {class: 'grow'}, name), count), body, status, send);
   }
