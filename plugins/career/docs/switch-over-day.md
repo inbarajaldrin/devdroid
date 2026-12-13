@@ -52,6 +52,35 @@ export PROVE="$HOME/.local/share/career-proving/home"
 
 ## 1. Preconditions
 
+### 1.0 Private trial install (his choice, 2026-12-13)
+
+Instead of waiting for a `dev` release, the move runs from a pinned checkout of
+`career-update-path` (a private trial on this Mac). Nothing here touches the devdroid
+marketplace checkout (`$DEVDROID`, another session's working tree): `tools/deploy.mjs`
+is not used, because its local mode checks out the deployed commit inside that
+marketplace folder.
+
+```sh
+export TRIAL="/Users/aldrininbaraj/Documents/Projects/untitled folder/agents/dev/plugins/devdroid-career-trial"
+git -C "$DEVDROID" worktree add --detach "$TRIAL" career-update-path   # pin today's tip; never move it during the trial
+export CAREER_CODE="$TRIAL/plugins/career"
+export CAREER_TOOLS="$CAREER_CODE/tools"
+node "$TRIAL/plugins/sign-in/scripts/runtime-check.mjs"                 # Runtime checksums and file list match.
+node "$TRIAL/plugins/sign-in/scripts/sign-in.mjs" setup --sites none --google no
+```
+
+- The worktree add only creates the new folder (git metadata is shared with the other
+  worktrees). Use these `CAREER_CODE`/`CAREER_TOOLS` values instead of the plugin cache
+  path in "Names used below"; the service plists written at the switch point here, so the
+  trial folder must stay at that commit until a real release replaces it.
+- `sign-in.mjs setup` upgrades the one installed sign-in runtime
+  (`~/.devdroid/browser/runtime`, `install.json`) to this branch's code, which contains
+  `dev` plus career's `context`, `migrate --login` and `carry --offline`. Login profiles
+  and accounts are kept; every login on this Mac then uses the new runtime. Run it with
+  Aldrin present (it can ask for the keychain); then `SIGN_IN_ENTRY` below is that runtime.
+- The Claude Code `/jobs` skill stays the installed plugin from the marketplace; the
+  app, importer, scheduler and agents run from `$CAREER_TOOLS` and need no plugin install.
+
 ### 1.1 The reconciled release is installed
 
 The reconciliation is done on `career-update-path`; the release is not. Checked on
@@ -72,8 +101,9 @@ The reconciliation is done on `career-update-path`; the release is not. Checked 
   prints `Runtime checksums and file list match.`
 - `career-update-path` is not yet in `dev`.
 
-What remains is not ours: the devdroid merge owner brings `career-update-path` into
-`dev` and releases it, and `/devdroid:update` installs it. Until then the installed
+For the private trial (1.0) the release step is replaced by the pinned checkout and the
+sign-in setup above; skip the `reconciled-in-dev` line below. Otherwise the devdroid merge
+owner brings `career-update-path` into `dev` and releases it, and `/devdroid:update` installs it. Until then the installed
 runtime has `display` but not `context`, `migrate --login` or `carry
 --source-browser/--offline`, so step 2 and every fill fail with `USAGE`.
 
