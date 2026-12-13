@@ -133,7 +133,7 @@ mkdir -p "$KIT/captures"
 
 | File | Purpose |
 | --- | --- |
-| `choices.json` | Aldrin's import choices, exactly the runbook's block: `resume_mode` as-is, `review_mode` one_tap, `daily_run` 07:00 America/Phoenix every 86400 s, `mail` on once a day, eleven location fixes |
+| `choices.json` | Aldrin's import choices, exactly the runbook's block: `resume_mode` as-is, `review_mode` one_tap, `daily_run` 21:00 America/Phoenix every 86400 s, `mail` on once a day, eleven location fixes, three saved answers |
 | `job-sites.base.json` | Hand-reviewed sites the preview does not list (section 2.2) |
 | `make_job_sites.py` | Builds `job-sites.json` from the base list and the preview's registration needs |
 | `jobs-registry.json` | One-bridge registry for `migrate --login jobs` (section 2.1) |
@@ -183,7 +183,7 @@ copy of the harness with this release's code and `$KIT/choices.json` (2026-12-08
 
 The resulting settings, all in `settings_choices`:
 
-- `daily_run`: `"at": "07:00"`, `"timezone": "America/Phoenix"`, `"interval_seconds":
+- `daily_run`: `"at": "21:00"`, `"timezone": "America/Phoenix"`, `"interval_seconds":
   86400` (the operations script refuses to switch without them). The import never
   turns the run on: it stays off until Aldrin turns it on in Settings > Schedule.
 - `mail`: `"enabled": true`, `"interval_seconds": 86400` (once a day).
@@ -760,7 +760,7 @@ prints one JSON object (`career_switch_ops.py --help`):
 | --- | --- | --- |
 | `quiesce` | first | For each of `com.aldrin.career-serve`, `-gmail-watch`, `-phone-deploy`, `-daily-run`: if loaded, `launchctl bootout gui/501/LABEL`; prove absent with `launchctl print`; prove the plist is unchanged. Refuse while any harness writer runs (harness server, daily run, gmail and phone wrappers, the harness bridge browser) or 7480/7482 still listen |
 | `carry` | after the copy is verified | Prove the `jobs` login exists with `carry: "carried"` and that every previewed registration is a site whose origin is that domain; return them as `registrations`. It does not migrate or carry again (step 2 did) |
-| `switch` | after the verified home is published | Refuse unless `settings.daily_run` keeps 07:00 America/Phoenix and port 7490 is free. Copy the importer's inactive templates `dev.career.server`, `dev.career.scan` (the `schedule.py --watch` watcher) and, with the phone, `dev.career.phone-deploy` from `~/.devdroid/career/.private/services/` to `~/Library/LaunchAgents/` and `launchctl bootstrap` them. Wait for `http://127.0.0.1:7490/web/`. Point Funnel `:8443` `/api`, `/app`, `/web` and tailnet `/app`, `/web` at 7490. `/agentos` and `/` are untouched |
+| `switch` | after the verified home is published | Refuse unless `settings.daily_run` keeps 21:00 America/Phoenix and port 7490 is free. Copy the importer's inactive templates `dev.career.server`, `dev.career.scan` (the `schedule.py --watch` watcher) and, with the phone, `dev.career.phone-deploy` from `~/.devdroid/career/.private/services/` to `~/Library/LaunchAgents/` and `launchctl bootstrap` them. Wait for `http://127.0.0.1:7490/web/`. Point Funnel `:8443` `/api`, `/app`, `/web` and tailnet `/app`, `/web` at 7490. `/agentos` and `/` are untouched |
 | `health` | last | New labels loaded, old labels absent, 7480/7482 silent, `GET /api/today` with the imported token returns 200, `schedule.py --deadlines`, `career.py mail status` (imported watcher position), the runtime parts of `check --offline`, and the Funnel paths on 7490. Unconfirmed roles are reported as `pending_setup_choices`, not failures |
 | `rollback` | on any failure | Section 6 |
 
@@ -784,9 +784,9 @@ Expected: `{"ok": true, "workspace": "/Users/aldrininbaraj/.devdroid/career",
 `complete` with its JSON.
 
 Then check with Aldrin: the web app through the Funnel address, the phone app
-(new shell), Home's next run at 07:00, and `"$CAREER_PYTHON"
+(new shell), Home's next run at 9:00 PM, and `"$CAREER_PYTHON"
 "$CAREER_TOOLS/schedule.py" --home ~/.devdroid/career --deadlines` printing `"daily":
-"<next date>T14:00:00+00:00"` (07:00 in Phoenix).
+"<next date>T04:00:00+00:00"` (21:00 in Phoenix is 04:00 UTC the next day).
 
 Stop conditions: any `"ok": false`. The importer has already run `rollback`; read the
 error, the receipt and section 6.
@@ -850,7 +850,7 @@ The harness is retired only when every item holds, each confirmed with Aldrin:
 - [ ] `review_mode` is `one_tap` (his choice, carried by the import) and
       `daily_target` is his number (the import proposes 100 from volume.yml).
 - [ ] He turned the daily run on (Settings > Schedule); the import leaves it off.
-- [ ] The first 07:00 scheduled run under `dev.career.scan` ran and wrote its daily
+- [ ] The first 21:00 scheduled run under `dev.career.scan` ran and wrote its daily
       summary; Home shows the curated "New for you".
 - [ ] The first mail check continued from the imported watcher position (no old
       messages announced again).
@@ -900,8 +900,8 @@ Checked on 2026-12-08 without effects, on a copy of the harness:
   plists, a scratch sign-in `accounts.json` built from the kit, and a home prepared by
   `setup.prepare`: all five return `ok`; `carry`'s registrations equal the preview's
   needs after the importer's normalization. Refusals checked: a missing registration
-  site, a missing harness plist, and settings without 07:00.
-- `schedule.py --deadlines` on a 07:00 America/Phoenix setting prints `T14:00:00+00:00`.
+  site, a missing harness plist, and settings without 21:00.
+- `schedule.py --deadlines` on a 21:00 America/Phoenix setting prints `T04:00:00+00:00` (next day).
 - `--help` for every sign-in and career command cited. On `career-update-path`
   sign-in's help lists `migrate --login`, `context`, `display` and `carry
   --source-browser/--offline`; the installed runtime's help lacks all but `display`.
@@ -912,4 +912,4 @@ Checked on 2026-12-08 without effects, on a copy of the harness:
 Only the day can check: the reconciled runtime itself, the carry result, each grant
 window, every live fill, the real widget markup (4.3), Indeed's live SmartApply paths,
 Workday and Indeed sign-in behaviour, the real `launchctl` and `tailscale` effects,
-the phone shell, and the first 07:00 run.
+the phone shell, and the first 21:00 run.

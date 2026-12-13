@@ -200,8 +200,8 @@ the last step of the import:
 
 Aldrin's choices for the switch-over (the eleven locations are read from each
 posting's saved page header; one tap and mail once a day are his choices, Q7a and
-Q10). The daily run is at 09:00 Phoenix time, once a day: his change in the review copy
-on 2026-12-09 (the old launchd time was 07:00); the time zone is written out so it does
+Q10). The daily run is at 21:00 (9 PM) Phoenix time, once a day: his choice in the review copy
+on 2026-12-11 (the old launchd time was 07:00; a Settings bug had saved his 9 PM as 09:00); the time zone is written out so it does
 not depend on the machine's zone, and the run stays off until he turns it on. The
 answers are the ones he gave in the review copy on 2026-12-09. "Do you have reliable
 transportation?" is the same for every employer, so it is a `person` answer; the
@@ -218,7 +218,7 @@ and only resets an unattempted `queued` or `approved` record to `new`.
 ```json
 {"resume_mode": "as-is",
  "review_mode": "one_tap",
- "daily_run": {"at": "09:00", "timezone": "America/Phoenix", "interval_seconds": 86400},
+ "daily_run": {"at": "21:00", "timezone": "America/Phoenix", "interval_seconds": 86400},
  "mail": {"enabled": true, "interval_seconds": 86400},
  "answers": [
   {"question": "Do you have reliable transportation?", "value": "Yes", "scope": "person",
@@ -366,7 +366,7 @@ preview and apply ends in `MIGRATION_STALE` (start again with a fresh preview).
    | Helpers kept as notes | | 18 items (`adapters.notes_only`) |
    | Live checks for the proving run | | 44 (`adapters.deferred_live_checks`): Workday 21, Lever 5, SmartRecruiters 4, two each for Amazon, Jobtoolz, LinkedIn, Meta, RealHand, Workable, one each for BambooHR and Indeed |
    | `jobs` login registrations | | 21 site keys with exact domains |
-   | Settings | none | `daily_target` 100, `review_mode` one_tap, `resume_mode` as-is, `daily_run` 09:00 America/Phoenix (off until turned on), `mail` on, once a day; 3 saved answers he gave (transportation, Symbotic transportation, legal name) |
+   | Settings | none | `daily_target` 100, `review_mode` one_tap, `resume_mode` as-is, `daily_run` 21:00 America/Phoenix (off until turned on), `mail` on, once a day; 3 saved answers he gave (transportation, Symbotic transportation, legal name) |
 
    Every one of the 3,864 source files is accounted for: 2,329 copied or imported,
    50 converted into adapter code or notes, 1 into settings, 630 stay in
@@ -383,7 +383,7 @@ preview and apply ends in `MIGRATION_STALE` (start again with a fresh preview).
      role (Q19a). Until the worker role is chosen, an Apply is held with
      `ROLE_INCOMPLETE`; the import never chooses them.
    - The daily run stays off until he turns it on (Settings > Schedule); it then
-     runs at 09:00 Phoenix time.
+     runs at 21:00 (9 PM) Phoenix time.
    - Postings bound to a starter adapter (`origin: "new adapter"`) apply through the
      shared engine; their worker writes what it learns into that adapter.
 
@@ -580,13 +580,13 @@ The old launchd daily label is `com.aldrin.career-daily-run`, with
 `com.aldrin.career-phone-deploy`. Preserve their definitions and verify absence
 before switching. The new scheduler invokes the installed Python environment
 and installed `tools/schedule.py --watch`, with `CAREER_HOME=$HOME/.devdroid/career`
-and the real OS HOME. The import writes 09:00 and its timezone into
-`settings.daily_run` (`"at": "09:00", "timezone": "America/Phoenix",
+and the real OS HOME. The import writes 21:00 and its timezone into
+`settings.daily_run` (`"at": "21:00", "timezone": "America/Phoenix",
 "interval_seconds": 86400`; his choices file replaces the old launchd agent's 07:00) and his
 mail choice, once a day (`settings.mail`: `enabled: true`, `interval_seconds: 86400`,
 the `--mail-account` and the watcher's position). Before bootstrapping, check
 `python3 tools/schedule.py --home "$CAREER_HOME" --deadlines` shows the next
-09:00 once the run is on; the watcher computes that deadline and the independent mail/scan deadlines.
+21:00 once the run is on; the watcher computes that deadline and the independent mail/scan deadlines.
 Its launchd `RunAtLoad`/`KeepAlive` start the watcher rather than an unconditional
 daily run. On Linux install the watcher service and stop any old hourly timer.
 See [scheduler service](scheduler-service.md) for catch-up and restart semantics. The scheduler
