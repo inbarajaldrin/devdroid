@@ -248,6 +248,7 @@ struct ServerWebView: UIViewRepresentable {
         config.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         let web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = context.coordinator
+        web.uiDelegate = context.coordinator
         var destination = URLComponents(url: url, resolvingAgainstBaseURL: false)!
         destination.fragment = String(fragment.dropFirst())
         web.load(URLRequest(url: destination.url!))
@@ -263,7 +264,7 @@ struct ServerWebView: UIViewRepresentable {
             web.evaluateJavaScript("location.hash = \(String(decoding: encoded, as: UTF8.self))[0]")
         }
     }
-    @MainActor final class Coordinator: NSObject, WKNavigationDelegate {
+    @MainActor final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         let origin: URL
         let onPhoneOptions: () -> Void
         let onFailure: (String) -> Void
@@ -291,10 +292,19 @@ struct ServerWebView: UIViewRepresentable {
                 decisionHandler(.allow); return
             }
             decisionHandler(.cancel)
-            if action.navigationType == .linkActivated, ["https", "http", "mailto", "itms-services"].contains(target.scheme ?? "") {
-                UIApplication.shared.open(target)
-            }
+            // A link off the app opens in the system browser: a tapped link, a target="_blank" link (no target frame), or
+            // the page itself moving to another site. A frame inside the page never leaves it.
+            let leavesPage = action.navigationType == .linkActivated || action.targetFrame == nil || action.targetFrame?.isMainFrame == true
+            if leavesPage, Self.external(target) { UIApplication.shared.open(target) }
         }
+        // window.open (the company site on a job row, links opened by script) asks for a new web view: the system
+        // browser gets the link instead, and no second web view is made.
+        func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction,
+                     windowFeatures: WKWindowFeatures) -> WKWebView? {
+            if let target = action.request.url, Self.external(target) { UIApplication.shared.open(target) }
+            return nil
+        }
+        static func external(_ url: URL) -> Bool { ["https", "http", "mailto", "itms-services"].contains(url.scheme?.lowercased() ?? "") }
     }
 }
 

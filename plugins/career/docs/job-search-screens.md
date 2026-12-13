@@ -19,12 +19,17 @@ scrolling stops. Reading a reply acknowledges the server's shared read cursor.
 - **Jobs** starts as a list. Tick jobs for Apply to N, or open a posting and apply
   to that one. On wide screens the posting opens beside the list. The posting
   shows Role, Location, Start and Pay, its source link, saved Full description,
-  short duties and requirements, and one stage line. Swipe and additional
+  short duties and requirements, and one stage line. Full description draws the
+  saved text as headings, lists and paragraphs: scraped page parts (navigation,
+  cookie notices, Apply buttons, footers) are removed, stored HTML is read for its
+  structure only, and a posting with no job text left shows only Open the posting. Swipe and additional
   research or fit information belong in mods.
 - **Questions** separates Ready to send from Waiting on you. Ready items open
   their filled application for review. Sending a selection first displays the
   exact current answers, attachments and consent, then requires approval.
-  Waiting items are grouped by company and application. Picks, edits, rewrites
+  Waiting items are grouped by company and application. The company name and the
+  application label link to the job posting itself, in a new tab. Tapping a draft
+  answer opens it for typing, with Done, Undo and Rewrite. Picks, edits, rewrites
   and notes stay local until that company's Send. An untouched proposed answer
   counts as accepted on Send. A note without an answer asks the agent a question
   and holds the application. Failed items retain their drafts; successful items
@@ -54,6 +59,14 @@ scrolling stops. Reading a reply acknowledges the server's shared read cursor.
   sites and fill permission metadata; it does not claim that a site is signed
   in. Sign in opens that registered site's existing sign-in window. It never
   grants fill permission or accepts a password or verification code.
+
+Fresh data never moves the person. A repaint of the same screen keeps the scroll
+place, opened sections and expanded text; it waits while a text box has focus or a
+finger is down, and an open field editor keeps what was typed. Items that arrive
+while a list is open wait behind "N new, tap to show". A new page build reloads
+only on a navigation or while the page is hidden. Every link off the app opens in
+a new tab; the phone shell hands it, and `window.open`, to the system browser.
+In Review, tapping a field's answer opens it for editing; the pencil is only a hint.
 
 Setup uses the existing resumable interview and first-application tour. Each
 step shows ordinary form controls and its saved facts. Advanced JSON import is
