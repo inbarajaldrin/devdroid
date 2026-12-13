@@ -5405,11 +5405,13 @@
     for (const event of ['input', 'change']) document.addEventListener(event, e => {
       dirtyPreferences(e.target.closest?.('form.settings-card'));
     });
+    // Every link off this site opens in a new tab (the phone shell hands it to the system browser), wherever it was
+    // drawn: a posting's link, a link inside a description, markdown or chat, Gmail, Settings or sign-in pages.
     document.addEventListener('click', event => {
       const link = event.target.closest?.('a[href]');
-      if (S.context?.review_copy && link && link.protocol !== 'blob:' && link.origin !== location.origin) {
-        event.preventDefault(); toast('External links are paused in this review copy.');
-      }
+      if (!link || !/^https?:$|^mailto:$/.test(link.protocol) || link.origin === location.origin) return;
+      if (!link.target) link.target = '_blank';
+      if (!/noopener/.test(link.rel)) link.rel = (link.rel + ' noopener noreferrer').trim();
     }, true);
     chatBuild();
     chatSchedule();
