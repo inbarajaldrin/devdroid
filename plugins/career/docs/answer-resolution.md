@@ -21,8 +21,13 @@ A question the profile already answers in another shape is never asked blank: de
 education onto the form's options (highest completed or in progress as the form asks, with a one-line reason when
 both readings differ), and date questions take the profile's availability in the form's own format (`01/27 – 12/27`,
 `January 2027 to December 2027`, a season list). Judgment questions (housing, relocation, transportation,
-availability, fit) get a deterministic context line (company, job location and workplace, where he lives) and the
-drafter's proposal through `Agents.task('drafter', {operation: 'suggest', ...})`; an unconfigured or refusing
+availability, fit) get the drafter's proposal through `Agents.task('drafter', {operation: 'suggest', ...})` and a
+deterministic context line about what the question asks. A question about the posting's own list ("Do you have the
+Required Specific Experience listed in the description of this position?") shows that list word for word, read from
+the heading it names in the posting text, and the drafter gets it as `listed_requirements` to weigh every item. A
+place question (housing, relocation, commute, on-site) shows the company, job location and workplace and where he
+lives; a transportation question adds the posting's own sentences about getting there and the profile's fact on it,
+and gets no proposal while the profile has none. Other judgment questions show no line. An unconfigured or refusing
 drafter leaves only the context line. The value is `proposed_answer`, shown as the U17 pre-filled pick: untouched,
 it is what the company's Send carries; nothing is sent without that Send. `question_context.py --home WORKSPACE`
 enriches the open questions again, for example after the drafter is configured.

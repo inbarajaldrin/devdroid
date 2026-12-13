@@ -636,8 +636,12 @@ def chosen_answers(root, answers):
     recs, applied = records(root), []
     for row in answers or []:
         label, scope = row['question'], row['scope']
+        # A narrower choice replaces only its own company's or posting's answer of the same scope, so two postings'
+        # application answers to one question both stay.
         replaced = sorted(key for key, entry in saved.items() if normalize(entry.get('name')) == normalize(label)
-                          and (scope != 'employer' or entry.get('scope') != 'employer' or entry.get('company') == row['company']))
+                          and (scope == 'person' or entry.get('scope') != scope
+                               or (entry.get('company') if scope == 'employer' else entry.get('posting_id'))
+                               == row.get('company' if scope == 'employer' else 'posting_id')))
         for key in replaced:
             saved.pop(key)
         labels[label] = dict(disposition='ask', scope=scope, meaning=label, origin='person', imported_from='import choice')

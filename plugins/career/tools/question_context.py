@@ -10,10 +10,17 @@ the U17 pre-filled pick (`proposed_answer`), with a one-line reason in `suggesti
   progress is a doctorate), highest completed or in progress as the form asks;
 - dates in the form's own format: his availability from the profile ("01/27 – 12/27"), or the season list.
 
-Judgment questions (housing, relocation, transportation, availability, fit with the role) get a deterministic
-context line (company, job location and workplace, where he lives) and the drafter's proposed answer with its
-reason, through the normal role entrance (`Agents.task('drafter', {operation: 'suggest', ...})`). A drafter that is
-not configured, refuses or returns something unusable leaves the context line alone; nothing is invented.
+Judgment questions (housing, relocation, transportation, availability, fit with the role) get the drafter's proposed
+answer with its reason, through the normal role entrance (`Agents.task('drafter', {operation: 'suggest', ...})`), and
+a deterministic context line about what the question asks:
+- a question about the posting's own list ("the Required Specific Experience listed in the description") shows that
+  list word for word, and the drafter weighs every item of it, not one line;
+- a place question (housing, relocation, commute, on-site) shows the company, job location and workplace and where he
+  lives; a transportation question adds the posting's own sentences about getting there and the profile's fact on it,
+  and gets no proposal while the profile has no such fact (whether he has a car is his to say);
+- other judgment questions show no line; the job line above the item names the job.
+A drafter that is not configured, refuses or returns something unusable leaves the context line alone; nothing is
+invented.
 
 Every proposal is only a pick he confirms: untouched counts as accepted when he taps the company's Send (U17), and
 nothing is sent without that Send.
@@ -54,6 +61,18 @@ NOT_JUDGMENT = re.compile(r'\b(?:legal name|full name|passport|government id|soc
                           r'gender|race|ethnic\w*|veteran|disabilit\w*|sponsor\w*|authori[sz]\w*|visa|citizen\w*)\b', re.I)
 WORKPLACE = (('on-site', re.compile(r'\bon-?site\b|\bin[- ]office\b', re.I)), ('hybrid', re.compile(r'\bhybrid\b', re.I)),
              ('remote', re.compile(r'\bremote\b', re.I)))
+# Questions about where the job is against where he lives: only these get the location line.
+PLACE = re.compile(r'\b(?:housing|relocat\w*|transportation|commut\w*|on-?site|in[- ]person|travel|drive|driving|car|vehicle|'
+                   r'locally|local|location|move|moving|office)\b', re.I)
+# Getting to work: the profile rarely says whether he has a car, so no pick is proposed without that fact.
+TRANSPORT = re.compile(r'\b(?:transportation|commut\w*|vehicle|car|drive|driving|driver\'?s licen[cs]e)\b', re.I)
+TRANSPORT_FACT = ('transportation', 'reliable_transportation', 'has_car', 'car', 'vehicle', 'drivers_license', 'commute')
+COMMUTE_TEXT = re.compile(r'\b(?:commut\w*|transit|rail|train|subway|parking|shuttle|bus|car is|charlie card|public transportation)\b', re.I)
+# A question about the posting's own list ("the Required Specific Experience listed in the description"). Some forms
+# join the words ("listedin"), so the verb has no closing word boundary.
+LISTED = re.compile(r'\b(experience|qualifications?|requirements?|skills)\W+(?:\w+\W+){0,3}?(?:listed|stated|outlined|described|mentioned)', re.I)
+HEADINGS = ('required specific experience', 'required experience', 'required qualifications', 'minimum qualifications',
+            'basic qualifications', 'requirements', 'qualifications', 'required skills', 'what you will need', "what you'll need")
 
 
 def flat(value):
@@ -120,10 +139,71 @@ def home(profile):
     return ', '.join(p for p in parts if p) or None
 
 
-def context_line(rec, profile):
+def description(rec):
+    return str((rec.get('posting') or {}).get('description') or rec.get('description') or '')
+
+
+def commute_facts(rec, limit=2):
+    """The posting's own sentences about getting to work (transit, parking, a commuting card), word for word."""
+    out = []
+    for line in description(rec).splitlines():
+        for sentence in re.split(r'(?<=[.!?])\s+', line.strip()):
+            if COMMUTE_TEXT.search(sentence) and len(sentence.split()) >= 6 and sentence not in out:
+                out.append(sentence if len(sentence) <= 220 else sentence[:217].rstrip() + '...')
+    return out[:limit]
+
+
+def transport_fact(profile):
+    node = find_key(profile, TRANSPORT_FACT)
+    value = flat(scalar(node)) if node is not None and not isinstance(scalar(node), (dict, list)) else ''
+    return value or None
+
+
+def context_line(rec, profile, label=''):
     facts, place = job(rec), home(profile)
     where = ', '.join(x for x in (facts['location'], facts['workplace']) if x) or 'location not on record'
-    return plain(f"{facts['company'] or 'This job'}, {where}." + (f' You live in {place}.' if place else ''))
+    line = f"{facts['company'] or 'This job'}, {where}." + (f' You live in {place}.' if place else '')
+    if TRANSPORT.search(label):
+        line += ''.join(f' The posting says: "{s}"' for s in commute_facts(rec))
+        fact = transport_fact(profile)
+        line += f' Your profile on getting to work: {fact}.' if fact else ''
+    return plain(line)
+
+
+def listed_requirements(rec, label):
+    """(heading, items) the posting lists under the heading the question names, word for word, or None.
+
+    "Do you have the Required Specific Experience listed in the description?" asks about that whole list, so the
+    card shows the list itself, not the job's location or one line of it."""
+    if not LISTED.search(label):
+        return None
+    named = re.search(r'((?:[A-Z][\w-]*\s+){0,3}(?:Experience|Qualifications?|Requirements?|Skills))\b', label)
+    wanted = ([named.group(1).casefold()] if named else []) + [h for h in HEADINGS if h != (named.group(1).casefold() if named else None)]
+    lines = [re.sub(r'\s+', ' ', ln).strip() for ln in description(rec).splitlines()]
+    for heading in wanted:
+        start = next((i for i, ln in enumerate(lines) if ln.rstrip(':').casefold() == heading), None)
+        if start is None:
+            continue
+        i = start + 1
+        while i < len(lines) and not lines[i]:
+            i += 1
+        items = []
+        while i < len(lines) and lines[i] and lines[i].rstrip(':').casefold() not in HEADINGS and len(items) < 10:
+            item = re.sub(r'^[-*•·]\s*', '', lines[i])
+            items.append(item if len(item) <= 240 else item[:237].rstrip() + '...')
+            i += 1
+        if items:
+            return lines[start].rstrip(':'), items
+    posted = (rec.get('posting') or {}).get('requirements')
+    if isinstance(posted, list) and posted:
+        return 'Requirements', [flat(x)[:240] for x in posted[:10] if flat(x)]
+    return None
+
+
+def listed_line(rec, listed):
+    heading, items = listed
+    company = flat(rec.get('company')) or 'The posting'
+    return plain(f'{company} lists under "{heading}": ' + '; '.join(f'({n}) {item.rstrip(".;")}' for n, item in enumerate(items, 1)) + '.')
 
 
 # ── degree ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -327,13 +407,15 @@ def person(profile):
                       for w in profile.get('work_history') or [] if isinstance(w, dict)])
 
 
-def drafter_proposal(workflow, rec, q, profile, line):
+def drafter_proposal(workflow, rec, q, profile, line, listed=None):
     posting = rec.get('posting') or {}
     payload = dict(operation='suggest', question=q.get('question'), kind=q.get('kind'), options=q.get('options') or [],
-                   context_line=line, job=dict(job(rec), description=str(posting.get('description') or rec.get('description') or '')[:6000],
+                   context_line=line, job=dict(job(rec), description=description(rec)[:6000],
                                                requirements=posting.get('requirements'), duration=posting.get('duration'),
                                                term=posting.get('term'), summary=rec.get('summary_ai')),
                    person=person(profile))
+    if listed:
+        payload['listed_requirements'] = dict(heading=listed[0], items=listed[1])
     try:
         out = workflow.agents.task('drafter', payload)
     except Refused:
@@ -367,8 +449,13 @@ def enrich(workflow, rec, q, *, profile=None, drafter=True):
     if not proposal:
         proposal = dates_proposal(label, options, profile, rec)  # its reason already names his availability
     if not proposal and is_judgment(label):
-        line = context_line(rec, profile)
-        proposal, by = (drafter_proposal(workflow, rec, q, profile, line) if drafter else None), 'drafter'
+        # The line is about what the question asks: the posting's own list for "the experience listed in the
+        # description", where the job is for a place question, and nothing for other judgment questions.
+        listed = listed_requirements(rec, label)
+        line = listed_line(rec, listed) if listed else context_line(rec, profile, label) if PLACE.search(label) else None
+        # Whether he has a way to get to work is his own fact; without it on record nothing is proposed.
+        guess = drafter and not (TRANSPORT.search(label) and not transport_fact(profile))
+        proposal, by = (drafter_proposal(workflow, rec, q, profile, line, listed) if guess else None), 'drafter'
     if proposal or line:
         value, reason = proposal or (None, None)
         q['suggestion'] = dict(version=VERSION, context=line, value=value, reason=reason, by=by if proposal else None, at=now())
