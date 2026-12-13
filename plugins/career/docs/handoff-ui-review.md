@@ -156,3 +156,13 @@ and `test_web_client.py::test_floating_chat_unread_attachment_keyboard_delivery_
 The review copy `workspace-4` got the same Questions enrichment through
 `~/.local/share/career-lead-qcontext/apply_to_copy.py --apply` (backup under
 `.private/history/question-context-*`), keeping every answer he gave.
+
+## Aldrin's review, round 4 (2026-12-13)
+
+| Commit | What |
+| --- | --- |
+| merge of career-lead-r4ui | Fresh data never moves him (scroll, open sections, focused or dirty inputs, "N new, tap to show"); outbound links open in a new tab, also in the review copy and the iPhone shell (WKUIDelegate); Full description cleaned and rendered as headings, lists and paragraphs, or only "Open the posting" when nothing clean is left; Questions link to the job's own posting; tap the answer box to edit |
+| ab665a9 (merge career-lead-r4data) | Experience questions show the posting's own required-experience list (the MERL cards showed a location line and a publications-only pick); location lines only on place questions; his round 4 answers in `--choices answers` |
+| b09534b | `tools/chat_owner.py`: a review copy's chat reaches its registered owner session through that session's messaging socket, and nothing else; replies go in with `career.py chat --reply` |
+| 2ef7b70 | An answer that failed to apply stays editable in the fold |
+| 22fbf86 | Daily target 30 in his choices and the runbooks |
