@@ -298,3 +298,52 @@ def test_questions_multiselect_shows_each_fact_and_saves_choices_without_json(re
     finally:
         reader.command('open','about:blank')
         server.shutdown();server.server_close();thread.join()
+
+
+def test_questions_drop_a_pick_whose_option_vanished_when_the_agent_reasks(reader,system,api):
+    """A pick made before the agent re-asks with new options must not ride along with a later note: the server
+    refuses an answer outside the current options, which used to drop the note with it."""
+    import threading
+    from http.server import ThreadingHTTPServer
+    import serve
+    import questions
+    paths=serve.Handler.qpaths
+    seed(system,'job-one')
+    q=questions.add(paths,topic='application',title='Internship end date',question='When should the internship end?',
+                    kind='choice',options=['Old combined option'],posting_id='job-one')
+    server=ThreadingHTTPServer(('127.0.0.1',0),serve.Handler)
+    thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+    def evaluate(script):return reader.command('eval',script)
+    def wait(script):
+        end=time.monotonic()+15
+        while time.monotonic()<end:
+            if evaluate(script):return
+            time.sleep(.05)
+        raise AssertionError(evaluate('document.body.innerText'))
+    try:
+        reader.command('open',f'http://127.0.0.1:{server.server_port}/web/')
+        evaluate("localStorage.setItem('careerapp.token','synthetic-api-token');location.hash='#/questions';location.reload();true")
+        wait("document.querySelectorAll('.company-card .opt').length===1")
+        evaluate("document.querySelector('.company-card .opt').click();true")
+        assert evaluate("document.querySelectorAll('.company-card .opt[aria-pressed=true]').length")==1
+        # The agent re-asks in the same thread with two new options while the page still holds the old pick.
+        questions.reply(paths,q['id'],text='Which of these?',kind='choice',options=['First new option','Second new option'])
+        # Fresh data arrives on the next poll; a navigation away and back paints it, keeping the in-memory draft.
+        evaluate("window.dispatchEvent(new Event('focus'));true")
+        end=time.monotonic()+15
+        while time.monotonic()<end:
+            evaluate("location.hash='#/inbox';true");time.sleep(.3)
+            evaluate("location.hash='#/questions';true");time.sleep(.3)
+            if evaluate("document.querySelectorAll('.company-card .opt').length===2"):break
+        wait("document.querySelectorAll('.company-card .opt').length===2")
+        assert evaluate("document.querySelectorAll('.company-card .opt[aria-pressed=true]').length")==0
+        evaluate("""(()=>{const t=document.querySelector('.company-card .question-note');t.hidden=false;
+          t.value='Neither fits: ideally August, latest December.';t.dispatchEvent(new Event('input'));return true})()""")
+        evaluate("document.querySelector('.company-send').click();true")
+        wait("!document.querySelector('.company-card .question-item')")
+        saved=questions.read_q(paths,q['id'])
+        assert saved['answer'] is None and saved['needs_reading']
+        assert saved['note']=='Neither fits: ideally August, latest December.'
+    finally:
+        reader.command('open','about:blank')
+        server.shutdown();server.server_close();thread.join()

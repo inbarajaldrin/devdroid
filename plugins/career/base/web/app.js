@@ -3440,8 +3440,17 @@
     const d = draftOf(q.id), ask = conversation(q).latestAsk;
     if (d.rewrite) return null;
     if (q.review_field) return d.answered !== undefined ? d.answered.trim() || null : d.approve ? 'Confirmed' : null;
-    if (['choice', 'yesno'].includes(kindOf(ask))) return d.choice || null;
-    if (kindOf(ask) === 'multiselect') return (d.selections || []).length ? d.selections.join('; ') : null;
+    // A pick counts only while its option is still on screen: when the agent re-asks with new options, a draft
+    // pick of a vanished option is dropped, so Send carries the note alone instead of an answer the server refuses.
+    const kind = kindOf(ask), offered = kind === 'yesno' ? ['Yes', 'No'] : arr(ask?.options);
+    if (['choice', 'yesno'].includes(kind)) {
+      if (d.choice != null && !offered.includes(d.choice)) d.choice = null;
+      return d.choice || null;
+    }
+    if (kind === 'multiselect') {
+      d.selections = (d.selections || []).filter(option => offered.includes(option));
+      return d.selections.length ? d.selections.join('; ') : null;
+    }
     if (d.answered !== undefined) return d.answered.trim() || null;
     return proposedAnswer(q) ? (q.kind === 'confirm' ? 'Confirmed' : proposedAnswer(q)) : null;
   }
