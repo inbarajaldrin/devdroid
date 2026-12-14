@@ -949,6 +949,20 @@ button.home-row { width: 100%; text-align: left; background: none; border: 0; bo
 .question-item textarea.question-note { border-color: #c7d9f2; }
 .clamped { max-height: 7.4em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
 .long-text .show-all { font-size: 12px; font-weight: 500; }
+.question-item > details.question-history { margin: 6px 0 2px; }
+.question-history > summary { cursor: pointer; list-style-position: inside; }
+.question-history > .thread { gap: 6px; margin: 6px 0 2px; }
+.question-history .turn { max-width: 100%; }
+.question-history .bubble { font-size: 12.5px; padding: 6px 10px; }
+.question-item.drop-over { outline: 2px dashed var(--accent, #0a84ff); outline-offset: 2px; }
+.question-item .note-actions { display: flex; gap: 12px; align-items: baseline; }
+.note-images { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.note-images:empty { display: none; }
+.note-image { position: relative; margin: 0; width: 92px; }
+.note-image img { display: block; width: 92px; height: 68px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line, #d2d2d7); }
+.note-image figcaption { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }
+.note-image .icon-btn { position: absolute; top: 2px; right: 2px; width: 20px; height: 20px; padding: 0; border-radius: 10px; background: rgba(0, 0, 0, 0.6); color: #fff; line-height: 20px; }
+.turn .bubble img.note-image-sent { display: block; max-width: 220px; max-height: 160px; margin-top: 6px; border-radius: 6px; cursor: zoom-in; }
 .question-item.waiting-item { background: none; border: 1px dashed #d2d2d7; }
 .question-item > p.suggestion-context, .question-item > p.suggestion-reason { margin: 4px 0 0; font-size: 12px; line-height: 1.4; }
 .company-card > header h3 a { color: inherit; }

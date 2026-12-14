@@ -1113,6 +1113,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._error(400, str(error))
         if len(parts) == 3 and parts[0] == "questions" and parts[2] in ("answer", "dismiss"):
             return self._question_post(parts[1], parts[2])
+        if len(parts) == 3 and parts[0] == "questions" and parts[2] == "media":
+            return self._question_media(parts[1])
         if len(parts) != 3 or parts[0] != "postings" or parts[2] not in ("ruling", "approve-submit", "resolve-uncertain", "confirm", "propose", "prepare-materials", "dismiss"):
             return self._error(404, "not found")
         pid, action = parts[1], parts[2]
@@ -1158,6 +1160,34 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, json.JSONDecodeError) as e:
             return self._error(500, f"unreadable form_fill.json: {e}")
         return self._json(200, rec)
+
+    QUESTION_MEDIA_MAX = 20 * 1024 * 1024
+
+    def _question_media(self, qid: str):
+        """An image dropped or pasted into a question's note: the raw bytes are the body (the canvas plugin's upload).
+        Saved under data/questions/media/<qid>/; the absolute path goes back for the note the
+        agent reads, and the workspace-relative path for the app's /files/ preview."""
+        try:
+            ask.q_path(self.qpaths, qid)
+        except ask.AskError as e:
+            return self._error(e.status, str(e))
+        ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if not ctype.startswith("image/"):
+            return self._error(415, "only images can be attached to a note")
+        n = int(self.headers.get("Content-Length") or 0)
+        if not 0 < n <= self.QUESTION_MEDIA_MAX:
+            return self._error(413, "an image must be between 1 byte and 20 MB")
+        name = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("filename", [""])[0]
+        safe = re.sub(r"[^A-Za-z0-9._-]", "_", name)[:120].lstrip(".") or "image"
+        folder = self.files_root / "data/questions/media" / qid
+        folder.mkdir(parents=True, exist_ok=True)
+        out, counter = folder / safe, 1
+        while out.exists():
+            out = folder / f"{Path(safe).stem}-{counter}{Path(safe).suffix}"
+            counter += 1
+        out.write_bytes(self.rfile.read(n))
+        return self._json(200, {"path": str(out.resolve()), "rel": out.relative_to(self.files_root).as_posix(),
+                                "name": out.name})
 
     def _question_post(self, qid: str, action: str):
         try:
@@ -1221,8 +1251,9 @@ class Handler(BaseHTTPRequestHandler):
         if not sub:
             return self._error(400, "bad path")
         # resume/latex/ holds the CV's LaTeX version and its PDF, shown in setup.
-        if root == self.files_root.resolve() and not sub.startswith(("data/postings/media/", "resume/latex/")):
-            return self._error(403, "only posting media, application artifacts and the LaTeX CV may be served")
+        if root == self.files_root.resolve() and not sub.startswith(("data/postings/media/", "data/questions/media/",
+                                                                     "resume/latex/")):
+            return self._error(403, "only posting media, question images, application artifacts and the LaTeX CV may be served")
         target = (root / sub).resolve()
         try:
             target.relative_to(root)

@@ -666,7 +666,7 @@
     || (document.activeElement instanceof Element && !!document.activeElement.closest('#main textarea, #main select, ' +
       '#main input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit])'));
   const unsent = () => !!$('.settings-card[data-dirty]') || [...S.drafts.values()].some((d) => (d.comment || '').trim() || (d.draft || '').trim()
-    || d.answered !== undefined || d.choice || d.selections?.length || d.rewrite || d.approve)
+    || d.answered !== undefined || d.choice || d.selections?.length || d.rewrite || d.approve || d.images?.length)
     || !!($('#chat-input') && $('#chat-input').value.trim());
 
   async function checkFresh(force) {
@@ -3436,6 +3436,12 @@
     if (q.status !== 'open') return null;
     return q.kind === 'confirm' && !q.applies_to?.human_step ? str(q.context) : str(q.proposed_answer || q.draft_answer);
   }
+  // The turns before the current ask, when he has replied at least once: empty for a question asked only once.
+  function earlierTurns(q) {
+    const turns = conversation(q).turns, last = turns.map(t => t.role).lastIndexOf('ask');
+    const before = last > 0 ? turns.slice(0, last) : [];
+    return before.some(t => t.role === 'user') ? before : [];
+  }
   function markedAnswer(q) {
     const d = draftOf(q.id), ask = conversation(q).latestAsk;
     if (d.rewrite) return null;
@@ -3511,7 +3517,7 @@
     const body = h('div', {class: 'company-questions'});
     const count = h('span', {class: 'small muted'}), status = h('p', {class: 'small', role: 'status'});
     const send = h('button', {type: 'button', class: 'btn primary company-send'}, 'Send');
-    const marked = q => !!(markedAnswer(q) || draftOf(q.id).comment.trim() || draftOf(q.id).rewrite);
+    const marked = q => !!(markedAnswer(q) || draftOf(q.id).comment.trim() || draftOf(q.id).rewrite || draftOf(q.id).images?.length);
     const update = () => {
       const n = rows.filter(marked).length;
       count.textContent = `${n} of ${rows.length} marked`; send.disabled = !n || S.busy;
@@ -3524,6 +3530,17 @@
       lastPosting = pid;
       const d = draftOf(q.id), ask = conversation(q).latestAsk, kind = kindOf(ask), proposed = proposedAnswer(q);
       const item = h('section', {class: 'question-item', 'data-question-item': q.id, 'data-review-field': q.review_field?.name});
+      // A question the agent asked again keeps its history on the card, oldest first above the current ask: his
+      // earlier notes and answers in full, the asks they replied to as their text only, so the options stay in view.
+      const history = earlierTurns(q);
+      if (history.length) {
+        const replies = history.filter(t => t.role === 'user').length;
+        item.append(h('details', {class: 'question-history', open: d.historyOpen !== false,
+          ontoggle: event => { d.historyOpen = event.currentTarget.open; }},
+          h('summary', {class: 'small muted'}, `Earlier in this thread · ${replies} ${replies === 1 ? 'reply' : 'replies'} from you`),
+          h('div', {class: 'thread'}, history.map((t, i) => t.role === 'ask' ? askBubble(q, {...t, context: '', command: ''}, d, i, false)
+            : t.role === 'user' ? userBubble(t) : h('div', {class: 'turn-sys'}, [t.text, turnTime(t.at)].filter(Boolean).join(' · '))))));
+      }
       const label = h('div', {class: 'question-label'}, h('span', null, q.question || q.title));
       item.append(label);
       // The agent's context and proposal: a pick he confirms (U17), with the reason in one line.
@@ -3605,15 +3622,54 @@
       const note = h('textarea', {class: 'question-note', rows: 2, placeholder: 'Add a note', 'aria-label': `Note for ${q.title}`, hidden: !d.comment && !d.noteOpen});
       note.value = d.comment;
       note.addEventListener('input', () => { d.comment = note.value; update(); });
-      item.append(h('button', {type: 'button', class: 'btn link small note-toggle', onclick: () => {
-        note.hidden = !note.hidden; d.noteOpen = !note.hidden; if (!note.hidden) note.focus();
-      }}, 'Add a note'), note);
+      // Images ride with the note (the canvas plugin's drop handling): drop one anywhere on the item, paste it into
+      // the note, or pick it. Each uploads at once; Send adds its saved path to the note the agent reads.
+      const strip = h('div', {class: 'note-images'});
+      const drawImages = () => strip.replaceChildren(...(d.images || []).map(image => h('figure', {class: 'note-image'},
+        h('img', {src: image.url, alt: image.name}),
+        h('figcaption', {class: 'small muted'}, image.error ? 'Upload failed' : image.path ? image.name : 'Uploading...'),
+        h('button', {type: 'button', class: 'icon-btn', 'aria-label': `Remove ${image.name}`, onclick: () => {
+          d.images = d.images.filter(other => other !== image); drawImages(); update();
+        }}, '\u00d7'))));
+      const addImages = files => {
+        const images = [...files].filter(file => /^image\//.test(file.type));
+        if (!images.length) return;
+        note.hidden = false; d.noteOpen = true;
+        for (const file of images) {
+          const image = {name: file.name || 'pasted-image.png', url: URL.createObjectURL(file)};
+          image.upload = fetch(`${API}/questions/${encodeURIComponent(q.id)}/media?filename=${encodeURIComponent(image.name)}`,
+            {method: 'POST', headers: {Authorization: 'Bearer ' + S.token, 'Content-Type': file.type}, body: file})
+            .then(async r => { const body = await r.json().catch(() => ({}));
+              if (!r.ok) throw new Error(body.error || `HTTP ${r.status}`); Object.assign(image, body); })
+            .catch(error => { image.error = error.message; toast(`${image.name}: ${error.message}`, 'error', 9000); })
+            .finally(() => { drawImages(); update(); });
+          d.images = [...(d.images || []), image];
+        }
+        drawImages(); update();
+      };
+      note.addEventListener('paste', event => {
+        const files = [...(event.clipboardData?.files || [])];
+        if (files.some(file => /^image\//.test(file.type))) { event.preventDefault(); addImages(files); }
+      });
+      item.addEventListener('dragover', event => { if (event.dataTransfer?.types?.includes('Files')) { event.preventDefault(); item.classList.add('drop-over'); } });
+      item.addEventListener('dragleave', event => { if (!item.contains(event.relatedTarget)) item.classList.remove('drop-over'); });
+      item.addEventListener('drop', event => { event.preventDefault(); item.classList.remove('drop-over'); addImages(event.dataTransfer?.files || []); });
+      const picker = h('input', {type: 'file', accept: 'image/*', multiple: true, hidden: true, onchange: () => { addImages(picker.files); picker.value = ''; }});
+      item.append(h('div', {class: 'note-actions'},
+        h('button', {type: 'button', class: 'btn link small note-toggle', onclick: () => {
+          note.hidden = !note.hidden; d.noteOpen = !note.hidden; if (!note.hidden) note.focus();
+        }}, 'Add a note'),
+        h('button', {type: 'button', class: 'btn link small note-toggle', title: 'Or drop or paste an image here', onclick: () => picker.click()}, 'Add image'),
+        picker), note, strip);
+      drawImages();
       body.append(item);
     }
     send.addEventListener('click', async () => {
       if (S.busy) return;
+      await Promise.all(rows.flatMap(q => (draftOf(q.id).images || []).map(image => image.upload)));
       const selected = rows.filter(marked).map(q => ({q, answer: markedAnswer(q), note: [draftOf(q.id).comment.trim(),
-        draftOf(q.id).rewrite ? 'Please rewrite this answer.' : ''].filter(Boolean).join('\n')}));
+        draftOf(q.id).rewrite ? 'Please rewrite this answer.' : '',
+        ...(draftOf(q.id).images || []).filter(image => image.path).map(image => `Image: ${image.path}`)].filter(Boolean).join('\n')}));
       if (!selected.length) return;
       S.busy = true; update();
       body.querySelectorAll('input, textarea, button').forEach(node => { node.disabled = true; });
@@ -3901,11 +3957,18 @@
   }
 
   function userBubble(t) {
+    // An "Image: <path>" line a question note carries shows as the image itself, fetched through /files/.
+    const lines = String(t.note || '').split('\n'), rels = [];
+    const text = lines.filter(line => { const m = /^Image: .*\/(data\/questions\/media\/[^/]+\/[^/]+)$/.exec(line.trim());
+      if (m) rels.push(m[1]); return !m; }).join('\n').trim();
+    const images = rels.map(rel => { const img = h('img', {class: 'note-image-sent', alt: rel.split('/').pop()});
+      fetchFile(rel).then(f => { img.src = f.url; }).catch(() => { img.alt = `${img.alt} (not found)`; });
+      img.addEventListener('click', () => openBlob(rel)); return img; });
     return h('div', { class: 'turn user' },
       h('div', { class: 'turn-meta' }, 'You', via(t.by) ? ` · ${via(t.by)}` : '', t.at ? ` · ${turnTime(t.at)}` : ''),
       h('div', { class: 'bubble' },
         t.answer != null ? h('div', { class: 'bubble-answer' }, t.answer) : null,
-        t.note ? markdown(t.note) : null));
+        text ? markdown(text) : null, ...images));
   }
 
   function postingLinkCard(pid) {
