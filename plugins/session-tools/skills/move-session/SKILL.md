@@ -1,7 +1,7 @@
 ---
 name: move-session
-description: Move a Claude Code session or a Codex thread to another machine over ssh so it carries on there, with its workspace when it needs one, and bring it back later with the new turns and file changes restored. Use when the user says move/send/transfer/migrate a session to a remote or another PC, "my Mac is going offline", "keep this running on my workstation", "bring my sessions back", or asks which sessions are away.
-argument-hint: "<session id or 'all open'> [to <host>] | back <id> | status"
+description: Move a Claude Code session or a Codex thread, with its subagents and working files, to another machine over ssh or to another folder on the same machine, so it carries on there with the same id, and bring it back later with the new turns and file changes restored. Use when the user says move/send/transfer/migrate a session to a remote or another PC, move or relocate a session to another folder, "my Mac is going offline", "keep this running on my workstation", "bring my sessions back", or asks which sessions are away.
+argument-hint: "<session id or 'all open'> [to <host> | to folder <dir>] | back <id> | status"
 ---
 
 # Move Session
@@ -18,7 +18,8 @@ after verifying that they are regular files without group/world write access.
 `/text` is optional: when its runtime is absent, moves continue and the chat-route
 result explains that retargeting was skipped.
 
-Moves a Claude Code session to another machine and back, keeping the same session id on both.
+Moves a Claude Code session or Codex thread to another machine and back, keeping the same id on both;
+a Claude Code session can also move to another folder on this machine (`relocate`).
 Everything runs from this machine (home), which needs rsync 3.2.3 or newer (`brew install rsync` on
 a Mac; the script finds it even when `/usr/bin/rsync`, Apple's older openrsync, is first on PATH).
 The remote needs ssh, rsync 3.2.3+, python3 and `claude`, which `out` checks before changing anything. A move ends with the session open on the remote as a Claude
@@ -39,7 +40,7 @@ detaches.
 **WhatsApp chats follow the session.** A /text chat answered by the session names the machine it
 runs on. `out` and `back` point every such chat at the machine the session runs on now, on every
 account, through the home engine (which says so in the notice chat; a chat with other people may
-wait for the owner's confirmation, reported as `waiting_for_owner`). The machine a session left keeps
+wait for the user's confirmation, reported as `waiting_for_owner`). The machine a session left keeps
 a note that it went home, so a stale message reaching it there is forwarded home by /ask instead of
 reopening a copy. `routes <id>` reconciles chat routes and return notes with the move record.
 
@@ -68,6 +69,7 @@ $M start <id>                                 # reopen an away session in the ba
 $M check <id>                                 # prove it loads there (one model call)
 $M back <id> [--stop] [--branch there|here | --keep-both] [--subagents wait|pause|stop] [--no-window] [--after-exit S | --after-idle S] [--leaving [--accept-down NAME]...]  # bring it home
 $M routes <id>                                # point its WhatsApp chats at where it runs now
+$M relocate <id> --cwd DIR [--from DIR] [--stop] [--no-start] [--subagents wait|pause|stop]  # another folder, same machine
 $M worktrees <id> [--bring]                   # where its worktree subagents can resume; --bring repairs a past move
 $M status                                     # every moved session and where it is
 ```
@@ -78,7 +80,7 @@ changed. A send that failed partway leaves the session `sending` in `status`: re
 command to finish it (a different host or folder is refused until then).
 
 Before anything is sent, `out` refuses a host where Claude is not signed in (`claude auth status`;
-the user runs `/login` there) and, for a session in bypass-permissions mode, a host whose owner has
+the user runs `/login` there) and, for a session in bypass-permissions mode, a host where the user has
 not accepted that mode once (`claude --dangerously-skip-permissions` there). Both are the user's to
 do; never accept on their behalf.
 
@@ -164,9 +166,47 @@ with the user:
   `worktrees <id> --bring` retrieves worktrees from its recorded host. It adds worktree folders
   to that repo, so ask first.
 
+- **Project memory travels.** Claude keeps a project's memory (MEMORY.md and its topic files) in
+  `~/.claude/projects/<folder key>/memory/`, per folder rather than per session. `out` merges it
+  into the destination folder's memory (also with `--cwd`, where the key changes), and `back` brings
+  it home the same way: nothing is removed, and a replaced file is kept in the trip's backups.
+  `memory_warning` says when auto memory is on here but switched off at the destination
+  (`autoMemoryEnabled: false` or `CLAUDE_CODE_DISABLE_AUTO_MEMORY`): the files arrive, but the session there will neither load nor
+  update them. Tell the user; that setting is theirs.
+- `live_commands` lists commands the session started that are still running as its children (a
+  run driver, a long build). They stop when the session is stopped for the move (`commands_stopped`
+  in the result names them); only ones started with setsid/nohup outlive it. Ask before moving.
+- `repos` gives each repo the move would take: branch, uncommitted and untracked counts, and its
+  worktrees with theirs. Uncommitted edits travel as a patch, applied only onto the same commit;
+  untracked files are copied. `workspace_tracked_bytes` / `workspace_untracked_bytes` split the size:
+  a workspace that is mostly untracked data copies slowly, so prefer a clone already on the host and
+  `--cwd`. `files_naming_this_home` lists tracked files that hard-code this machine's home folder,
+  which break where the user name differs.
+
 Put the decision for each session in one table for the user, then move them.
 
+## Another folder on this machine
+
+`relocate <id> --cwd DIR` moves the session, same id, to a folder on this machine, for example after
+its repo was moved or consolidated under one root. Make the folder (or move the repo there) first.
+- The transcript goes to the new folder's project with its cwd paths rewritten from the session's
+  launch folder (or `--from DIR`). Its own folder (subagent transcripts) goes with it, and the old
+  project's memory is merged into the new one; the old project keeps its own memory.
+- The job folder's paths are rewritten. Subagent worktrees that moved with the repo are pointed at
+  their new place.
+- The old transcript is kept whole in the ledger (`old_transcript_kept_at`), never deleted, so
+  `claude --resume <id>` finds exactly one.
+- A session open in a terminal is refused: `/exit` it first. A background one needs `--stop`, and is
+  restarted in the new folder with its model, name, permissions and scheduled jobs (`--no-start` leaves
+  it closed). `--subagents` works as for `out`.
+- WhatsApp routes, `/ask` and `claude attach` address it by id, so they keep working.
+- A session that is away is refused: bring it back first. Relocate moves Claude Code sessions only, not Codex threads.
+- To make a second copy in another folder instead, use fork-session with `--target-cwd`.
+
 ## Out
+
+When you are moving yourself, read "When you are the moved session" below before you go: after the
+move you run everything on the new machine.
 
 A session open on this machine is refused: ask the user to `/exit` it (or close its window) first,
 since a session left open here would carry on separately.
@@ -221,6 +261,14 @@ Run `check` after a move when the user will not be attaching soon.
 ## Back
 
 ### When you are the moved session
+
+After a move, run everything on the machine you now run on, including tools you used to run where
+you came from. Do not reach back over ssh to run them on the old machine: a command run there carries
+none of your identity. For example, a WhatsApp post made with `ssh <old machine> '... text.cjs send ...'`
+reaches the chat with no sender and goes out as "devdroid —" instead of under your name. The /text script is installed on every
+machine: `node ~/.devdroid/text/runtime/scripts/text.cjs send ...` here names you. Copy files you need
+here rather than sending them from there. If a tool truly exists only on the old machine, say so to
+the user instead of working around it.
 
 If `~/.devdroid/move-session/<your session id>/home.json` exists on the machine you run on, you were
 moved here. To go home when the user asks, run its `back` command (it ssh-es home and runs

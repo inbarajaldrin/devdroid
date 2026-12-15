@@ -161,9 +161,8 @@ cq provenance tools/scripts/lab.sh --host h1 --host h2
 ```
 
 The remote host's cq walks its own providers and returns JSON rows. If it lacks
-branch classification or shell command detail, cq falls back to fetching Claude
-JSONLs and classifying them locally. The fallback is Claude-only; an up-to-date
-remote cq is needed for its Codex/Cursor records. Fetching remote transcripts
+branch classification or shell command detail, cq fetches the matching
+transcripts from every provider on that host and classifies them locally. Fetching remote transcripts
 uses the existing remote cache; the provenance classifier itself uses no index.
 
 | Flag | Behavior |

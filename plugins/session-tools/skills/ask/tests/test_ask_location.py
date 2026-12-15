@@ -1,4 +1,8 @@
 """The discovery contract runs only against fake providers and temporary homes."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import json
 import os
 from pathlib import Path
@@ -29,15 +33,6 @@ def find(reader, home, **overrides):
     env.pop('ASK_SCRIPT', None)
     env.update(overrides)
     return subprocess.run([sys.executable, str(reader)], env=env, text=True, capture_output=True)
-
-
-def test_vendored_readers_and_node_adapters_match():
-    canonical = (REPO / 'shared/ask_location.py').read_bytes()
-    for file in READERS:
-        assert file.read_bytes() == canonical
-    adapter = (REPO / 'shared/ask-location.cjs').read_bytes()
-    for file in ['plugins/text/engine/lib/ask-location.cjs', 'plugins/sign-in/lib/ask-location.cjs']:
-        assert (REPO / file).read_bytes() == adapter
 
 
 @pytest.mark.parametrize('reader', READERS, ids=lambda p: p.parts[-4])

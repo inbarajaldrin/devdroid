@@ -13,6 +13,7 @@ In Codex:
 
 ```bash
 codex plugin marketplace add inbarajaldrin/devdroid
+codex plugin add devdroid@devdroid
 codex plugin add session-tools@devdroid
 ```
 

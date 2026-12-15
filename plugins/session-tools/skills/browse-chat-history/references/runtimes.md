@@ -39,26 +39,21 @@ Provenance (`cq provenance`) doesn't touch the FTS5 DB — it walks raw JSONLs d
 
 ## Cross-host (--host)
 
-Session-scoped commands (`turns`, `tools`, `thinking`, `files`, `context`, `user`, `raw`, `resume`, `info`), `search`, `grep` and `provenance` accept `--host <ssh-target>` to operate against a remote SSH host's `~/.claude/projects/`.
+Session-scoped commands (`turns`, `tools`, `thinking`, `files`, `context`, `user`, `raw`, `resume`, `info`), `search`, `grep` and `provenance` accept `--host <ssh-target>` for the remote host's transcripts from all registered providers.
 
-### Mechanics
-
-1. `ssh <host> find ~/.claude/projects -name '<uuid>*.jsonl' -print -quit` locates the file
-2. `ssh <host> cat <remote-path>` streams it into `~/.claude/.search-cache/remote/<host>/<encoded-project>/<uuid>.jsonl`
-3. The local parser path operates on the cached file — no code-path divergence
+Session inspection fetches the matching transcript into the local cache and uses its provider's parser and resume command. A partial ID must identify one session; use the full ID if it is ambiguous. No remote cq install is required for session inspection.
 
 `resume --host` auto-wraps the resume command in `ssh -t <host> '<cmd>'`. `provenance --host` repeats the walk per remote.
 
 ### Requirements
 
 - **Key-based SSH** — `BatchMode=yes` prevents password prompts from hanging the agent
-- **`python3` + `find` + `cat`** on the remote (all standard on Linux/macOS)
-- **No remote `cq` install required** — the remote is treated as a passive transcript store
+- **`python3` + `cat`** on the remote
 
 ### Scope notes
 
 - `--host` covers session-scoped commands, `search`, `grep` and `provenance`
-- `--host` for `search`, `grep` and `provenance` runs **cq on the remote** (ranked FTS, Claude + Codex), found only through the `session-tools` entry in that host's `~/.claude/plugins/installed_plugins.json` (its user-scope install, or a managed install when no user-scope entry exists). With no such entry, all three stop with an error naming the host: install devdroid there, which also gives it its own index
+- `--host` for `search`, `grep` and `provenance` runs **cq on the remote**, found through `session-tools` in the host's Claude or Codex plugin registry (`CODEX_HOME` or `~/.codex`). User installs take precedence over managed installs, then the most recently updated install wins across registries. Without an install, the error names the host; install session-tools there to give it its own index.
 - `list` and `recent` do not support `--host`
 
 ## NO_COLOR

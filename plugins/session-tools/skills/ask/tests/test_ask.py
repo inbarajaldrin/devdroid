@@ -1,3 +1,7 @@
+if __package__:
+    from . import environment
+else:
+    import environment
 import importlib.util
 import json
 import os
@@ -16,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def module(name, file):
     spec = importlib.util.spec_from_file_location(name, file)
     result = importlib.util.module_from_spec(spec)
+    sys.modules[name] = result
     spec.loader.exec_module(result)
     return result
 
@@ -327,14 +332,14 @@ class AskTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as home:
             job = Path(home) / ".claude/jobs" / sid[:8]
             (job / "tmp").mkdir(parents=True)
-            (job / "state.json").write_text(json.dumps({"name": "paper1 main", "respawnFlags": ["--model", "opus"]}))
+            (job / "state.json").write_text(json.dumps({"name": "sample main", "respawnFlags": ["--model", "opus"]}))
             run, _ = self._reopen(sid, row, launched, home)
             self.assertFalse((job / "state.json").exists())   # any flag with a saved state starts a copy
             self.assertTrue((job / "tmp").is_dir())           # the job's files stay
             kept = list((Path(home) / ".devdroid/ask/job-states" / sid).glob("state-*.json"))
             self.assertEqual(len(kept), 1)                    # kept, never deleted
         self.assertEqual(run.call_args.args[0], ["claude", "--bg", "--resume", sid, "--permission-mode", "default",
-                                                 "--model", "claude-opus-5-5", "--name", "paper1 main"])
+                                                 "--model", "claude-opus-5-5", "--name", "sample main"])
 
     def test_a_copy_is_stopped_and_never_receives_the_message(self):
         sid, row, _ = self._closed_session()

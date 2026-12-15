@@ -1,5 +1,9 @@
 """Recovery tests never connect to a daemon or execute Codex."""
 
+if __package__:
+    from . import environment
+else:
+    import environment
 import io
 import json
 import subprocess

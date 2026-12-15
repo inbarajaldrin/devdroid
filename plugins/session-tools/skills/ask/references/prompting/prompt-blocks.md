@@ -1,7 +1,7 @@
-<!-- Source: openai/codex-plugin-cc (Apache-2.0), copied unchanged. -->
+<!-- Adapted from openai/codex-plugin-cc (Apache-2.0). -->
 # Prompt Blocks
 
-Use these blocks selectively when composing Codex or GPT-5.4 prompts.
+Use these blocks selectively when composing briefs for either worker.
 Wrap each block in the XML tag shown in its heading.
 
 ## Core Wrapper
@@ -45,7 +45,7 @@ Do not include long scene-setting or repeated recap.
 
 ### `default_follow_through_policy`
 
-Use when Codex should act without asking routine questions.
+Use when the worker should act without asking routine questions.
 
 ```xml
 <default_follow_through_policy>
@@ -81,7 +81,7 @@ If a check fails, revise the answer instead of reporting the first draft.
 
 ### `missing_context_gating`
 
-Use when Codex might otherwise guess.
+Use when the worker might otherwise guess.
 
 ```xml
 <missing_context_gating>

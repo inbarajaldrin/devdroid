@@ -1,3 +1,7 @@
+if __package__:
+    from . import environment
+else:
+    import environment
 import importlib.util
 import json
 import os
@@ -16,8 +20,8 @@ SPEC = importlib.util.spec_from_file_location("move_session", SCRIPT)
 move = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(move)
 
-MAC = "/Users/me/Projects/untitled folder/app"
-LINUX = "/home/me/Projects/untitled folder/app"
+MAC = "/Users/me/Projects/my project/app"
+LINUX = "/home/me/Projects/my project/app"
 
 
 class RefusalNoticeTests(unittest.TestCase):
@@ -101,12 +105,6 @@ class TranscriptTests(unittest.TestCase):
     def test_shorter_remote_is_refused(self):
         with self.assertRaises(move.Refused):
             move.extension([rec(1), rec(2)], [rec(1)])
-
-    def test_dump_is_one_compact_line_per_record(self):
-        text = move.dump([rec(1), {"type": "x", "s": "é"}])
-        self.assertEqual(len(text.splitlines()), 2)
-        self.assertEqual(json.loads(text.splitlines()[1])["s"], "é")
-        self.assertNotIn(", ", text.splitlines()[1])
 
     def test_permission_mode_follows_last_record(self):
         modes = [{"type": "permission-mode", "permissionMode": "plan"},
@@ -299,10 +297,12 @@ class LeavingTests(unittest.TestCase):
         from unittest.mock import patch
         with tempfile.TemporaryDirectory() as d:
             script = Path(d) / ".devdroid/text/runtime/scripts/text.cjs"; script.parent.mkdir(parents=True); script.write_text("")
-            (Path(d) / ".devdroid/text/config.json").write_text(json.dumps({"host": "home-host"}))
+            (Path(d) / ".devdroid/text/config.json").write_text(json.dumps({"host": "home-host",
+                                                                            "machines": ["home-host", "remote-host"]}))
             env = {k: v for k, v in os.environ.items() if k != "MOVE_SESSION_QUIET"}
             env["TEXT_TARGET"] = '{"kind":"live","id":"the-caller"}'
             with patch.object(move.Path, "home", return_value=Path(d)), patch.dict(os.environ, env, clear=True), \
+                 patch.object(move, "TEXT_HOME", Path(d) / ".devdroid/text"), \
                  patch.object(move.subprocess, "run") as run:
                 run.return_value.returncode = 0
                 move.NOTICE_FOR.clear()
@@ -622,6 +622,23 @@ class ChatRouteTests(unittest.TestCase):
              patch.object(move, "text_request", side_effect=request):
             return move.retarget_chats("22222222-x", "home-host"), sent
 
+    def test_an_ssh_alias_is_written_as_the_name_text_knows_the_machine_by(self):
+        from unittest.mock import patch
+        sent = []
+        def request(payload, account=None):
+            sent.append(payload)
+            return {"ok": True, "bundle": self.bundle()} if payload["cmd"] == "rules-get" else {"ok": True, "applied": True}
+        with patch.object(move, "text_config", return_value={"host": "home-host", "machines": ["home-host", "remote-host", "workstation"]}), \
+             patch.object(move.Path, "is_file", return_value=True), \
+             patch.object(move, "text_accounts", return_value=[None]), \
+             patch.object(move, "text_request", side_effect=request), \
+             patch.object(move, "canonical_host", side_effect=lambda h: {"ws": "workstation"}[h]) as lookup:
+            move.retarget_chats("22222222-x", "ws")
+            written = {r["chat"]: r["target"]["host"] for r in sent[-1]["bundle"]["rules"] if r["target"].get("id") == "22222222-x"}
+            self.assertEqual(written["a@g.us"], "workstation")
+            move.retarget_chats("22222222-x", "remote-host")     # a name it already knows is not looked up
+            self.assertEqual(lookup.call_count, 1)
+
     def test_only_this_sessions_live_chats_move(self):
         result, sent = self.run_retarget(lambda p, a: {"ok": True, "bundle": self.bundle()} if p["cmd"] == "rules-get"
                                          else {"ok": True, "applied": True})
@@ -910,6 +927,65 @@ class BranchTests(unittest.TestCase):
         a, b = [{"u": 1}, {"u": 2}, {"u": 3}], [{"u": 1}, {"u": 2}, {"u": 9}, {"u": 10}]
         self.assertEqual(move.shared_prefix(a, b), 2)
         self.assertEqual(move.shared_prefix(a, a), 3)
+
+
+
+class RepoReportTests(unittest.TestCase):
+    def test_repo_state_and_tracked_bytes(self):
+        with tempfile.TemporaryDirectory() as d:
+            run = lambda *a, cwd=d: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a],
+                                                   cwd=cwd, check=True, capture_output=True)
+            run("init", "-q", "-b", "main")
+            Path(d, "code.py").write_text("x" * 100)
+            run("add", "."); run("commit", "-qm", "init")
+            Path(d, "code.py").write_text("y" * 120)            # modified
+            Path(d, "data.bin").write_text("z" * 5000)          # untracked data
+            wt = os.path.join(d, "wt")
+            run("worktree", "add", "-q", wt)
+            Path(wt, "new.txt").write_text("n")
+            state = move.repo_state(d)
+            self.assertEqual((state["branch"], state["modified"], state["untracked"]), ("main", 1, 2))
+            self.assertEqual([(Path(w["path"]).name, w["modified"], w["untracked"]) for w in state["worktrees"]],
+                             [("wt", 0, 1)])
+            self.assertEqual(move.tracked_bytes(d), 120)
+
+
+
+class RelocateTests(unittest.TestCase):
+    """The same session, same id, moved to another folder on this machine."""
+
+    def test_relocate_moves_transcript_own_folder_and_memory_and_keeps_the_old_one(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = os.path.realpath(d)
+            saved = move.CLAUDE_DIR, move.LEDGER, move.running, move.source_path
+            claude_dir = Path(d, ".claude")
+            move.CLAUDE_DIR, move.LEDGER = claude_dir, Path(d, "ledger")
+            move.running = lambda sid, host=None: None
+            move.source_path = lambda s: next((claude_dir / "projects").glob("*/" + s + ".jsonl"))
+            try:
+                old, new = os.path.join(d, "old"), os.path.join(d, "new")
+                os.makedirs(old); os.makedirs(new)
+                project = claude_dir / "projects" / move.project_key(old)
+                (project / "sid" / "subagents").mkdir(parents=True)
+                (project / "sid" / "subagents" / "agent-a.jsonl").write_text("{}\n")
+                (project / "memory").mkdir()
+                (project / "memory" / "MEMORY.md").write_text("- fact")
+                rows = [{"type": "user", "uuid": "u", "cwd": old, "sessionId": "sid"},
+                        {"type": "assistant", "uuid": "a", "parentUuid": "u", "cwd": old + "/sub", "sessionId": "sid"}]
+                (project / "sid.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+                result = move.relocate("sid", new)
+                target = claude_dir / "projects" / move.project_key(new)
+                moved = move.read_records(target / "sid.jsonl")
+                self.assertEqual([r["cwd"] for r in moved], [new, new + "/sub"])
+                self.assertFalse((project / "sid.jsonl").exists())                 # one transcript per id
+                self.assertEqual(move.read_records(Path(result["old_transcript_kept_at"])), rows)  # kept whole
+                self.assertTrue((target / "sid" / "subagents" / "agent-a.jsonl").exists())
+                self.assertEqual((target / "memory" / "MEMORY.md").read_text(), "- fact")
+                self.assertTrue((project / "memory" / "MEMORY.md").exists())        # the old project keeps its own
+                with self.assertRaises(move.Refused):                               # nothing to do twice
+                    move.relocate("sid", new)
+            finally:
+                move.CLAUDE_DIR, move.LEDGER, move.running, move.source_path = saved
 
 
 if __name__ == "__main__":

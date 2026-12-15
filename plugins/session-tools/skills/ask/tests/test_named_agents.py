@@ -1,4 +1,8 @@
 """Persistent agents use the public /ask entrance, with fake CLIs and app-server only."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import io
 import json
 import subprocess

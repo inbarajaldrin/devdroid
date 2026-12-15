@@ -24,7 +24,6 @@ Usage:
 
 from __future__ import annotations
 import argparse
-import base64
 import json
 import os
 import re
@@ -60,14 +59,35 @@ def _dim(s):
 
 _REMOTE_CACHE = Path.home() / ".claude" / ".search-cache" / "remote"
 
+# Only paths and IDs cross SSH; transcript formats are detected after fetching.
+# Roots come from the same provider registry as local discovery. Match IDs in
+# filenames (including Codex's rollout prefix) or a transcript.jsonl parent.
+_REMOTE_LOCATE = """
+import json, sys
+from pathlib import Path
+sid, roots = json.loads(sys.argv[1])
+matches = []
+for root in roots:
+    for path in (Path.home() / root).rglob('*.jsonl'):
+        identity = path.parent.name if path.stem == 'transcript' else path.stem
+        if sid in identity:
+            matches.append((identity, str(path)))
+exact = [p for identity, p in matches if identity == sid]
+prefix = [p for identity, p in matches if identity.startswith(sid)]
+paths = exact or prefix or [p for _, p in matches]
+if len(paths) > 1:
+    sys.exit('Multiple sessions match ' + repr(sid) + '; use a full session ID')
+if paths:
+    print(paths[0])
+"""
+
 
 def _remote_locate_session(host: str, session_id: str) -> str | None:
     """SSH to host and locate a JSONL by partial session-id match. Returns the
     remote absolute path, or None if not found / SSH failed."""
-    remote_cmd = (
-        "find ~/.claude/projects -maxdepth 3 -type f -name "
-        f"{shlex.quote(session_id + '*.jsonl')} -print -quit"
-    )
+    roots = [str(p.sessions_root.relative_to(Path.home())) for p in PROVIDERS]
+    remote_cmd = ("python3 -c " + shlex.quote(_REMOTE_LOCATE) + " "
+                  + shlex.quote(json.dumps([session_id, roots])))
     try:
         proc = subprocess.run(
             ["ssh", "-o", "ConnectTimeout=8", "-o", "BatchMode=yes", host, remote_cmd],
@@ -88,30 +108,27 @@ def _remote_locate_session(host: str, session_id: str) -> str | None:
 
 
 def _fetch_remote_session(host: str, session_id: str) -> dict | None:
-    """Pull a remote session JSONL into the local cache.
-
-    Returns a session dict in the same shape `find_session` produces, so every
-    command that accepts a session by id can be reused unmodified.
-
-    Cache path: ~/.claude/.search-cache/remote/<host>/<project>/<uuid>.jsonl
-    The remote path encoding is preserved so multiple sessions from the same
-    host don't collide.
-    """
+    """Locate and cache a remote session in the same shape as find_session."""
     remote_path = _remote_locate_session(host, session_id)
     if not remote_path:
         print(
-            f"No session matching '{session_id}' under {host}:~/.claude/projects",
+            f"No session matching '{session_id}' in {host}'s provider transcript roots",
             file=sys.stderr,
         )
         return None
+    return _cache_remote_session(host, remote_path)
+
+
+def _cache_remote_session(host: str, remote_path: str) -> dict | None:
+    """Mirror the remote path beneath the host so provider filenames cannot collide."""
     parts = remote_path.split("/")
     try:
         project = parts[parts.index("projects") + 1]
     except (ValueError, IndexError):
         project = "remote"
     fname = Path(remote_path).name
-    uuid = fname[:-len(".jsonl")] if fname.endswith(".jsonl") else fname
-    cache_dir = _REMOTE_CACHE / host / project
+    uuid = Path(remote_path).parent.name if fname == "transcript.jsonl" else Path(remote_path).stem
+    cache_dir = _REMOTE_CACHE / host / Path(remote_path).parent.relative_to("/")
     cache_dir.mkdir(parents=True, exist_ok=True)
     local_path = cache_dir / fname
     # Stream via ssh cat to avoid an scp dependency.
@@ -129,11 +146,12 @@ def _fetch_remote_session(host: str, session_id: str) -> dict | None:
         except FileNotFoundError:
             pass
         return None
+    session = _resolve_jsonl_path(str(local_path))
     return {
+        **session,
         "session_id": uuid,
         "project": project,
         "path": local_path,
-        "group": f"{host}:claude",
         "remote_host": host,
         "remote_path": remote_path,
     }
@@ -1833,114 +1851,8 @@ def _try_build_index(conn, force=False, project_filter=None, quiet=False):
 
 
 def cmd_search_remote(args):
-    """Run the host's installed cq against its own index, preserving the search flags.
-
-    Resolve session-tools through the host's Claude Code install record and refuse
-    when that record or its cq script is missing. Use `cq turns --host <host>
-    <session>` to inspect a matching session.
-    """
-    # Run the remote installation's ranked search with the caller's flags.
-    # A missing install record or cq script is an error.
-    # A host is searched only through its own cq and index; without an install record it is an error.
-    rc = _run_remote_cq(args.host, args._argv)
-    if rc is not None:
-        sys.exit(rc)
-    if not args.query:
-        sys.exit("error: --host search requires a positional query "
-                 "(--concept / --phrase modes not supported remotely)")
-    # Tokenize like the local FTS path: a multi-word query is an AND across tokens
-    # (each token must appear SOMEWHERE in the file), not a literal contiguous-string
-    # grep. The old `grep -rl '<whole query>'` matched the query verbatim on one line,
-    # so any multi-word query (e.g. "urdf usd parity") silently returned 0 even when
-    # every token existed — the #1 remote-search failure. Tokens are matched
-    # case-insensitively; the recursive walk still includes subagents/ transcripts.
-    if getattr(args, "phrase", False):
-        tokens = [args.query.strip()]  # --phrase: keep the literal string
-    else:
-        tokens = [t for t in re.split(r"[\s\-]+", args.query.strip()) if t]
-    # roots by provider — DEFAULT claude-only (mirrors the local default); the user's
-    # interaction is always with Claude, codex/cursor are subagent-like. --provider all
-    # widens to every runtime.
-    prov = getattr(args, "provider", "claude") or "claude"
-    _roots = {"claude": ["~/.claude/projects"], "codex": ["~/.codex/sessions"],
-              "cursor": ["~/.cursor"],
-              "all": ["~/.claude/projects", "~/.codex/sessions", "~/.cursor"]}
-    roots = _roots.get(prov, ["~/.claude/projects"])
-    roots_sh = " ".join(roots)
-    # 1) fast AND-filter with grep (C speed) → NUL-separated candidate file list.
-    if len(tokens) <= 1:
-        grep_chain = f"grep -rliZ --include='*.jsonl' {shlex.quote(tokens[0])} {roots_sh} 2>/dev/null"
-    else:
-        gparts = [f"grep -rliZ --include='*.jsonl' {shlex.quote(tokens[0])} {roots_sh} 2>/dev/null"]
-        for t in tokens[1:]:
-            gparts.append(f"xargs -0 grep -liZ {shlex.quote(t)} 2>/dev/null")
-        grep_chain = " | ".join(gparts)
-    # 2) snippet extractor: reads the NUL file list on stdin, pulls a cleaned window
-    #    around a token hit, ranks by mtime (recency). This is what makes remote search
-    #    USABLE for discovery — the old version returned bare file paths, so you could
-    #    never see WHAT matched without a manual drill-down per file.
-    extractor = (
-        "import os,sys,re,json\n"
-        "toks=[t.lower() for t in sys.argv[1:-1]]; lim=int(sys.argv[-1])\n"
-        "res=[]\n"
-        # cap candidate files HERE (in python) rather than `head -z` in the shell —
-        # `head -z` is GNU-only and silently breaks on macOS/BSD remotes (returns empty).
-        "for fp in sys.stdin.read().split(chr(0))[:200]:\n"
-        " fp=fp.strip()\n"
-        " if not fp: continue\n"
-        " try: d=open(fp,errors='ignore').read()\n"
-        " except: continue\n"
-        " low=d.lower(); offs=[low.find(t) for t in toks if low.find(t)>=0]\n"
-        " i=min(offs) if offs else 0\n"
-        " seg=d[max(0,i-110):i+200]\n"
-        " seg=re.sub(r'\\\\[a-z]',' ',seg); seg=re.sub(r'[\"{}\\[\\]\\\\]',' ',seg); seg=re.sub(r'\\s+',' ',seg).strip()\n"
-        " try: mt=os.path.getmtime(fp)\n"
-        " except: mt=0\n"
-        " sid=os.path.basename(fp)[:-6]; m=re.search(r'/(projects|sessions)/([^/]+)/',fp); proj=(m.group(2) if m else '')\n"
-        " res.append((mt,sid,proj,fp,seg[:260]))\n"
-        "res.sort(reverse=True)\n"
-        "for mt,sid,proj,fp,seg in res[:lim]:\n"
-        " print(json.dumps({'mt':mt,'sid':sid,'proj':proj,'path':fp,'snip':seg}))\n"
-    )
-    b64 = base64.b64encode(extractor.encode()).decode()
-    tok_args = " ".join(shlex.quote(t) for t in tokens)
-    remote = (f"{grep_chain} | "
-              f"python3 -c \"$(printf %s {shlex.quote(b64)} | base64 -d)\" {tok_args} {args.limit}")
-    cmd = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", args.host, "bash -lc " + shlex.quote(remote)]
-    try:
-        out = subprocess.check_output(cmd, text=True, timeout=60)
-    except subprocess.CalledProcessError as e:
-        if e.returncode == 1:
-            out = ""  # grep returns 1 on no-match — not an error
-        else:
-            sys.exit(f"error: remote search failed (exit {e.returncode}): {e}")
-    except subprocess.TimeoutExpired:
-        sys.exit("error: remote search timed out (>60s)")
-    rows = []
-    for line in out.strip().split("\n"):
-        if not line.strip():
-            continue
-        try:
-            rows.append(json.loads(line))
-        except Exception:
-            continue
-    if not rows:
-        if args.json:
-            print(format_json([]))
-        else:
-            print(f"(no matches on {args.host} for '{args.query}')")
-        return
-    if args.json:
-        print(format_json([{"host": args.host, "session_id": r["sid"], "project": r["proj"],
-                            "path": r["path"], "snippet": r["snip"]} for r in rows]))
-        return
-    print(f"Remote search on {args.host}: {len(rows)} match(es) for '{args.query}' (recency-ranked, with snippets)\n")
-    for r in rows:
-        print(f"  session={r['sid']}")
-        print(f"    project={r['proj']}")
-        print(f"    snippet: …{r['snip']}…")
-        print(f"    drill: python3 {sys.argv[0]} turns --host {args.host} {r['sid'][:8]}")
-        print()
+    """Run the host's installed cq against its own index with the caller's flags."""
+    sys.exit(_run_remote_cq(args.host, args._argv))
 
 
 def _self_session_ids():
@@ -1983,8 +1895,7 @@ def _hidden_match_counts(conn, run, shown_ids, provider, include_subagents, in_s
 
 
 def cmd_search(args):
-    """FTS5 full-text search. Defaults to Claude-only (--provider claude); the user's
-    interaction is always with Claude and codex/cursor are subagent-like."""
+    """FTS5 full-text search across providers unless explicitly filtered."""
     if getattr(args, "user_only", False):
         args.role = ["user"]  # prioritize human-typed prompts
         # Claude stores tool results under role=user; keep only chat text so --user
@@ -2219,24 +2130,28 @@ def cmd_search(args):
 
 
 REMOTE_PATH = "skills/browse-chat-history/scripts/cq.py"
-INSTALL_RECORD = "~/.claude/plugins/installed_plugins.json"
+INSTALL_RECORDS = ("~/.claude/plugins/installed_plugins.json",
+                   "${CODEX_HOME}/plugins/installed_plugins.json")
 NO_RECORD, NO_CQ = 86, 87
 
 
 def _session_tools_install(record):
-    """The installPath of the session-tools plugin that Claude Code loads
-    outside any project, from a parsed installed_plugins.json: a user-scope
-    install first, then a managed one; between marketplaces, the most recently
-    updated. Project and local installs belong to one folder, so they do not
-    count. None when there is no such install."""
+    """Choose a user or managed install across the supplied registry entries.
+
+    User scope wins, then the most recently updated install. Entries without a
+    scope are user installs; project and local entries belong to one folder.
+    """
     best = None
-    for plugin_id, entries in (record.get("plugins") or {}).items():
-        if plugin_id.rpartition("@")[0] != "session-tools" or not isinstance(entries, list):
+    plugins = record.get("plugins") or {}
+    if not isinstance(plugins, dict):
+        return None
+    for plugin_id, entries in plugins.items():
+        if plugin_id.split("@")[0] != "session-tools":
             continue
-        for e in entries:
+        for e in entries if isinstance(entries, list) else [entries]:
             if not isinstance(e, dict) or not e.get("installPath"):
                 continue
-            rank = {"user": 2, "managed": 1}.get(e.get("scope"))
+            rank = {"user": 2, "managed": 1}.get(e.get("scope", "user"))
             if rank is None:
                 continue
             key = (rank, e.get("lastUpdated") or "")
@@ -2245,15 +2160,23 @@ def _session_tools_install(record):
     return best and best[1]
 
 
-# Runs on the other machine as `python3 -c`: finds cq through Claude Code's
-# install record, then replaces itself with it. The function above is sent
-# along so both machines choose the install the same way.
+# Runs on the other machine as `python3 -c`. Registry selection is independent
+# of which harness invokes cq; unrecorded cache copies are not installations.
 _REMOTE_LAUNCH = """
 import json, os, sys
-try:
-    record = json.load(open(os.path.expanduser(%r)))
-except (OSError, ValueError):
-    sys.exit(%d)
+os.environ.setdefault('CODEX_HOME', os.path.expanduser('~/.codex'))
+record = {'plugins': {}}
+for registry in %r:
+    try:
+        with open(os.path.expandvars(os.path.expanduser(registry))) as stream:
+            value = json.load(stream)
+        plugins = value.get('plugins', {}) if isinstance(value, dict) else {}
+        if not isinstance(plugins, dict):
+            continue
+        for name, entries in plugins.items():
+            record['plugins'].setdefault(name, []).extend(entries if isinstance(entries, list) else [entries])
+    except (OSError, ValueError):
+        continue
 %s
 path = _session_tools_install(record)
 if not path:
@@ -2268,14 +2191,14 @@ os.execvp("python3", ["python3", cq] + sys.argv[1:])
 
 def _remote_launch_script():
     import inspect
-    return _REMOTE_LAUNCH % (INSTALL_RECORD, NO_RECORD, inspect.getsource(_session_tools_install),
+    return _REMOTE_LAUNCH % (INSTALL_RECORDS, inspect.getsource(_session_tools_install),
                              NO_RECORD, REMOTE_PATH, NO_CQ)
 
 
 def _run_remote_cq(host, argv, timeout=240, fallback_ok=False, capture=False):
     """Run cq itself on `host` (its own index, its own non-blocking refresh)
-    and stream the output. cq is found only through the session-tools entry
-    in the host's Claude Code install record. Returns the exit code, or None
+    and stream the output. cq is found through the session-tools entry in
+    either harness's install record. Returns the exit code, or None
     when the host has no such install and `fallback_ok` lets the caller fall
     back. With capture=True returns (exit code, stdout) instead of printing."""
     remote = ("exec python3 -c " + shlex.quote(_remote_launch_script()) + " "
@@ -2286,7 +2209,7 @@ def _run_remote_cq(host, argv, timeout=240, fallback_ok=False, capture=False):
     except subprocess.TimeoutExpired:
         sys.exit(f"error: cq on {host} timed out (>{timeout}s)")
     if r.returncode in (NO_RECORD, NO_CQ):
-        why = (f"no session-tools plugin in {host}'s {INSTALL_RECORD}" if r.returncode == NO_RECORD else
+        why = (f"no session-tools plugin in {host}'s Claude or Codex installed_plugins.json" if r.returncode == NO_RECORD else
                f"{host}'s session-tools install has no cq at {r.stderr.strip()[-300:]}")
         if fallback_ok:
             print(f"# {why}; searching {host} without cq", file=sys.stderr)
@@ -3757,17 +3680,15 @@ def _file_contains(job):
 
 
 def _provenance_remote_candidates(host, path_query):
-    """grep -rl on a remote host's ~/.claude/projects, fetch hits to cache.
-
-    Returns list of (local_cached_path, host, "claude"). Cursor + Codex remote
-    walks aren't supported in v1 — colleagues tend to keep those CLIs Mac-side.
-    """
+    """Fetch candidates from every provider when remote cq cannot classify them."""
     out = []
+    roots = ' '.join('"$HOME"/' + shlex.quote(str(p.sessions_root.relative_to(Path.home())))
+                     for p in PROVIDERS)
+    needle = os.path.basename(path_query.rstrip('/')) or path_query
     try:
         proc = subprocess.run(
             ["ssh", "-o", "ConnectTimeout=10", "-o", "BatchMode=yes", host,
-             f"grep -rl --include='*.jsonl' {shlex.quote(path_query)} "
-             f"~/.claude/projects/ 2>/dev/null"],
+             f"grep -rl --include='*.jsonl' -- {shlex.quote(needle)} {roots}"],
             capture_output=True, text=True, timeout=120,
         )
     except (subprocess.TimeoutExpired, FileNotFoundError):
@@ -3776,19 +3697,12 @@ def _provenance_remote_candidates(host, path_query):
     remote_paths = [p for p in proc.stdout.strip().splitlines() if p]
     if not remote_paths:
         return out
-    cache_dir = _REMOTE_CACHE / host / "provenance"
-    cache_dir.mkdir(parents=True, exist_ok=True)
     for rpath in remote_paths:
-        local = cache_dir / Path(rpath).name
         try:
-            with local.open("wb") as fh:
-                subprocess.run(
-                    ["ssh", "-o", "ConnectTimeout=10", "-o", "BatchMode=yes",
-                     host, "cat", shlex.quote(rpath)],
-                    stdout=fh, stderr=subprocess.DEVNULL, timeout=120,
-                )
-            if local.stat().st_size > 0:
-                out.append((str(local), host, "claude"))
+            session = _cache_remote_session(host, rpath)
+            if session is not None:
+                provider = _provider_for(session)
+                out.append((str(session['path']), host, provider.name if provider else '?'))
         except (OSError, subprocess.TimeoutExpired):
             continue
     return out
@@ -3797,8 +3711,8 @@ def _provenance_remote_candidates(host, path_query):
 def cmd_provenance(args):
     """Trace authorship of a filesystem path across sessions.
 
-    Walks every JSONL across configured runtimes (Claude/Codex/Cursor on
-    local, optionally Claude on --host targets), parses tool_use entries,
+    Walks every JSONL across configured runtimes locally and on --host targets,
+    parses tool_use entries,
     and reports which sessions authored (Edit/Write/MultiEdit), inspected
     (Read), or mentioned the path. Each row includes the first user message
     of that session as inline intent — so the answer to "why was X added"
@@ -3810,8 +3724,8 @@ def cmd_provenance(args):
     candidates = _provenance_local_candidates(path_query)
     remote_records = []
     for h in hosts:
-        # Prefer the remote's own cq (walks its Claude AND Codex transcripts
-        # in place); fall back to fetching its Claude JSONLs here.
+        # Prefer the remote's own cq; fetch candidate transcripts when its
+        # output cannot establish branch classification or command details.
         got = _run_remote_cq(h, ["provenance", path_query, "--json"], capture=True)
         if got is not None and got[0] == 0:
             try:
@@ -4533,10 +4447,8 @@ def main():
                    help="Search query (optional when using --concept ≥ 2 times)")
     p.add_argument("--project", help="Filter by project path substring")
     p.add_argument("--session", help="Filter to a single session (partial ID prefix OK)")
-    p.add_argument("--provider", choices=["all", "claude", "codex", "cursor"], default="claude",
-                   help="Filter by provider. DEFAULT: claude (Claude Code) — your interaction is "
-                        "always with Claude; codex/cursor are subagent-like and excluded unless asked. "
-                        "Pass --provider codex|cursor for one of those, or --provider all for everything.")
+    p.add_argument("--provider", choices=["all", "claude", "codex", "cursor"], default="all",
+                   help="Filter by provider (default: all).")
     p.add_argument("--user", action="store_true", dest="user_only",
                    help="Limit to human-typed USER prompts (role=user, chat text only: tool results excluded). Use to hunt what "
                         "the USER asked/parked rather than assistant or tool output.")
@@ -4565,10 +4477,8 @@ def main():
     p.add_argument("--deep-only", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--all", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--reindex", action="store_true", help="Force re-index before searching")
-    p.add_argument("--host", help="SSH target. When given, runs `grep -rl` over the "
-                                   "remote ~/.claude/projects/ instead of the local FTS5 "
-                                   "index. Coarser than local search (no ranking, no tier), "
-                                   "but works without a remote cq install. Drill in with "
+    p.add_argument("--host", help="SSH target. Runs cq against the remote index "
+                                   "(requires session-tools installed there). Drill in with "
                                    "`cq turns --host <host> <session-id-prefix>`.")
 
     # grep — literal scan of the raw transcript files
@@ -4617,9 +4527,9 @@ def main():
                    help="Include spawned-agent transcript files. Default: exclude.")
 
     # Shared --host helper: every session-scoped subcommand accepts the same flag.
-    _HOST_HELP = ("SSH target (e.g. workstation). Fetches the session JSONL from "
-                  "the remote host's ~/.claude/projects into a local cache, then "
-                  "operates on it.")
+    _HOST_HELP = ("SSH target (e.g. workstation). Fetches the session transcript "
+                  "from the remote host's provider transcript roots (Claude, "
+                  "Codex, Cursor) into a local cache, then operates on it.")
     _JSONL_HELP = ("Inspect an arbitrary JSONL transcript by path. Bypasses "
                    "session-id resolution and --host. Use this to read sessions "
                    "received via Slack/Syncthing/email without first importing "
@@ -4765,9 +4675,11 @@ def main():
                                 "any string the tool inputs would carry "
                                 "(file_path, path, notebook_path).")
     p.add_argument("--host", action="append",
-                   help="Additional SSH target to walk (repeatable). Walks the "
-                        "remote ~/.claude/projects/ via grep+fetch. v1 covers "
-                        "Claude Code remotely; Codex/Cursor only walked locally.")
+                   help="Additional SSH target to walk (repeatable). Runs cq on "
+                        "that host (session-tools must be installed there); when "
+                        "its rows lack branch or command detail, fetches the "
+                        "matching transcripts from every provider and classifies "
+                        "them here.")
     p.add_argument("--show-mentions", action="store_true",
                    help="Include sessions that mention the path in other tool "
                         "inputs (e.g., Glob patterns). Default: hide.")

@@ -57,10 +57,10 @@ cq search "<query>" --include-subagents   # add spawned-agent transcript rows (k
 ### Provider filter
 
 ```bash
-cq search "<query>" --provider claude   # Claude Code only (default)
+cq search "<query>" --provider claude   # Claude Code only
 cq search "<query>" --provider codex    # Codex CLI only
 cq search "<query>" --provider cursor   # Cursor only
-cq search "<query>" --provider all      # every provider
+cq search "<query>" --provider all      # every provider (default)
 ```
 
 ### Single-session search
@@ -93,7 +93,7 @@ Strict adjacent-token match. No fallback cascade — empty results stay empty.
 cq search "<query>" --host user@workstation
 ```
 
-Runs `cq search` **on the host** over SSH (its own index — ranked hits, every flag works, Claude + Codex). Only if the host has no cq install does it fall back to a remote grep AND-chain over `~/.claude/projects/` (coarser: no ranking, no tier). Drill in with `cq context --host <host> <session-id> @N`.
+Runs `cq search` **on the host** over SSH using its own index and all registered providers. Requires session-tools in the host's Claude or Codex plugin registry. Drill in with `cq context --host <host> <session-id> @N`.
 
 ### Literal search (`cq grep`)
 
@@ -125,7 +125,7 @@ cq recent [N]                        # last N active sessions (default 10)
 ## Single-session inspection
 
 All session-scoped commands accept:
-- `--host <ssh-target>` — fetch from remote host's `~/.claude/projects/` into cache, then operate locally
+- `--host <ssh-target>` — fetch from the remote host's provider transcript roots into cache, then operate locally
 - `--jsonl <path>` — inspect an arbitrary JSONL file by path (bypasses session-id resolution and `--host`)
 
 ### `info` — compact metadata

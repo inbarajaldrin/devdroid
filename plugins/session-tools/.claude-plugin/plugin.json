@@ -7,5 +7,9 @@
   },
   "license": "Apache-2.0",
   "homepage": "https://github.com/inbarajaldrin/devdroid",
-  "repository": "https://github.com/inbarajaldrin/devdroid"
+  "repository": "https://github.com/inbarajaldrin/devdroid",
+  "version": "0.2.0",
+  "dependencies": [
+    "devdroid"
+  ]
 }

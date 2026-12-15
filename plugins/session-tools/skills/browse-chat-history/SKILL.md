@@ -36,7 +36,7 @@ cq list | cq recent [N]
 ```
 
 Search defaults & gotchas:
-- **Scope: Claude main sessions, every folder, this machine.** Codex/Cursor (`--provider all`) and subagent transcripts (`--include-subagents`) are excluded, but every search prints a `Not shown: N in other providers / N in subagent transcripts` footer when matches were hidden — follow it rather than concluding "not found". `--user` limits to human-typed prompts (including messages typed while the agent was busy); tool output is excluded.
+- **Scope: main sessions from all providers, every folder, this machine.** Use `--provider` to narrow it and `--include-subagents` to include spawned-agent transcripts. A `Not shown` footer reports matches hidden by these filters. `--user` limits to human-typed prompts (including messages typed while the agent was busy); tool output is excluded.
 - **Match the scope to what the user said.** "in this project", "here", "earlier in this repo" → add `--project <this folder's name>` (search) or `--project <cwd substring>` (grep). A named folder or project → `--project <that name>`. "on the workstation", "on the other machine" → `--host <ssh-target>`. Otherwise leave scope open: search every folder.
 - **Your own session is hidden** (and its subagents, and cq's own commands/output) — otherwise half the top hits are the query echoing back. `--include-self` restores them.
 - **`--limit` counts sessions** (default 15), one best hit each.
@@ -108,7 +108,7 @@ A file an agent wrote (a draft, a patch, a script) can usually be rebuilt from t
 
 ## Cross-machine + ad-hoc transcripts
 
-- `--host <ssh-target>` on `search`, `grep`, and `provenance` **runs cq on that host** (its own index, Claude + Codex), found through that host's session-tools plugin install record; all three stop with an error naming the host if its install record or cq script is missing. A host typed where the command goes (`cq workstation search foo`) is understood.
+- `--host <ssh-target>` on `search`, `grep`, and `provenance` **runs cq on that host** using its own index and all registered providers. It requires session-tools in the host's Claude or Codex plugin registry. A host typed where the command goes (`cq workstation search foo`) is understood.
 - `--host` on session commands (`turns`, `context`, `raw`, …) fetches that session's JSONL into a local cache and inspects it here.
 - `--jsonl <path>` (every session-scoped command) inspects an arbitrary JSONL file — transcripts received via Slack/Syncthing/email.
 

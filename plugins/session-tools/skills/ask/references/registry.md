@@ -90,7 +90,7 @@ delivers to its own agents locally and forwards input only to its proxy receiver
 A receiver accepts signed inbound input only from its `linkedVia` home; listing
 the home's agents does not grant reverse inbound authority. Replication-only and
 registry-only hosts are omitted from callable discovery; an unmatched tag gets
-the existing unknown-agent note. Adding a host through a move grants neither
+the unmatched-tag notice. Adding a host through a move grants neither
 WhatsApp callability nor replication membership.
 
 Both adapters hold the exclusive `~/.devdroid/machines.lock` directory across

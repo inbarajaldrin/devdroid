@@ -1,4 +1,8 @@
 """The suite must never fall through to either real history root."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import os
 
 

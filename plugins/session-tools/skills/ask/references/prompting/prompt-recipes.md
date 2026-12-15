@@ -1,7 +1,7 @@
 <!-- Adapted from openai/codex-plugin-cc (Apache-2.0). -->
-# Codex Prompt Recipes
+# Worker Prompt Recipes
 
-Use these as starting templates for Codex task prompts or other Codex/GPT prompt construction.
+Use these as starting templates for either worker's task prompts.
 Copy the smallest recipe that fits the task, then trim anything you do not need.
 Run diagnosis and fix recipes with write access unless the user asked for read-only work.
 
@@ -129,7 +129,7 @@ Prefer primary sources.
 
 ```xml
 <task>
-Diagnose why this existing prompt is underperforming and propose the smallest high-leverage changes to improve it for Codex or GPT.
+Diagnose why this existing prompt is underperforming and propose the smallest high-leverage changes to improve it for the worker that runs it.
 </task>
 
 <structured_output_contract>

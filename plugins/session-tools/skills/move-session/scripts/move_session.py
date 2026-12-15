@@ -27,7 +27,12 @@ from fnmatch import fnmatch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "fork-session" / "scripts"))
-from claude_fork import CLAUDE_DIR, fork_session, project_key, read_records, sidecars, source_path  # noqa: E402
+from claude_fork import CLAUDE_DIR, fork_session, sidecars, source_path  # noqa: E402
+# What a session is on disk, shared with fork-session.
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
+import claude_session  # noqa: E402
+from claude_session import (WORKTREE_KEYS, dump, map_path, merge_memory, project_key, project_memory,  # noqa: E402,F401
+                            read_records, remap, remap_paths, subagent_worktrees)
 
 LEDGER = Path.home() / ".devdroid" / "move-session"
 REMOTE_LEDGER = ".devdroid/move-session"  # relative to the remote home
@@ -40,7 +45,7 @@ PATH_EXCLUDES = ["/.claude/worktrees/", "/.git/worktrees/"]
 WRITE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 MAC_ONLY_TOOLS = ("mcp__claude-in-chrome", "mcp__plugin_fusion", "mcp__computer-use", "mcp__plugin_kicad")
 MAC_ONLY_COMMANDS = ("xcodebuild", "osascript", "open -a", "pbcopy", "pbpaste", "hdiutil",
-                     "security find-", "/Applications/", "mdfind", "bgshot.py", "mediahub-ctl")
+                     "security find-", "/Applications/", "mdfind")
 # Same code answers "is this session open?" locally and over ssh.
 RUNNING_PY = r'''
 import glob, json, os, sys
@@ -125,16 +130,6 @@ def running(session_id, host=None):
 
 # ---------- transcript ----------
 
-def remap(records, src, dst):
-    """Rewrite each record's cwd from the src prefix to dst. Message text stays as written."""
-    out = copy.deepcopy(records)
-    for record in out:
-        cwd = record.get("cwd")
-        if cwd and (cwd == src or cwd.startswith(src + "/")):
-            record["cwd"] = dst + cwd[len(src):]
-    return out
-
-
 def extension(base, longer):
     """Records `longer` adds after `base`; refuses unless base is an exact prefix."""
     for i, record in enumerate(base):
@@ -182,10 +177,6 @@ def shared_prefix(local, remote):
     while k < min(len(local), len(remote)) and local[k] == remote[k]:
         k += 1
     return k
-
-
-def dump(records):
-    return "".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) + "\n" for r in records)
 
 
 def first_cwd(records):
@@ -671,6 +662,90 @@ def write_clusters(writes, base):
             for k, n in sorted(clusters.items(), key=lambda kv: -kv[1]) if k != "/"]
 
 
+# Commands the session started in the background run as its child processes (Claude runs each tool
+# command through a shell that sources ~/.claude/shell-snapshots/...). They end when the session is
+# stopped for a move; only ones started with setsid/nohup outlive it (host_services lists those).
+LIVE_COMMANDS_PY = r"""
+import glob, json, os, subprocess, sys
+pid = None
+for f in glob.glob(os.path.expanduser("~/.claude/sessions/*.json")):
+    try:
+        row = json.load(open(f))
+        if row.get("sessionId") == sys.argv[1]:
+            os.kill(int(row["pid"]), 0)
+            pid = int(row["pid"])
+    except (OSError, ValueError, KeyError, TypeError):
+        continue
+rows = {}
+if pid:
+    for line in subprocess.run(["ps", "-axo", "pid=,ppid=,etime=,args="], capture_output=True, text=True).stdout.splitlines():
+        parts = line.split(None, 3)
+        if len(parts) == 4 and parts[0].isdigit() and parts[1].isdigit():
+            rows[int(parts[0])] = (int(parts[1]), parts[2], parts[3])
+children = {}
+for child, (parent, _, _) in rows.items():
+    children.setdefault(parent, []).append(child)
+# The command that is asking (and everything beside it in its shell) is not one to report.
+caller, mine = int(sys.argv[2]) if len(sys.argv) > 2 else 0, set()
+while caller in rows and caller not in mine:
+    mine.add(caller)
+    caller = rows[caller][0]
+found, stack = [], [(pid, False)] if pid else []
+while stack:
+    node, in_tool = stack.pop()
+    for child in children.get(node, []):
+        if child in mine:
+            continue
+        args = rows[child][2]
+        tool = in_tool or "shell-snapshots" in args
+        if tool and "shell-snapshots" not in args:
+            found.append({"pid": child, "running_for": rows[child][1], "command": args[:200]})
+        stack.append((child, tool))
+print(json.dumps(found))
+"""
+
+
+def live_commands(session_id, host=None):
+    """Commands the session started that are still running as its children: they stop with it."""
+    argv = ["python3", "-c", LIVE_COMMANDS_PY, session_id, "0" if host else str(os.getpid())]
+    if host:
+        out = ssh(host, " ".join(shlex.quote(a) for a in argv), check=False)
+    else:
+        out = subprocess.run([sys.executable] + argv[1:], capture_output=True, text=True).stdout
+    try:
+        return json.loads(out or "[]")
+    except ValueError:
+        return []
+
+
+def repo_state(root):
+    """A repo's branch, uncommitted and untracked counts, and its worktrees with theirs: what git can and
+    cannot carry (uncommitted edits travel as a patch, untracked files are copied)."""
+    def count(path):
+        lines = git(path, None, "status", "--porcelain", "--untracked-files=normal", check=False)[1].splitlines()
+        return sum(1 for l in lines if not l.startswith("??")), sum(1 for l in lines if l.startswith("??"))
+    modified, untracked = count(root)
+    trees = []
+    for block in git(root, None, "worktree", "list", "--porcelain", check=False)[1].split("\n\n"):
+        path = next((l[len("worktree "):] for l in block.splitlines() if l.startswith("worktree ")), None)
+        if path and os.path.realpath(path) != os.path.realpath(root) and os.path.isdir(path):
+            m, u = count(path)
+            trees.append({"path": path, "modified": m, "untracked": u})
+    return {"root": root, "branch": git(root, None, "rev-parse", "--abbrev-ref", "HEAD", check=False)[1].strip(),
+            "modified": modified, "untracked": untracked, "worktrees": trees}
+
+
+def tracked_bytes(root):
+    """Bytes in files git tracks (the part git carries cheaply)."""
+    total = 0
+    for name in git(root, None, "ls-files", "-z", check=False)[1].split("\0"):
+        try:
+            total += os.lstat(os.path.join(root, name)).st_size if name else 0
+        except OSError:
+            continue
+    return total
+
+
 def plan(source, context=None):
     """Analyze session work. Other transcript adapters supply normalized tools in context."""
     path = Path(context["path"]) if context else source_path(source)
@@ -757,6 +832,17 @@ def plan(source, context=None):
     }
     if workspace:
         report["workspace_files"], report["workspace_bytes"] = tree_size(workspace)
+    # What git carries and what it cannot, per repo the move might take (workspace, carry candidates).
+    roots = [r for r in dict.fromkeys([workspace] + list(proposal.get("carry") or [])) if r and is_repo(r)]
+    report["repos"] = [repo_state(r) for r in roots]
+    if workspace and workspace in roots:
+        report["workspace_tracked_bytes"] = tracked_bytes(workspace)
+        report["workspace_untracked_bytes"] = max(0, report["workspace_bytes"] - report["workspace_tracked_bytes"])
+        # Scripts naming this machine's home folder break on a host whose user differs.
+        named = git(workspace, None, "grep", "-l", "-I", "-F", str(Path.home()) + "/", check=False)[1].splitlines()
+        report["files_naming_this_home"] = {"home": str(Path.home()), "count": len(named), "first": named[:10]}
+    if not context:
+        report["live_commands"] = live_commands(sid)
     return report
 
 
@@ -772,20 +858,6 @@ def sidecar_at(home, kind, session_id, default):
     if kind == "projects_subdir":
         return default
     return Path(home) / ".claude" / kind / (session_id[:8] if kind == "jobs" else session_id)
-
-
-def remap_paths(value, mapping):
-    """Every string in a JSON value with a path prefix in mapping rewritten; longest prefix first."""
-    if isinstance(value, str):
-        for src, dst in sorted(mapping, key=lambda pair: -len(pair[0])):
-            if value == src or value.startswith(src + "/"):
-                return dst + value[len(src):]
-        return value
-    if isinstance(value, dict):
-        return {k: remap_paths(v, mapping) for k, v in value.items()}
-    if isinstance(value, list):
-        return [remap_paths(v, mapping) for v in value]
-    return value
 
 
 def job_mapping(record, outbound=True):
@@ -873,7 +945,7 @@ def viewers(session_id, host=None, kind="claude"):
 
 
 def wait_left(session_id, limit, host=None, tell=None, state_reader=None, viewer_reader=None, between=None):
-    """Block until the owner has left the session: it is between turns and no viewer is attached,
+    """Block until the user has left the session: it is between turns and no viewer is attached,
     seen twice, or it has closed. This is what /exit produces, for a terminal or a background session."""
     where = " on " + host if host else ""
     deadline, seen, told = time.monotonic() + limit, 0, False
@@ -1088,7 +1160,7 @@ def stop_here(session_id, wait=30):
 
 
 def wait_closed(session_id, limit, tell=None, subagents="wait", destination=None):
-    """Block until the owner has left the session here: how a session moves itself.
+    """Block until the user has left the session here: how a session moves itself.
 
     A terminal session closes on /exit. A background session only detaches on /exit, so once it is
     between turns with no one attached it is stopped here; the result says so."""
@@ -1142,9 +1214,9 @@ except (OSError, ValueError):
 
 
 def check_mode_allowed(host, claude_args):
-    """A session in bypass-permissions mode can only run in the background on a machine whose owner has
+    """A session in bypass-permissions mode can only run in the background on a machine where the user has
     accepted that mode there once (Claude records it as skipDangerousModePermissionPrompt). Refuses
-    before anything moves; accepting it is the owner's choice."""
+    before anything moves; accepting it is the user’s choice."""
     if "--dangerously-skip-permissions" not in claude_args:
         return
     accepted = ssh(host, "python3 -c {}".format(shlex.quote(BYPASS_ACCEPTED_PY)), check=False).strip()
@@ -1152,6 +1224,30 @@ def check_mode_allowed(host, claude_args):
         raise Refused("this session runs in bypass-permissions mode, which {0} has not accepted: Claude would "
                       "refuse to start it there. Run `claude --dangerously-skip-permissions` once on {0} and "
                       "accept, or ask the user; nothing moved".format(host))
+
+
+AUTO_MEMORY_OFF_PY = r"""
+import json, os
+off = os.environ.get("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "")
+for name in ("settings.json", "settings.local.json"):
+    try:
+        settings = json.load(open(os.path.expanduser("~/.claude/" + name)))
+    except (OSError, ValueError):
+        continue
+    off = str((settings.get("env") or {}).get("CLAUDE_CODE_DISABLE_AUTO_MEMORY", off))
+    if settings.get("autoMemoryEnabled") is False:
+        off = "1"
+print(off.strip().lower() in ("1", "true", "yes"))
+"""
+
+
+def auto_memory_off(host=None):
+    """Whether Claude's auto memory is switched off on this machine or a host (its settings)."""
+    if host:
+        out = ssh(host, "python3 -c {}".format(shlex.quote(AUTO_MEMORY_OFF_PY)), check=False)
+    else:
+        out = subprocess.run([sys.executable, "-c", AUTO_MEMORY_OFF_PY], capture_output=True, text=True).stdout
+    return out.strip() == "True"
 
 
 def send_folder(local_root, host, remote_root, trip, backup_dir):
@@ -1183,28 +1279,6 @@ def fetch_folder(host, remote_root, local_root, trip, backup_dir):
 # longer exists"), and copying a worktree breaks it (.git/worktrees names this machine's paths), so it
 # travels through git: its commit pushed, `git worktree add` there, then the usual git_sync.
 
-WORKTREE_KEYS = ("worktreePath", "inheritedWorktreePath")
-
-
-def subagent_worktrees(subagents_dir):
-    """[(meta path, agent id, worktree path)] for this session's subagents that ran in a worktree."""
-    found = []
-    for meta in sorted(Path(subagents_dir).glob("agent-*.meta.json")):
-        try:
-            data = json.loads(meta.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if data.get("worktreePath"):
-            found.append((meta, meta.name[len("agent-"):-len(".meta.json")], data["worktreePath"]))
-    return found
-
-
-def map_path(path, pairs):
-    """path rewritten by the longest matching (from, to) folder prefix, or None when none matches."""
-    for src, dst in sorted(pairs, key=lambda pair: -len(pair[0])):
-        if path == src or path.startswith(src + "/"):
-            return dst + path[len(src):]
-    return None
 
 
 def ensure_worktree(host, repo, worktree, branch, commit):
@@ -1295,14 +1369,82 @@ def remap_metas(subagents_dir, mapping, host=None):
         out = ssh(host, "python3 -c {} {}".format(shlex.quote(REMAP_METAS_PY), shlex.quote(str(subagents_dir))),
                   input=json.dumps(mapping), check=False)
         return int(out.strip() or 0) if out.strip().isdigit() else 0
-    changed = 0
-    for meta in Path(subagents_dir).glob("agent-*.meta.json"):
-        data = json.loads(meta.read_text(encoding="utf-8"))
-        fixed = dict(data, **{k: map_path(data[k], mapping) or data[k] for k in WORKTREE_KEYS if data.get(k)})
-        if fixed != data:
-            meta.write_text(json.dumps(fixed), encoding="utf-8")
-            changed += 1
-    return changed
+    return claude_session.remap_metas(subagents_dir, mapping)
+
+
+def relocate(source, new_cwd, stop=False, start=None, subagents="wait", from_dir=None):
+    """The same session, same id, moved to another folder on this machine: its transcript goes to the new
+    folder's project (cwd paths rewritten), with its own folder (subagent transcripts), job folder paths
+    and subagent worktree paths that moved with it, and the old project's memory merged into the new one.
+    The old transcript is kept in the ledger, never deleted. A background session is restarted there."""
+    path = source_path(source)
+    sid = path.stem
+    record = load_record(sid)
+    if record and record.get("state") not in (None, "home"):
+        raise Refused("session is {} on {}; bring it back before relocating it".format(record["state"], record["host"]))
+    records = read_records(path)
+    old = from_dir or first_cwd(records)
+    new = str(Path(new_cwd).expanduser().resolve())
+    if not os.path.isdir(new):
+        raise Refused("{} does not exist; make it (or move the repo there) first; nothing moved".format(new))
+    target_dir = CLAUDE_DIR / "projects" / project_key(new)
+    if target_dir == path.parent:
+        raise Refused("{} is already the session's folder".format(new))
+    target = target_dir / (sid + ".jsonl")
+    if target.exists():
+        raise Refused("{} already has a transcript for this session; nothing moved".format(target_dir))
+    state = running(sid)
+    was_background = bool(state) and state.get("kind") == "bg"
+    result = {"id": sid, "from": old, "to": new}
+    if state:
+        if not was_background:
+            raise Refused("session {} is open here in a terminal; exit it (/exit) first".format(sid[:8]))
+        if not stop:
+            raise Refused("session {} is running in the background; pass --stop to stop it for the "
+                          "relocation (it is restarted in the new folder)".format(sid[:8]))
+        result.update(hold_for_subagents(sid, subagents, tell=notify))
+        stop_here(sid)
+    trip = LEDGER / sid / ("relocate-" + stamp())
+    trip.mkdir(parents=True)
+    # The new transcript first, checked, before anything of the old one moves.
+    moved = remap(records, old, new)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    with target.open("x", encoding="utf-8") as stream:
+        stream.write(dump(moved))
+    target.chmod(path.stat().st_mode & 0o777)
+    if len(read_records(target)) != len(records):
+        raise Refused("the new transcript did not read back whole; the old one is untouched at {}".format(path))
+    own = path.parent / sid
+    if own.is_dir():
+        shutil.move(str(own), str(target_dir / sid))
+        result["own_folder"] = "moved"
+    # Subagent worktrees that moved with the folder (a repo consolidated there): point their metas at it.
+    mapping = []
+    for _, agent, wt in subagent_worktrees(target_dir / sid / "subagents"):
+        there = map_path(wt, [(old, new)])
+        if there and not os.path.isdir(wt) and os.path.isdir(there):
+            mapping.append((wt, there))
+    if mapping:
+        result["subagent_worktrees_repointed"] = claude_session.remap_metas(target_dir / sid / "subagents", mapping)
+    result["memory_files"] = len(merge_memory(project_memory(path), project_memory(target), trip / "memory-replaced"))
+    job_state = CLAUDE_DIR / "jobs" / sid[:8] / "state.json"
+    if job_state.is_file():
+        shutil.copy2(str(job_state), str(trip / "job-state-before.json"))
+        fixed = remap_paths(json.loads(job_state.read_text(encoding="utf-8")), [(str(path), str(target)), (old, new)])
+        job_state.write_text(json.dumps(fixed, indent=2), encoding="utf-8")
+    # The old transcript, whole, goes to the ledger: one transcript per id keeps --resume unambiguous.
+    shutil.move(str(path), str(trip / ("original-" + path.name)))
+    result["old_transcript_kept_at"] = str(trip / ("original-" + path.name))
+    if record:
+        record.update(local_transcript=str(target), local_cwd=new)
+        save_record(record)
+    if (was_background if start is None else start):
+        start_here(dict(record or {}, id=sid, local_cwd=new, local_transcript=str(target),
+                        claude_args=permission_args(moved), model=session_model(moved),
+                        name=session_name(sid, moved)))
+        result["started"] = "claude attach {}".format(sid[:8])
+    result["resume"] = "cd {} && claude --resume {}".format(shlex.quote(new), sid)
+    return result
 
 
 def worktrees(source, bring=False):
@@ -1370,12 +1512,15 @@ def move_out(source, host, workspace=None, to_dir=None, start=True, after_exit=0
     if after_exit:
         name_before = session_name(sid, [])
         left = wait_closed(sid, after_exit, tell=notify, subagents=subagents, destination=host)
-        # It may have started something while the owner was still in it.
+        # It may have started something while the user was still in it.
         services = settle_services(read_records(path), leaving=leaving, accept_down=accept_down)
     else:
         name_before = None
     name_before = name_before or session_name(sid, [])  # the registry entry goes with the process
     if stop:
+        ending = live_commands(sid)
+        if ending:
+            left["commands_stopped"] = [c["command"] for c in ending]
         held = hold_for_subagents(sid, subagents, tell=notify, destination=host)
         left.update(held)
         if held and not held.get("subagents_cut_off"):
@@ -1470,6 +1615,18 @@ def move_out(source, host, workspace=None, to_dir=None, start=True, after_exit=0
             dst = sidecar_at(home, kind, sid, dst)
             sent[kind] = len(rsync("--mkpath", "--backup", backup(kind), str(src) + "/",
                                    "{}:{}/".format(host, dst)))
+    # The project's memory (~/.claude/projects/<folder key>/memory: MEMORY.md and its topic files) belongs
+    # to the folder, not the session, so it is not a sidecar; a session in a new folder there would
+    # start without it. It is merged into the destination folder's memory: nothing there is removed,
+    # and a file it replaces is kept in the trip's backups.
+    memory = path.parent / "memory"
+    if memory.is_dir():
+        sent["memory"] = len(rsync("--mkpath", "--backup", backup("memory"), str(memory) + "/",
+                                   "{}:{}/memory/".format(host, remote_project)))
+        if auto_memory_off(host) and not auto_memory_off():
+            sent["memory_warning"] = ("auto memory is off on {0} (its ~/.claude settings or "
+                                      "CLAUDE_CODE_DISABLE_AUTO_MEMORY): the memory files are there, but the "
+                                      "session will not load or update them on {0}".format(host))
     pairs = ([(local_root, remote_root)] if local_root else []) + [(c["local"], c["remote"]) for c in carried]
     local_subagents = path.parent / sid / "subagents"
     if subagent_worktrees(local_subagents):
@@ -1515,11 +1672,13 @@ def move_out(source, host, workspace=None, to_dir=None, start=True, after_exit=0
     record["left_running_here"] = services
     record["accepted_down"] = sorted(accept_down)
     save_record(record)
-    notice_for(sid, host=host, name=record.get("name"))
+    where = text_name(host)  # the name /text knows it by; an ssh alias here may mean nothing there
+    notice_for(sid, host=where, name=record.get("name"))
     opened = record["started"].startswith("attach:") or record["started"].startswith("already open")
-    notify("{} is on {} now, in {}.{}".format(
-        sid[:8], host, remote_cwd,
-        " Swipe-reply to reach it there." if opened else " It is not running there yet: " + record["started"]))
+    notify("{}{} moved from {} to {}, folder {}.{}".format(
+        record.get("name") or "", " ({})".format(sid[:8]), text_host(), where, remote_cwd,
+        " Its chats follow it; swipe-reply to reach it there." if opened
+        else " It is not running there yet: " + record["started"]))
     return record
 
 
@@ -1632,13 +1791,14 @@ def text_host():
 
 
 def notice_for(session_id, host=None, name=None, kind="claude"):
-    """Point notices at this session on this machine (host None) or on a host: a swipe-reply reaches it."""
-    NOTICE_FOR.update(id=session_id, host=host or text_host(), kind=kind,
+    """Point notices at this session on this machine (host None) or on a host: a swipe-reply reaches it,
+    so the host is written as /text knows it, not as an ssh alias of this machine."""
+    NOTICE_FOR.update(id=session_id, host=text_name(host) if host else text_host(), kind=kind,
                       name=name or NOTICE_FOR.get("name") or session_name(session_id, []) or session_id[:8])
 
 
 def notify(text):
-    """Tell the owner on WhatsApp through /text when it is installed here; a move never depends on it.
+    """Tell the user on WhatsApp through /text when it is installed here; a move never depends on it.
 
     The notice is stamped as the session it is about, at the machine it runs on now, so a swipe-reply
     reaches that session; the session that started the move may be gone."""
@@ -1673,7 +1833,7 @@ def text_config():
 
 
 def text_request(payload, account=None):
-    """One /text request, answered by the home engine: it owns the rules and tells the owner of changes."""
+    """One /text request, answered by the home engine: it owns the rules and tells the user of changes."""
     config = text_config()
     if not config:
         raise Refused("/text is not set up here")
@@ -1695,11 +1855,45 @@ def text_accounts():
     return accounts
 
 
+CANONICAL_HOST_PY = r"""
+import json, os, subprocess
+try:
+    print(json.load(open(os.path.expanduser("~/.devdroid/text/config.json")))["host"])
+except (OSError, ValueError, KeyError):
+    try:
+        out = subprocess.run(["tailscale", "status", "--self", "--json"], capture_output=True, text=True).stdout
+        print(json.loads(out)["Self"]["DNSName"].split(".")[0])
+    except (OSError, ValueError, KeyError):
+        print("")
+"""
+
+
+@functools.lru_cache(maxsize=None)
+def canonical_host(host):
+    """The machine's own name in /text (its ~/.devdroid/text/config.json host), else its Tailscale name.
+    A move is given an ssh alias of where it runs (a laptop may call `workstation` just `ws`), and a chat
+    route written with that alias is unreachable from the /text engine on another machine."""
+    if not host:
+        return host
+    name = ssh(host, "python3 -c {}".format(shlex.quote(CANONICAL_HOST_PY)), check=False)
+    name = name.strip() if isinstance(name, str) else ""
+    return name if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name) else host
+
+
+def text_name(host):
+    """host as /text knows it: unchanged when it is one of /text's machines, else looked up there."""
+    config = text_config()
+    if not host or not config or host in set(config.get("machines") or []) | {config.get("host")}:
+        return host  # without /text no route or notice reads it
+    return canonical_host(host)
+
+
 def retarget_chats(session_id, host_now, kind=None):
     """Point every /text chat answered by this session at the machine it runs on now, on every account.
     Returns what changed per account, or a skip note without /text."""
     if not text_config() or not (TEXT_HOME / "runtime/scripts/text.cjs").is_file():
         return {"skipped": "/text is not installed here; chat routes were not changed"}
+    host_now = text_name(host_now)  # an ssh alias becomes the name /text knows that machine by
     results = {}
     for account in text_accounts():
         label = account or "main"
@@ -2261,6 +2455,10 @@ def move_back(session_id, stop=False, keep_both=False, window=True, after_exit=0
                                  "{}:{}/".format(host, src), str(dst) + "/")
     if "jobs" in pulled:
         pulled["jobs_state"] = remap_local_job(record)
+    remote_memory = str(Path(record["remote_transcript"]).parent / "memory")
+    if ssh(host, "test -d {} && echo yes".format(shlex.quote(remote_memory)), check=False).strip():
+        pulled["memory"] = rsync("--mkpath", "--backup", "--backup-dir=" + str(trip / "replaced" / "memory"),
+                                 "{}:{}/".format(host, remote_memory), str(local.parent / "memory") + "/")
     local_subagents = local.parent / sid / "subagents"
     if subagent_worktrees(local_subagents):  # the pulled metas name the host's worktree paths
         pairs = ([(record["workspace"]["remote"], record["workspace"]["local"])] if record["workspace"] else []) + \
@@ -2352,7 +2550,7 @@ def check(session_id):
 
 
 def report_refusal(error):
-    """A detached waiter has no one reading its stdout: a refusal also goes to the owner."""
+    """A detached waiter has no one reading its stdout: a refusal also goes to the user."""
     if os.environ.get("MOVE_SESSION_WAITER"):
         message = "move stopped: {}".format(error)
         sid = os.environ.get("MOVE_SESSION_WAITER_SESSION")
@@ -2495,6 +2693,15 @@ def main():
                         "(how a moved session asks to go home)")
     p = sub.add_parser("routes", help="Point its /text chats at where it runs, and repair the note it left")
     p.add_argument("session")
+    p = sub.add_parser("relocate", help="Move the session to another folder on this machine, keeping its id")
+    p.add_argument("session")
+    p.add_argument("--cwd", required=True, metavar="DIR", help="The folder it works in from now on (must exist)")
+    p.add_argument("--from", dest="from_dir", metavar="DIR",
+                   help="The folder prefix that moved (default: the session's launch folder)")
+    p.add_argument("--stop", action="store_true", help="Stop it here first if it runs in the background")
+    p.add_argument("--no-start", action="store_true", help="Leave it closed afterwards")
+    p.add_argument("--subagents", choices=SUBAGENT_MODES, default="wait",
+                   help="Subagents still working: wait for them, pause them, or stop them")
     p = sub.add_parser("worktrees", help="Where its worktree subagents can be resumed; --bring repairs a past move")
     p.add_argument("session")
     p.add_argument("--bring", action="store_true",
@@ -2525,6 +2732,8 @@ def main():
         result = routes(sid)
     elif args.verb == "check":
         result = check(sid)
+    elif args.verb == "relocate":
+        result = relocate(sid, args.cwd, args.stop, False if args.no_start else None, args.subagents, args.from_dir)
     elif args.verb == "worktrees":
         result = worktrees(sid, args.bring)
     else:

@@ -84,8 +84,14 @@ cd <saved-cwd> && claude --resume <new-id>
 
 The saved cwd is read verbatim, including spaces and hyphens. To place the fork
 in a different existing absolute cwd, add `--target-cwd <directory>`; only the
-new transcript's cwd and project storage change. `--project-dir` overrides the
-**source storage directory**. `--label` labels its unique backup directory.
+new transcript's cwd and project storage change. The new folder's project also gets the source
+project's memory (MEMORY.md and its topic files), merged; nothing there is removed. To move the same
+session to another folder instead of copying it, use move-session `relocate`. `--project-dir`
+overrides the **source storage directory**. `--label` labels its unique backup directory.
+
+A fork carries the record Claude restores scheduled jobs from, so a fork that is started runs the
+original's jobs too; the helper names them (`jobs:`). Delete them in the fork with CronDelete if only
+one should run.
 
 ## Codex: chosen turn
 
