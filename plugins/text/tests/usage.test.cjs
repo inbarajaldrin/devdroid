@@ -170,7 +170,7 @@ test('usage: no declaration reads no normal login; unsafe and duplicate declarat
   fs.copyFileSync(path.join(home, 'logins/main/.credentials.json'), path.join(home, '.claude/.credentials.json'));
   const empty = await run(['--json'], env);
   assert.equal(empty.status, 1);
-  assert.match(empty.stderr, /ask the owner in chat/);
+  assert.match(empty.stderr, /ask the user in chat/);
   for (const rows of [
     [{ provider:'gemini', email:'a@example.com' }],
     [{ provider:'claude', email:'a@example.com', login:'~/.claude' }],
@@ -339,7 +339,7 @@ test('usage JSON: a Codex login without a ChatGPT plan reports its type without 
   assert.ok(!result.stdout.includes(home));
 });
 
-test('grouped renderer: highest used limit first per provider, unreadable last, no lost text', { skip }, t => {
+test('grouped renderer: declared card order survives changing usage and unreadable accounts, with no lost text', { skip }, t => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(),'usage-render-')); t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
   const result = spawnSync(PYTHON, ['-c', `
 import sys, json
@@ -348,18 +348,32 @@ sys.path.insert(0, ${JSON.stringify(path.dirname(script))})
 from usage_renderers import grouped as g
 from PIL import ImageDraw
 rows = [dict(provider=p,email=e,plan='plus',state=s,reason='sign in for /usage' if s!='read' else None,limits=[dict(name='weekly Fable',percent=n,resets_at=None,note=None)] if s=='read' else []) for p,e,s,n in [
- ('codex','low@example.com','read',1),('claude','broken@example.com','unreadable',0),('claude','low@example.com','read',5),('codex','high@example.com','read',99),('claude','high@example.com','read',100)]]
+ ('codex','codex-first@example.com','read',1),('claude','broken@example.com','unreadable',0),('claude','claude-first@example.com','read',5),('codex','codex-last@example.com','read',99),('claude','claude-last@example.com','read',100)]]
 texts=[]
+positions=[]
 real=ImageDraw.ImageDraw.text
 def record(self,xy,text,*a,**kw):
- texts.append(text);return real(self,xy,text,*a,**kw)
+ texts.append(text);positions.append((xy[1],text));return real(self,xy,text,*a,**kw)
 ImageDraw.ImageDraw.text=record
-g.render(dict(version=1,measured_at=1,timezone='UTC',accounts=rows),Path(${JSON.stringify(path.join(home,'test.png'))}))
-print(json.dumps(dict(order=[a['email'] for a in g.ordered(rows)],texts=texts)))
+orders=[]
+emails={a['email'] for a in rows}
+for state in ('initial','usage-changed','readability-changed'):
+ texts.clear()
+ positions.clear()
+ if state=='usage-changed':
+  for a in rows:
+   for limit in a['limits']:limit['percent']=100-limit['percent']
+ if state=='readability-changed':
+  rows[1].update(state='read',reason=None,limits=[dict(name='weekly Fable',percent=45,resets_at=None)])
+  rows[2].update(state='unreadable',reason='sign in for /usage',limits=[])
+ g.render(dict(version=1,measured_at=1,timezone='UTC',accounts=rows),Path(${JSON.stringify(path.join(home,'test.png'))}))
+ orders.append([text for _,text in sorted(positions) if text in emails])
+print(json.dumps(dict(orders=orders,texts=texts)))
 `],{encoding:'utf8',env:{...process.env,HOME:home}});
   assert.equal(result.status,0,result.stderr);
   const out = JSON.parse(result.stdout);
-  assert.deepEqual(out.order,['high@example.com','low@example.com','broken@example.com','high@example.com','low@example.com']);
+  const expected=['broken@example.com','claude-first@example.com','claude-last@example.com','codex-first@example.com','codex-last@example.com'];
+  assert.deepEqual(out.orders,[expected,expected,expected]);
   assert.ok(out.texts.includes('Claude') && out.texts.includes('Codex') && out.texts.includes('weekly Fable'));
   assert.ok(out.texts.some(s=>s.includes('Sign-in required')&&s.includes('--sign-in')));
 });
@@ -382,10 +396,10 @@ def record(self,xy,text,*a,**kw):
 ImageDraw.ImageDraw.text=record
 file=Path(${JSON.stringify(path.join(home,'org.png'))})
 g.render(dict(version=1,measured_at=1,timezone='UTC',accounts=rows),file)
-print(json.dumps(dict(texts=texts,width=Image.open(file).width,order=[a.get('slot') for a in g.ordered(rows)])))
+print(json.dumps(dict(texts=texts,width=Image.open(file).width)))
 `],{encoding:'utf8',env:{...process.env,HOME:home}});
   assert.equal(result.status,0,result.stderr);const out=JSON.parse(result.stdout);
-  assert.deepEqual(out.order,[2,1,3,1]);
+  assert.deepEqual(out.texts.filter(t=>t.text.includes(' · ')&&t.text.toLowerCase().includes('organization')).sort((a,b)=>a.y-b.y).map(t=>t.text.split(' · ')[1]),['Personal organization','Company organization','Organization with an unusually long name that must never overlap the full email']);
   assert.equal(out.texts.filter(t=>t.text==='same.person@example.com').length,3);
   for(const org of ['Personal organization','Company organization','Organization with an unusually long name'])assert.ok(out.texts.some(t=>t.text.includes(org)&&t.text.includes(' · ')));
   assert.ok(!out.texts.some(t=>t.text.includes('Unique organization')));

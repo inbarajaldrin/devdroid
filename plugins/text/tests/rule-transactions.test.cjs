@@ -152,3 +152,12 @@ test('a stale peer prepare recovers from its coordinator decision without losing
   await f.receive({text:'held while rules change'});await f.e.retry();await f.e.drainingDeferred;
   assert.equal(f.e.state.prepared,undefined);assert.equal(f.asks.length,1);
 });
+
+test('a session moved to another machine is described by where it went',async t=>{
+ const f=answerFixture(t),bundle=JSON.parse(fs.readFileSync(f.rulesFile));f.config.confirmRuleChanges=false;
+ const before=bundle.rules[0].target;bundle.rules[0].target={...before,host:'workstation'};
+ const result=await f.e.request({cmd:'rules-set',bundle});assert.equal(result.applied,true);
+ const text=f.sends.at(-1).text;
+ assert.match(text,new RegExp(`moved from ${before.host||'its machine'} to workstation; messages follow it there`));
+ assert.doesNotMatch(text,/messages move from/);
+});

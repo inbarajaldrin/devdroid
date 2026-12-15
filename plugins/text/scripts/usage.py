@@ -900,7 +900,7 @@ def main(argv=None):
         accounts, timezone = declared(path)
         accounts = select_accounts(accounts, args.account)
         if not accounts:
-            raise ValueError("no accounts declared; ask the owner in chat for each provider's emails, then use --add PROVIDER:EMAIL on the /usage host")
+            raise ValueError("no accounts declared; ask the user in chat for each provider's emails, then use --add PROVIDER:EMAIL on the /usage host")
         data = reading(accounts, timezone or os.environ.get("DEVDROID_USAGE_TZ"))
         if args.json:
             print(json.dumps(data, indent=2, allow_nan=False))

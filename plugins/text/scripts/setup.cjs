@@ -34,11 +34,11 @@ function entrances(directory, missingOnly = false) {
 }
 function configOK(c) {
   require('../engine/lib/timing.cjs').validate(c || {}, insist);
-  // Messages are labelled with the platform's name unless the owner chose another label.
+  // Messages are labelled with the platform's name unless the user chose another label.
   if (c && c.aiPrefix === undefined) c.aiPrefix = 'devdroid — ';
   insist(c && hostOK(c.host) && hostOK(c.homeHost) && /@(s\.whatsapp\.net|lid)$/.test(c.ownerChat || '') && (!c.noticeChat || /@g\.us$/.test(c.noticeChat)) && (!c.othersAccount || /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$/.test(c.othersAccount)) && Array.isArray(c.owners) && c.owners.length && c.aiPrefix,
     'INVALID_CONFIG', 'Config needs host, homeHost, ownerChat JID and owners JIDs; a noticeChat must be a group; othersAccount names an account');
-  insist(c.owners.every(j => typeof j === 'string' && /@(s\.whatsapp\.net|lid)$/.test(j)) && typeof c.aiPrefix === 'string' && !!c.aiPrefix.trim(), 'INVALID_CONFIG', 'Owner identities need JIDs and AI prefix must be visible text');
+  insist(c.owners.every(j => typeof j === 'string' && /@(s\.whatsapp\.net|lid)$/.test(j)) && typeof c.aiPrefix === 'string' && !!c.aiPrefix.trim(), 'INVALID_CONFIG', 'User identities need JIDs and AI prefix must be visible text');
   insist(!c.machines || Array.isArray(c.machines) && c.machines.length > 0 && c.machines.every(hostOK) && c.machines.includes(c.host), 'INVALID_CONFIG', 'machines must include this host');
   insist(!c.linkedVia || hostOK(c.linkedVia) && c.linkedVia !== c.host, 'INVALID_CONFIG', 'linkedVia must be a different SSH alias');
   insist(!c.userChat || /@(s\.whatsapp\.net|lid|g\.us)$/.test(c.userChat), 'INVALID_CONFIG', 'userChat must be an exact user-selected chat JID');
@@ -63,6 +63,28 @@ function publishInstallation(root,work){
   const lock=path.join(root,'.install.lock');
   try{fs.mkdirSync(lock,{mode:0o700});}catch(e){insist(e.code!=='EEXIST','INSTALL_BUSY','Another installation owns '+lock+'; retry after it finishes, or inspect an interrupted installation before removing its lock');throw e;}
   try{return work();}finally{fs.rmdirSync(lock);}
+}
+// Count file bytes without following links, including links inside a backup.
+function backupBytes(file){
+  const stat=fs.lstatSync(file);
+  if(stat.isSymbolicLink())return 0;
+  return stat.isDirectory()?fs.readdirSync(file).reduce((sum,name)=>sum+backupBytes(path.join(file,name)),0):stat.isFile()?stat.size:0;
+}
+function pruneBackups(directory,keepBackup){
+  const report={count:0,bytes:0};
+  const backups=fs.readdirSync(directory,{withFileTypes:true})
+    .filter(e=>e.isDirectory() && /^runtime-backup-[0-9]+$/.test(e.name))
+    .map(e=>({name:e.name,time:BigInt(e.name.slice('runtime-backup-'.length))}))
+    .sort((a,b)=>a.time>b.time?-1:a.time<b.time?1:a.name.localeCompare(b.name));
+  const keep=new Set(backups.slice(0,3).map(e=>e.name));
+  if(keepBackup)keep.add(path.basename(keepBackup));
+  for(const {name} of backups){
+    if(keep.has(name))continue;
+    const file=path.join(directory,name);
+    try{const bytes=backupBytes(file);fs.rmSync(file,{recursive:true});report.count++;report.bytes+=bytes;}
+    catch(e){(report.errors||=[]).push({name,error:e.message});}
+  }
+  return report;
 }
 async function install({ directory, config, bundle, execute = run, env = process.env, upgrade = false, migration, platform = process.platform }) {
   services.definition({directory,platform});
@@ -118,13 +140,16 @@ async function install({ directory, config, bundle, execute = run, env = process
       return {backup,service:services.stage({directory,account,platform,linger:config.linger,env:{...env,ASK_SCRIPT:askScript}})};
     });
     if(upgrade){try{service.interactive=await services.makeInteractive({directory,account,platform,linger:config.linger,env:{...env,ASK_SCRIPT:askScript},execute});}catch(e){service.interactive={changed:false,error:e.message};}}
-    return { ok: true, directory, backup, service, serviceInstalled: false, linked: false };
+    const pruned=env.TEXT_DEFER_BACKUP_PRUNE==='1' || service.interactive?.error
+      ? {count:0,bytes:0,deferred:true}
+      : publishInstallation(runtimeRoot,()=>pruneBackups(directory,backup));
+    return { ok: true, directory, backup, pruned, service, serviceInstalled: false, linked: false };
   } finally { fs.rmSync(stage, { recursive: true, force: true }); }
 }
 async function doctor({ directory, roundTripId, call = request, forward = remote, execute = run, platform = process.platform, env = process.env, rulesTimeoutMs = 2000, rulesBudgetMs = 5000 }) {
   const issues=[];let config;
   for(const [name,check] of [['config.json',configOK],['rules.json',validate]])try{const value=check(read(path.join(directory,name),null));if(name==='config.json')config=value;}catch(e){issues.push({code:e.code || 'INVALID_INPUT',file:path.join(directory,name),error:e.message});}
-  if(config && !issues.length)try{const bundle=read(path.join(directory,'rules.json'),null),canonical=require('../engine/lib/rules.cjs').validateWiring(config,bundle);if(JSON.stringify(bundle)!==JSON.stringify(canonical))issues.push({code:'OWNER_RULE_ALIAS',file:path.join(directory,'rules.json'),error:'Use the canonical ownerChat address for the owner rule; its other address belongs in aliases.'});}catch(e){issues.push({code:e.code || 'INVALID_WIRING',file:path.join(directory,'rules.json'),error:e.message});}
+  if(config && !issues.length)try{const bundle=read(path.join(directory,'rules.json'),null),canonical=require('../engine/lib/rules.cjs').validateWiring(config,bundle);if(JSON.stringify(bundle)!==JSON.stringify(canonical))issues.push({code:'OWNER_RULE_ALIAS',file:path.join(directory,'rules.json'),error:'Use the canonical ownerChat address for the user rule; its other address belongs in aliases.'});}catch(e){issues.push({code:e.code || 'INVALID_WIRING',file:path.join(directory,'rules.json'),error:e.message});}
   if(issues.length)return {ok:false,checks:{config:!!config,rules:!issues.some(i=>i.file.endsWith('rules.json')),runtime:false},issues,failures:[],next:'Repair the reported files in place, preserving user changes, then run doctor again.'};
   const creds = read(path.join(directory, 'auth/creds.json'), {});
   // Two numbers on one machine need the main config to name the other account, or its notices and replies have no route.
@@ -265,7 +290,7 @@ async function repair(options) {
     try { notices=await (options.call || request)(path.join(directory,'engine.sock'),{cmd:'failure-notices'}); }
     catch(e) { notices={ok:false,error:e.message}; }
   }
-  return {ok:after.checks.runtime && notices?.ok !== false,before,after,service,dependencyBackup,notices,next:'Repair preserves source and custom service settings. It reports held failures privately without releasing their work. Linking needs the user present. On macOS, repair can reload this runtime’s installed service to apply ProcessType Interactive. Inspect unknown acceptance before the owner’s WhatsApp resend.'};
+  return {ok:after.checks.runtime && notices?.ok !== false,before,after,service,dependencyBackup,notices,next:'Repair preserves source and custom service settings. It reports held failures privately without releasing their work. Linking needs the user present. On macOS, repair can reload this runtime’s installed service to apply ProcessType Interactive. Inspect unknown acceptance before the user’s WhatsApp resend.'};
 }
 // An interrupted link leaves credentials WhatsApp never accepted, which would end every later attempt.
 function setAsideUnfinishedLink(directory) {
@@ -348,22 +373,26 @@ async function discover(execute = run,{env=process.env,selected=[]}={}) {
   return { hosts: checked };
 }
 async function main() {
-  if(process.argv.length===3 && process.argv[2]==='--help'){console.log('text setup: validate --config FILE --rules FILE\nunlink-stale [--directory DIR] [--account NAME] [--confirmed] (log out this relaying machine\'s old, unused WhatsApp device)\ninstall --config FILE (--rules FILE | --migration FILE) [--upgrade] [--host HOST]\ndoctor [--round-trip ID] | resume-point | repair | discover [--host HOST] | convert --source FILE --host HOST --output FILE | sync-rules --host HOST | link --phone-stdin [--host HOST]\nUse --directory DIR for local runtime operations; remote setup uses its default destination. --account NAME selects an account.\nSee skills/text/references/operations.md for config format, optional conversion inputs and the user-present live round.');return;}
+  if(process.argv.length===3 && process.argv[2]==='--help'){console.log('text setup: prune-backups [--directory DIR] [--account NAME] [--keep-backup PATH] (after a healthy update)\nvalidate --config FILE --rules FILE\nunlink-stale [--directory DIR] [--account NAME] [--confirmed] (log out this relaying machine\'s old, unused WhatsApp device)\ninstall --config FILE (--rules FILE | --migration FILE) [--upgrade] [--host HOST]\ndoctor [--round-trip ID] | resume-point | repair | discover [--host HOST] | convert --source FILE --host HOST --output FILE | sync-rules --host HOST | link --phone-stdin [--host HOST]\nUse --directory DIR for local runtime operations; remote setup uses its default destination. --account NAME selects an account.\nSee skills/text/references/operations.md for config format, optional conversion inputs and the user-present live round.');return;}
   const [cmd, ...args] = process.argv.slice(2), flags = {};
   for (let i = 0; i < args.length; i++) {
     if (['--upgrade','--phone-stdin','--window','--confirmed'].includes(args[i])) {insist(!flags[args[i]],'SETUP_OPTION','Repeated option'); flags[args[i]] = true; continue; }
     insist(args[i]!=='--phone','PHONE_STDIN_REQUIRED','Use --phone-stdin so phone digits never appear in process listings');
-    insist(['--directory', '--account', '--config', '--rules', '--source', '--output', '--host', '--round-trip', '--env', '--plist', '--sent-index', '--migration'].includes(args[i]) && args[i + 1] && !flags[args[i]], 'SETUP_OPTION', 'Unknown, repeated or missing setup option'); flags[args[i]] = args[++i];
+    insist(['--keep-backup', '--directory', '--account', '--config', '--rules', '--source', '--output', '--host', '--round-trip', '--env', '--plist', '--sent-index', '--migration'].includes(args[i]) && args[i + 1] && !flags[args[i]], 'SETUP_OPTION', 'Unknown, repeated or missing setup option'); flags[args[i]] = args[++i];
   }
-  const options = { 'unlink-stale':['--directory','--confirmed'], validate:['--config','--rules','--directory'], install: ['--directory', '--host','--config', '--rules', '--upgrade', '--migration'], doctor: ['--directory', '--round-trip'], 'resume-point':['--directory'], repair: ['--directory', '--round-trip'], discover: ['--host'], convert: ['--source', '--output', '--host', '--env', '--plist', '--sent-index'], 'sync-rules': ['--directory', '--rules', '--host'], link: ['--directory', '--host', '--phone-stdin', '--window'] };
-  insist(options[cmd], 'SETUP_COMMAND', 'Use validate, install, doctor, repair, resume-point, discover, convert, sync-rules, link or unlink-stale');
+  const options = { 'prune-backups':['--directory','--keep-backup'], 'unlink-stale':['--directory','--confirmed'], validate:['--config','--rules','--directory'], install: ['--directory', '--host','--config', '--rules', '--upgrade', '--migration'], doctor: ['--directory', '--round-trip'], 'resume-point':['--directory'], repair: ['--directory', '--round-trip'], discover: ['--host'], convert: ['--source', '--output', '--host', '--env', '--plist', '--sent-index'], 'sync-rules': ['--directory', '--rules', '--host'], link: ['--directory', '--host', '--phone-stdin', '--window'] };
+  insist(options[cmd], 'SETUP_COMMAND', 'Use validate, install, doctor, repair, resume-point, discover, convert, sync-rules, link, unlink-stale or prune-backups');
   for (const flag of Object.keys(flags)) insist(flag === '--account' || options[cmd].includes(flag), 'OPTION_NOT_APPLICABLE', `${flag} does not apply to ${cmd}`);
   insist(!(['link','install'].includes(cmd) && flags['--host'] && flags['--directory']), 'REMOTE_DIRECTORY_UNSUPPORTED', 'Remote setup uses the host’s installed default runtime');
   const installedDirectory = path.resolve(__dirname, '../..');
   const installed = read(path.join(installedDirectory, 'config.json'), {});
   const directory = runtimeDirectory(flags['--directory'] || process.env.TEXT_HOME, flags['--account'] || process.env.TEXT_ACCOUNT || installed.account || 'main', installedDirectory);
   let result;
-  if (cmd === 'install') result = await (flags['--host']?installRemote:install)({ directory,host:flags['--host'], config: { ...read(flags['--config'], null), account: flags['--account'] || process.env.TEXT_ACCOUNT || 'main' }, bundle: flags['--rules'] ? read(flags['--rules'], null) : undefined, upgrade: flags['--upgrade'], migration: flags['--migration'] ? read(flags['--migration'], null) : undefined });
+  if(cmd==='prune-backups') {
+    const root=(flags['--account'] || 'main')==='main'?directory:path.resolve(directory,'../..');
+    result={ok:true,pruned:publishInstallation(root,()=>pruneBackups(directory,flags['--keep-backup']))};
+  }
+  else if (cmd === 'install') result = await (flags['--host']?installRemote:install)({ directory,host:flags['--host'], config: { ...read(flags['--config'], null), account: flags['--account'] || process.env.TEXT_ACCOUNT || 'main' }, bundle: flags['--rules'] ? read(flags['--rules'], null) : undefined, upgrade: flags['--upgrade'], migration: flags['--migration'] ? read(flags['--migration'], null) : undefined });
   else if(cmd==='validate'){insist(flags['--config']&&flags['--rules'],'VALIDATE_ARGUMENT','validate needs --config and --rules');const config=configOK(read(flags['--config'],null));result={ok:true,bundle:require('../engine/lib/rules.cjs').validateWiring(config,validate(read(flags['--rules'],null)))};}
   else if (cmd === 'unlink-stale') result=await unlinkStale({directory,confirmed:!!flags['--confirmed']});
   else if (cmd === 'resume-point') result=await resumePoint({directory});
@@ -418,7 +447,7 @@ async function main() {
           console.log(JSON.stringify({ ok: true, linked: true, roundTrip: 'not-verified' })); wa?.close(); resolve();
         }, onError: reject }).then(api => { wa = api; }).catch(reject);
     }); } catch (e) { window?.show('failed ' + e.message); throw e; } finally { wa?.close(); } return;
-  } else insist(false, 'SETUP_COMMAND', 'Use validate, install, doctor, repair, resume-point, discover, convert, sync-rules or link');
+  } else insist(false, 'SETUP_COMMAND', 'Use validate, install, doctor, repair, resume-point, discover, convert, sync-rules, link, unlink-stale or prune-backups');
   console.log(JSON.stringify(result)); if (result.ok === false) process.exitCode = 1;
 }
 if (require.main === module) main().catch(e => { console.error(JSON.stringify({ ok: false, code: e.code || 'SETUP_FAILED', error: e.message })); process.exitCode = 1; });

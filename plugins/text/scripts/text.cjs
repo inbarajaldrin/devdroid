@@ -40,7 +40,7 @@ function parse(argv, env = process.env) {
     media = { kind, name: path.basename(file), source: path.resolve(file), size, ...(inline ? { data: fs.readFileSync(file).toString('base64') } : {}), ...(flags['--ptt'] ? { ptt: true } : {}) };
   }
   insist(!flags['--ptt'] || media?.kind === 'audio', 'MEDIA_CONFLICT', '--ptt requires --audio');
-  // The header chosen for this message at setup: the chat's label, the owner's own text, or none.
+  // The header chosen for this message at setup: the chat's label, the user’s own text, or none.
   insist(!(flags['--header'] && flags['--header-text']) && [undefined, 'label', 'none'].includes(flags['--header']), 'OPTION_VALUE', '--header takes label or none; custom text uses --header-text');
   const header = flags['--header-text'] !== undefined ? { text: flags['--header-text'] } : flags['--header'];
   const id = flags['--uuid'] || env.CODEX_THREAD_ID || env.CODEX_SESSION_ID || env.CLAUDE_CODE_SESSION_ID;
@@ -60,7 +60,8 @@ function parse(argv, env = process.env) {
   insist(cmd === 'agents' || positional.length <= (['send', 'unsend'].includes(cmd) ? 2 : ['find', 'members', 'resolve', 'respond'].includes(cmd) ? 1 : 0), 'EXTRA_ARGUMENT', 'Too many positional arguments');
   const account = flags['--account'] || env.TEXT_ACCOUNT || 'main'; accountDirectory('/unused', account);
   insist(!flags['--stdin'] || positional.length===0,'EXTRA_ARGUMENT','--stdin reads the entire response from standard input');
-  return { payload, via: flags['--via'], relay: flags['--relay'], account,stdin:!!flags['--stdin'], callerReceipt, caller: target && { target, name: identity(target, env) } };
+  // A caller known only by its id carries no name: the engine looks up its current one, so a bare "claude" never stands in for it.
+  return { payload, via: flags['--via'], relay: flags['--relay'], account,stdin:!!flags['--stdin'], callerReceipt, caller: target && { target, name: target.name || target.cwd ? identity(target, env) : undefined } };
 }
 async function main(argv = process.argv.slice(2)) {
   if (argv.length === 1 && argv[0] === '--help') { console.log('text send <chat> <message> | respond --stdin --delivery-id ID < answer.txt | find <name> | resolve <name> | members <chat> | ping | status | index | roster | rules-get | request < JSON\nPlace options after the command: --account NAME --via HOST --plain --confirmed --reply-to ID --as NAME --uuid ID --agent claude|codex --target-host HOST --header label|none --header-text TEXT\nMedia: --image PATH --video PATH --gif PATH --sticker PATH --file PATH --audio PATH [--ptt]\nrequest reads {"cmd":"operation",...}; operation-specific options are documented in references/operations.md.'); return; }
@@ -99,7 +100,7 @@ async function main(argv = process.argv.slice(2)) {
   const via = parsed.via;
   // Responses and local rule edits always enter the engine that owns the agent.
   const result = via ? await remote(via, parsed.payload) : await request(path.join(directory, 'engine.sock'), parsed.payload);
-  // Removing a group's members needs its admin; when that is the owner's other number, use it.
+  // Removing a group's members needs its admin; when that is the user’s other number, use it.
   if (!result.ok && result.code === 'NOT_GROUP_ADMIN' && !via && !argv.includes('--account') && !process.env.TEXT_ACCOUNT) {
     for (const other of ['main', config.othersAccount].filter(a => a && a !== parsed.account)) {
       const otherDirectory = runtimeDirectory(base, other, installedDirectory);
@@ -112,7 +113,7 @@ async function main(argv = process.argv.slice(2)) {
   if (parsed.payload.cmd === 'agents' && result.ok) console.log(result.text); else console.log(JSON.stringify(result));
   if (!result.ok) process.exitCode = 1;
 }
-// With two numbers, the engine asks the owner the first time an agent messages a person which number
+// With two numbers, the engine asks the user the first time an agent messages a person which number
 // speaks to them, and saves the answer. A name only the other number knows is resolved here to its chat.
 function twoNumbers(payload, config, directory, base, installedDirectory) {
   const other = config.othersAccount;

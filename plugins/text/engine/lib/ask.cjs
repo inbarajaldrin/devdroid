@@ -77,7 +77,7 @@ class Ask {
       // A worker that has exited, cleanly or not, cannot take more input; its last message was already settled.
       if(root?.closed){const workers=this.workers();delete workers[key];this.saveWorkers(workers);pending=undefined;}
       else{
-        if(JSON.stringify(pending.permissions || null)!==JSON.stringify(target.permissions || null)){fs.rmSync(temp,{recursive:true,force:true});insist(false,'ASK_WORKER_PERMISSIONS_CHANGED','The chosen permissions changed. Apply them to the existing agent or choose a new homeKey before the owner resends; the old worker was not reused.');}
+        if(JSON.stringify(pending.permissions || null)!==JSON.stringify(target.permissions || null)){fs.rmSync(temp,{recursive:true,force:true});insist(false,'ASK_WORKER_PERMISSIONS_CHANGED','The chosen permissions changed. Apply them to the existing agent or choose a new homeKey before the user resends; the old worker was not reused.');}
         args.push('--worker-input',pending.rootReceipt);
       }
     }else if(pending && !(target.kind==='home' && homes[key])){
@@ -135,7 +135,7 @@ class Ask {
         const id=typed.threadId || typed.sessionId || meta?.threadId || meta?.sessionId;
         if(typeof id==='string' && id)error.assignment={agent:target.agent,id};
       }
-      // Agent failures always need repair and the owner's explicit resend.
+      // Agent failures always need repair and the user’s explicit resend.
       // A missing session is not a momentary WhatsApp transport failure.
       error.retryable = false;
       throw error;

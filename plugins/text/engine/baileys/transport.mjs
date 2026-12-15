@@ -6,6 +6,7 @@ import { pipeline } from 'node:stream/promises';
 import store from '../lib/store.cjs';
 import rules from '../lib/rules.cjs';
 import errors from '../lib/errors.cjs';
+import actions from './actions.cjs';
 import inbound from '../lib/inbound-guard.cjs';
 import authFiles from '../lib/auth.cjs';
 import intakeFiles from '../lib/intake.cjs';
@@ -261,9 +262,9 @@ export async function transport({ directory, config, login = false, phone, onMes
       insist(matches.length === 1, 'CHAT_UNRESOLVED', `Resolve one exact chat JID first; ${matches.length} names match`);
       return matches[0][0];
     },
-    // Read ticks are the owner's sign that an agent accepted the message.
+    // Read ticks are the user’s sign that an agent accepted the message.
     async markRead(key) { requireReady(); await sock.readMessages([key]); },
-    // WhatsApp's own actions, by their Baileys name; the engine decides which need the owner's word.
+    classifyAction: actions.classify,
     async act(method, args = []) {
       requireReady();
       insist(typeof sock[method] === 'function', 'UNKNOWN_ACTION', 'WhatsApp has no action ' + method);

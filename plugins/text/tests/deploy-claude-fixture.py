@@ -18,9 +18,9 @@ if os.environ.get('DIRTY_WHEN') == args[-1]:
     Path(os.environ['DIRTY_FILE']).write_text('concurrent edit')
 if os.environ.get('FAIL_MARKETPLACE') and args[:2] == ['plugin', 'marketplace']:
     sys.exit('fixture marketplace failed')
-if (os.environ.get('FAIL_PLUGIN') or os.environ.get('FAIL_PLUGIN_NAME') == args[-1]) and args[:2] == ['plugin', 'update']:
+if (os.environ.get('FAIL_PLUGIN') or os.environ.get('FAIL_PLUGIN_NAME') == args[-1]) and args[:2] == ['plugin', 'install']:
     sys.exit('fixture plugin update failed')
-if args[:2] == ['plugin', 'update']:
+if args[:2] == ['plugin', 'install']:
     plugin = args[-1].split('@')[0]
     if os.environ.get('SKIP_INSTALL') != plugin:
         commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=market, text=True).strip()
@@ -32,4 +32,9 @@ if args[:2] == ['plugin', 'update']:
         installed = json.loads((registry / 'installed_plugins.json').read_text())
         installed['plugins'][args[-1]] = [{'installPath': str(destination), 'gitCommitSha': commit}]
         (registry / 'installed_plugins.json').write_text(json.dumps(installed))
-print('updated')
+if args[:2] == ['plugin', 'install']:
+    settings = home / '.claude/settings.json'
+    value = json.loads(settings.read_text()) if settings.exists() else {}
+    value.setdefault('enabledPlugins', {})[args[-1]] = True
+    settings.write_text(json.dumps(value))
+print('installed')

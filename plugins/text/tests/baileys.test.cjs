@@ -322,6 +322,10 @@ test('a ✅ reaction goes on the exact message, and its echo is not input', asyn
 test('WhatsApp actions pass through by name: forwarding a recent message, older history, and plain JSON answers', async t => {
   const f = await fixture(t);
   await assert.rejects(f.wa.act('noSuchMethod', []), { code: 'UNKNOWN_ACTION' });
+  const newsletterArgs=['Updates','Project news'];
+  f.sock.newsletterCreate=async(...args)=>({args});
+  assert.equal(f.wa.classifyAction('newsletterCreate',newsletterArgs).need,'word');
+  assert.deepEqual(await f.wa.act('newsletterCreate',newsletterArgs),{args:newsletterArgs});
   f.handlers['messages.upsert']({ messages: [{ key: { remoteJid: 'project@g.us', id: 'SEEN1', participant: 'friend@lid' }, message: { conversation: 'forward me' } }] });
   await f.wa.act('sendMessage', ['owner@lid', { forward: { remoteJid: 'project@g.us', id: 'SEEN1' } }, { messageId: 'D3D0' + '1'.repeat(28) }]);
   assert.equal(f.sends.at(-1).content.forward.message.conversation, 'forward me');assert.equal(f.sends.at(-1).options.messageId, 'D3D0' + '1'.repeat(28));

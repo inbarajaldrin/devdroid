@@ -15,6 +15,7 @@ const { parse } = require('../scripts/text.cjs');
 const { Engine } = require('../engine/lib/engine.cjs');
 const { proxy } = require('../engine/lib/proxy.cjs');
 const { write } = require('../engine/lib/store.cjs');
+const {inputCompletion}=require('./helpers/engine-fixtures.cjs');
 function temp(t) { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'text-io-')); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; }
 test('real Unix client entrance delivers the complete request to a fake WhatsApp socket', async t => {
   const dir = temp(t), socket = path.join(dir, 'fake.sock');
@@ -77,7 +78,8 @@ test('signed linked/unlinked forwarding preserves mentions, draft approval, medi
     forward:async(host,req)=>{assert.equal(host,'local');wire.push(req);return linked.request(req);},
     ask:{deliver:async(...args)=>{asks.push(args);return {status:'delivered'};}}});
   const m=require('../engine/lib/normalize.cjs').normalize({key:{id:'question',remoteJid:'group@g.us',participant:'friend@lid'},message:{extendedTextMessage:{text:'hi',contextInfo:{mentionedJid:['bot@lid']}}}},['bot@lid']);
-  await linked.receive(m);assert.equal(asks.length,1);
+  const complete=inputCompletion(box);
+  await linked.receive(m);await complete();assert.equal(asks.length,1);
   const draft=await box.request({cmd:'respond',deliveryId:Object.keys(box.state.deliveries)[0],message:'answer'});
   assert.equal(sends[0].chat,'owner@lid');
   await linked.receive({id:'approval',chat:'owner@lid',senders:['owner@lid'],text:'send '+draft.draftId});
@@ -102,9 +104,11 @@ test('a trigger and multiple tags reach local and linked agents once each throug
     wa:{messageId:require('./native-id.cjs').nativeId,send:async()=>assert.fail('no posts during delivery')},ask:{deliver:async(target,prompt)=>{asks.push({target,prompt});return {status:'delivered'};}}});
   engines.local.agentList=async()=>({agents:targets.map(target=>({...target,sessionId:target.id,handle:target.name,unique:true}))});
   engines.box.agentList=async()=>assert.fail('signed input carries the resolved running names');
+  const complete=inputCompletion(engines.box);
   const message={id:'calls',chat:'project@g.us',senders:['owner@lid'],text:'@helper @worker @chat-agent @helper status'};
   const result=await engines.local.receive(message);
   assert.equal(result.deliveryIds.length,3);
+  await complete();
   assert.deepEqual(asks.map(a=>a.target.id).sort(),targets.map(t=>t.id).sort());
   assert.equal(envelopes.filter(r=>r.envelope?.payload.kind==='inbound').length,1);
   assert.equal(Object.keys(engines.local.state.deliveries).length,1);assert.equal(Object.keys(engines.box.state.deliveries).length,2);
@@ -129,7 +133,7 @@ test('confirmed rule changes replicate with prepare/commit and block unsafe stal
   await assert.rejects(engines.local.receive({id:'conflict',chat:'owner@lid',senders:['owner@lid'],text:'confirm '+again.proposalId}),{code:'RULE_CONFLICT'});
   assert.deepEqual(engines.local.rules(),next);
 });
-test('SSH intake failures are held until genuine owner resend and the peer dedupes input',async t=>{
+test('SSH intake failures are held until the user resends and the peer dedupes input',async t=>{
   const dir=temp(t),engines={},sent=[],asks=[];
   const target={kind:'live',agent:'codex',id:'11111111-1111-4111-8111-111111111111',host:'box'};
   const rulesFile=path.join(dir,'rules.json');write(rulesFile,{version:1,rules:[{chat:'jobs@g.us',label:'Jobs',target,answerMode:'answer',allow:['friend@lid'],triggers:{every:true}}]});
@@ -138,9 +142,10 @@ test('SSH intake failures are held until genuine owner resend and the peer dedup
   for(const host of ['local','box'])engines[host]=new Engine({config:{host,homeHost:'local',ownerChat:'owner@lid',owners:['owner@lid'],machines:['local','box'],aiPrefix:'AI: ',...(host==='local'?{proxyReceivers:['box']}:{linkedVia:'local'})},rulesFile,stateFile:path.join(dir,host+'.json'),forward:network,
     wa:{messageId:require('./native-id.cjs').nativeId,send:async(chat,text,options)=>{sent.push({chat,text});return {key:{id:options.id}};}},ask:{deliver:async()=>{asks.push('delivered');return {status:'delivered'};}}});
   const m={id:'forward-me',chat:'jobs@g.us',senders:['friend@lid'],text:'hi'};
+  const complete=inputCompletion(engines.box);
   await assert.rejects(engines.local.receive(m),/offline/);assert.equal(engines.local.retryQueue.count(),0);assert.equal(sent[0].chat,'owner@lid');
   offline=false;await engines.local.retry();assert.equal(asks.length,0);
-  const held=Object.values(engines.local.state.failures)[0];await engines.local.receive({id:'resend',chat:'owner@lid',senders:['owner@lid'],text:'resend '+held.id});assert.equal(asks.length,1);
+  const held=Object.values(engines.local.state.failures)[0];await engines.local.receive({id:'resend',chat:'owner@lid',senders:['owner@lid'],text:'resend '+held.id});await complete();assert.equal(asks.length,1);
   assert.equal((await engines.local.receive(m)).duplicate,true);assert.equal(asks.length,1);
 });
 test('a lost rule-commit acknowledgement cannot cause rollback of an already committed peer',async t=>{
@@ -171,21 +176,22 @@ test('proxy keeps the linked transport positive non-delivery signal',async()=>{
   const p=proxy({host:'local',directory:'/unused',send:async()=>({ok:false,code:'WA_RECONNECTING',notDelivered:true,error:'Not submitted'})});
   await assert.rejects(p.resolve('me'),e=>e.code==='WA_RECONNECTING'&&e.notDelivered===true&&require('../engine/lib/failure.cjs').transient(e));
 });
-test('a peer-held agent failure has one owner and genuine resend reaches that owner',async t=>{
+test('the receiving engine retains agent failures and accepts the user’s resend',async t=>{
   const dir=temp(t),engines={},sends=[],rulesFile=path.join(dir,'rules.json'),target={kind:'live',agent:'codex',host:'box',id:'11111111-1111-4111-8111-111111111111'};
   write(rulesFile,{version:1,rules:[{chat:'jobs@g.us',target,answerMode:'answer',allow:['friend@lid'],triggers:{every:true}}]});
   const common={homeHost:'local',ownerChat:'owner@lid',owners:['owner@lid'],aiPrefix:'AI: ',machines:['local','box']};
   const forward=async(host,req)=>{try{return await engines[host].request(req);}catch(e){return {ok:false,code:e.code,error:e.message,held:e.held,failureId:e.failureId,notDelivered:e.notDelivered};}};
   engines.local=new Engine({config:{...common,host:'local',proxyReceivers:['box']},rulesFile,stateFile:path.join(dir,'local.json'),forward,ask:{},wa:{messageId:require('./native-id.cjs').nativeId,status:async()=>({ready:true,linked:true}),send:async(chat,text)=>sends.push({chat,text})}});
   let fail=true,calls=0;const prompts=[];engines.box=new Engine({config:{...common,host:'box',linkedVia:'local'},rulesFile,stateFile:path.join(dir,'box.json'),forward,wa:proxy({host:'local',directory:dir,send:forward}),ask:{deliver:async(_target,prompt)=>{calls++;prompts.push(prompt);if(fail)throw Object.assign(new Error('unreachable'),{notDelivered:true});return {status:'delivered'};}}});
-  await assert.rejects(engines.local.receive({id:'original',chat:'jobs@g.us',senders:['friend@lid'],text:'question'}));
+  const complete=inputCompletion(engines.box);
+  assert.equal((await engines.local.receive({id:'original',chat:'jobs@g.us',senders:['friend@lid'],text:'question'})).status,'accepted');await complete();
   assert.equal(Object.keys(engines.local.state.failures).length,0);const held=Object.values(engines.box.state.failures);assert.equal(held.length,1);assert.ok(sends.every(s=>s.chat==='owner@lid'));
   fail=false;await engines.local.receive({id:'owner-resend',chat:'owner@lid',senders:['owner@lid'],text:'resend '+held[0].id});assert.equal(calls,2);assert.equal(engines.box.state.failures[held[0].id].status,'sent');
   engines.local.wa.download=async()=>{throw new Error('fetch failed');};
   await assert.rejects(engines.local.receive({id:'voice',chat:'jobs@g.us',senders:['friend@lid'],text:'voice question',media:{kind:'voice note',extension:'ogg'}}),{code:'MEDIA_INTAKE_FAILED'});
   const mediaHold=Object.values(engines.local.state.failures)[0];assert.equal(calls,2);assert.equal(mediaHold.acceptance,'not-delivered');
   const mediaFile=path.join(dir,'source.ogg');fs.writeFileSync(mediaFile,'voice bytes');engines.local.wa.download=async()=>mediaFile;
-  await engines.local.receive({id:'resend-voice',chat:'owner@lid',senders:['owner@lid'],text:'resend '+mediaHold.id});assert.equal(calls,3);assert.match(prompts.at(-1),/Transcribe locally/);assert.equal(engines.local.state.failures[mediaHold.id].status,'sent');
+  await engines.local.receive({id:'resend-voice',chat:'owner@lid',senders:['owner@lid'],text:'resend '+mediaHold.id});await complete();assert.equal(calls,3);assert.match(prompts.at(-1),/Transcribe locally/);assert.equal(engines.local.state.failures[mediaHold.id].status,'sent');
 });
 test('JSON entrance requires cmd and preserves the documented inspection receipt',async t=>{
   const dir=temp(t),socket=path.join(dir,'engine.sock');let calls=0,actual;
@@ -205,6 +211,10 @@ test("an agent's JSON send carries its own name; a job with no agent stays plain
   const invoke=(payload,env)=>{const p=promisify(execFile)(process.execPath,[path.resolve(__dirname,'../scripts/text.cjs'),'request'],{env});p.child.stdin.end(JSON.stringify(payload));return p;};
   await invoke({cmd:'send',chat:'group@g.us',message:'hi'},{...base,CLAUDE_CODE_SESSION_ID:'11111111-1111-4111-8111-111111111111'});
   assert.equal(actual.target.id,'11111111-1111-4111-8111-111111111111');assert.equal(actual.target.agent,'claude');
+  // Known only by its id, the session sends no placeholder name, so the engine uses its current one.
+  assert.equal(actual.name,undefined);
+  await invoke({cmd:'send',chat:'group@g.us',message:'hi'},{...base,TEXT_TARGET:JSON.stringify({kind:'live',agent:'claude',host:'box',id:'11111111-1111-4111-8111-111111111111',name:'reviewer'})});
+  assert.equal(actual.name,'reviewer');
   await invoke({cmd:'send',chat:'group@g.us',message:'reminder'},base);
   assert.equal(actual.target,undefined);
 });

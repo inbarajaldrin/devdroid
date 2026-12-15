@@ -1,6 +1,6 @@
 // A delivered message's agent session, read from its own history file on this machine: whether the agent has taken
 // the message into a turn (it then gets read ticks), and whether the session is stuck on a question box nobody has
-// answered (the owner is then told, with the question). Nothing here guesses from wording: a user turn carrying the
+// answered (the user is then told, with the question). Nothing here guesses from wording: a user turn carrying the
 // delivery's id, and a question tool call with no result after it, are records the session itself wrote.
 const fs = require('node:fs');
 const os = require('node:os');
@@ -54,7 +54,7 @@ function sessionState(sessionId, home) {
   const file = historyFile(sessionId, home); if (!file) return null;
   const entries = recent(file); return entries ? { entries } : null;
 }
-// The owner's notice: who is waiting, on what, and how to answer it.
+// The user’s notice: who is waiting, on what, and how to answer it.
 function questionNotice(name, host, sessionId, q) {
   const lines = [`@${name || 'agent'} is waiting on a question in its terminal${host ? ' on ' + host : ''}, so your message is queued behind it:`];
   q.questions.forEach((x, n) => lines.push(`${q.questions.length > 1 ? n + 1 + '. ' : ''}${x.question}${x.options.length ? '\n   ' + x.options.join(' / ') : ''}`));

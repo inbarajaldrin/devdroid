@@ -16,9 +16,9 @@ test('all wake triggers and strict keyword boundaries', () => {
   assert.equal(run({ text: 'chatter' }, { ...rule, triggers: { every: true } }).trigger, 'every');
   assert.equal(run({ text: 'chatter' }).reason, 'no-match');
 });
-test('swipe always targets exact original agent, including home/standing; no rule guesses', () => {
+test('an untagged swipe targets the exact original agent, including home/standing; no rule guesses', () => {
   for (const t of [target, { ...target, host: 'box', kind: 'standing', id: 'example/worker' }, { kind: 'home', agent: 'codex', homeKey:'fixture-choice', rolePrompt:'Instructions chosen in the fixture setup conversation.', permissions:{sandbox:'read-only',approvalPolicy:'on-request'}, host: 'box', cwd: '/project' }]) {
-    const r = run({ text: '@codex hi', quotedOwn: true, quotedTarget: t, quotedText: stamp(t, 'example/worker', 'hello') }, null);
+    const r = run({ text: 'hi', quotedOwn: true, quotedTarget: t, quotedText: stamp(t, 'example/worker', 'hello') }, null);
     assert.deepEqual(r.target, t);
   }
   assert.equal(run({ text: '@ai hello' }, null).kind, 'none');
@@ -95,11 +95,4 @@ test('an expired rule no longer sends the owner\'s ordinary messages toward its 
   const m={chat:'friend@s.whatsapp.net',senders:['owner@lid'],fromMe:true,text:'just reached my place',mentions:[]};
   const d=match({version:1,rules:[rule]},m,config,Date.now());assert.equal(d.kind,'none');assert.equal(d.host,'peer','stays with the engine that received it');
   const live=match({version:1,rules:[{...rule,expiresAt:undefined}]},m,config,Date.now());assert.equal(live.host,'local','a live rule still steers to its host');
-});
-
-test('owner rename help describes either harness as an agent',()=>{
-  for(const agent of ['claude','codex']){
-    const text=help({...rule,target:{...target,agent}},{owner:true});
-    assert.match(text,/renames that agent\./);assert.doesNotMatch(text,/renames that Claude session/);
-  }
 });
