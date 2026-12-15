@@ -9,6 +9,12 @@
   },
   "plugins": [
     {
+      "name": "devdroid",
+      "source": "./plugins/devdroid",
+      "description": "Update devdroid plugins and installed runtimes, with release notes and update notices.",
+      "category": "development"
+    },
+    {
       "name": "session-tools",
       "source": "./plugins/session-tools",
       "description": "Agents working together: message any Claude Code session or Codex thread, delegate work or ask for a review, search past sessions, fork one, and hand work over.",
@@ -48,9 +54,9 @@
       ]
     },
     {
-      "name": "docs",
-      "source": "./plugins/docs",
-      "description": "Help building for Apple platforms and Windows, working from their current documentation.",
+      "name": "apple-docs",
+      "source": "./plugins/apple-docs",
+      "description": "Build for iPhone, iPad, Mac, Apple Watch, Apple TV and Vision Pro from Apple's current documentation.",
       "category": "documentation",
       "tags": [
         "docs",
@@ -59,10 +65,15 @@
         "swiftui",
         "macos",
         "ios",
-        "windows",
-        "dotnet",
         "live-fetch"
       ]
+    },
+    {
+      "name": "windows-docs",
+      "source": "./plugins/windows-docs",
+      "description": "Build Windows apps, tools and installers from Microsoft's current documentation.",
+      "category": "documentation",
+      "tags": ["docs", "windows", "dotnet", "live-fetch"]
     },
     {
       "name": "text",

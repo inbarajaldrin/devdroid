@@ -1,20 +1,35 @@
 # Disposable test homes
 
-Node test files load `home.cjs` before application imports. Pytest suites load
-`isolated_home` from their collection-time `conftest.py`; capture-window's unittest
-modules load it through `tests/environment.py`. Plain suite commands need no
-isolation environment variables.
+Node test files load `home.cjs` before application imports. Every Python test
+module imports its local `environment.py` first (after any `__future__` directives).
+Use this entrance so both package-based runners and direct file execution work:
+
+```python
+if __package__:
+    from . import environment
+else:
+    import environment
+```
+
+That bootstrap loads `isolated_home` before test or application code, including
+under pytest, unittest and direct execution. Plain suite commands need no
+isolation environment variables. Keep `environment.py` beside new test modules;
+its `test-support` path must point to this checkout.
 
 Each test process gets a temporary HOME, CODEX_HOME, CLAUDE_CONFIG_DIR, XDG roots
-and plugin state directories. Node and Python children inherit their fixture
-homes and filesystem guards through NODE_OPTIONS and PYTHONPATH. Access to the
+and plugin state directories. The bootstrap resolves the temporary home before
+publishing it, so HOME and resolved paths agree even where the temporary directory
+has a symlink alias. Repeated suite imports reuse that process's existing home.
+Node and Python children inherit their fixture homes and filesystem guards through
+NODE_OPTIONS and PYTHONPATH. Access to the
 real home outside the worktree is refused, including paths reached through symlinks.
 A caught refusal still fails the process. The explicit TEXT_BAILEYS_PACKAGE and
 its sibling dependencies are read-only inputs; Python's installed library code
 can also be read. Application code never imports this test support.
 
-The text suite checks the Node entry points and exercises both child-process
-guards without opening a real file. Keep the bootstrap first when adding tests.
+The text suite checks the Node and Python entry points and exercises both
+child-process guards without opening a real file. Keep the bootstrap first when
+adding tests.
 
 For a complete read-only tree proof, run this before and after the suites:
 

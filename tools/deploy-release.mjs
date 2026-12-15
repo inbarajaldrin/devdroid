@@ -36,6 +36,13 @@ export function verifyRemoteAsk({host,release,run}) {
   return invokeRemote(host,run,{action:'verify',commit:release.commit});
 }
 
+export function localPlugins({release,source,run}) {
+  const r=run('python3',['-c',helper],{input:JSON.stringify({action:'local-update',commit:release.commit,bundle:release.bundle,source})});
+  let info;try{info=JSON.parse(r.out.trim());}catch{throw new Error(r.out.trim()||'No local plugin deployment receipt');}
+  if(!r.ok||!info.ok)throw new Error(info.error||r.out);
+  return {ok:true,out:'',detail:`${info.after}; ${info.completed.length} plugins deployed`};
+}
+
 export function remotePlugins({host,release,run}) {
   const ssh = (command,options={}) => run('ssh',['-o','BatchMode=yes',host,command],options);
   const invoke = request => invokeRemote(host,run,request);

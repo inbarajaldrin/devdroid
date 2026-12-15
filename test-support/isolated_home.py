@@ -1,4 +1,4 @@
-"""Collection-time HOME isolation and an audit guard for real user state."""
+"""Import-time HOME isolation and an audit guard for real user state."""
 import atexit
 import json
 import os
@@ -10,7 +10,7 @@ import tempfile
 REAL_HOME = Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()
 WORKSPACE = Path(__file__).resolve().parents[1]
 _scratch = None if os.environ.get("DEVDROID_TEST_ROOT") else tempfile.TemporaryDirectory(prefix="devdroid-tests-")
-HOME = Path(_scratch.name if _scratch else os.environ["HOME"])
+HOME = Path(_scratch.name).resolve() if _scratch else Path(os.environ["HOME"])
 _homes = {
     "HOME": HOME, "USERPROFILE": HOME,
     "CODEX_HOME": HOME / ".codex", "CLAUDE_CONFIG_DIR": HOME / ".claude",

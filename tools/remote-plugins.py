@@ -1,4 +1,4 @@
-"""Run on the selected host over SSH; JSON requests, argv-based git/Claude calls."""
+"""Run on the selected host over SSH, or on this machine for local-update; JSON requests, argv-based git/Claude calls."""
 import hashlib
 import glob
 import json
@@ -46,13 +46,166 @@ def clean(checkout):
     return current
 
 
-def deployed(checkout, commit):
+def deployed(checkout, commit, detached=True):
     current = clean(checkout)
     if current['after'] != commit:
         raise ValueError('marketplace update changed the deployed commit')
-    if run('git', 'rev-parse', '--abbrev-ref', 'HEAD', cwd=checkout) != 'HEAD':
+    if detached and run('git', 'rev-parse', '--abbrev-ref', 'HEAD', cwd=checkout) != 'HEAD':
         raise ValueError('marketplace update did not preserve the detached checkout')
     return current
+
+
+def plugin_files(checkout, commit, plugin):
+    catalog = json.loads((checkout / '.claude-plugin/marketplace.json').read_text())
+    source = next(p['source'] for p in catalog['plugins'] if p['name'] == plugin.split('@')[0])
+    if not isinstance(source, str) or not source.startswith('./'):
+        raise ValueError('deployed plugin must have a repository-local source: ' + plugin)
+    prefix = str(Path(source)).rstrip('/') + '/'
+    expected = {}
+    for record in run('git', 'ls-tree', '-rz', commit, '--', source, cwd=checkout).split('\0'):
+        if record:
+            attributes, name = record.split('\t', 1)
+            mode, kind, oid = attributes.split()
+            if kind != 'blob' or not name.startswith(prefix):
+                raise ValueError('unsupported deployed plugin entry: ' + name)
+            expected[name[len(prefix):]] = (mode, oid)
+    if '.claude-plugin/plugin.json' not in expected:
+        raise ValueError('deployed plugin has no manifest: ' + plugin)
+    return expected
+
+
+def verify_plugin(location, expected, plugin):
+    location = Path(location)
+    if not location.is_absolute():
+        raise ValueError('installed plugin path must be absolute: ' + plugin)
+    for name, (mode, oid) in expected.items():
+        file = location / name
+        if file.is_symlink() != (mode == '120000') or mode != '120000' and bool(file.stat().st_mode & 0o111) != (mode == '100755'):
+            raise ValueError('installed plugin file type or executable mode differs: ' + plugin + '/' + name)
+        content = os.readlink(file).encode() if mode == '120000' else file.read_bytes()
+        blob = b'blob ' + str(len(content)).encode() + b'\0' + content
+        if hashlib.new('sha1' if len(oid) == 40 else 'sha256', blob).hexdigest() != oid:
+            raise ValueError('installed plugin differs from deployed content: ' + plugin + '/' + name)
+    actual = set()
+    for folder, directories, files in os.walk(location):
+        directories[:] = [name for name in directories if name not in ('node_modules', '__pycache__', '.pytest_cache', '.git')]
+        actual.update(str((Path(folder) / name).relative_to(location)) for name in files if name != '.DS_Store')
+    extra = sorted(actual - expected.keys())
+    if extra:
+        raise ValueError('installed plugin contains undeployed files: ' + plugin + ': ' + ', '.join(extra[:5]) + (' and more' if len(extra) > 5 else ''))
+
+
+def required_plugins(checkout, installed):
+    """devdroid plugins that installed ones declare as dependencies but are not installed."""
+    names = {name.split('@')[0] for name in installed}
+    missing = []
+    for name in sorted(names):
+        manifest = checkout / 'plugins' / name / '.claude-plugin' / 'plugin.json'
+        if not manifest.exists():
+            continue
+        for dependency in json.loads(manifest.read_text()).get('dependencies') or []:
+            dependency = dependency if isinstance(dependency, str) else dependency.get('name', '')
+            dependency = dependency.split('@')[0]
+            if dependency and dependency not in names and (checkout / 'plugins' / dependency).is_dir() and dependency + '@devdroid' not in missing:
+                missing.append(dependency + '@devdroid')
+    return missing
+
+
+def reinstall_plugin(registry, checkout, commit, plugin, check):
+    entries = json.loads((registry / 'installed_plugins.json').read_text())['plugins'][plugin]
+    entries = entries if isinstance(entries, list) else [entries]
+    expected = plugin_files(checkout, commit, plugin)
+    for entry in entries:
+        scope = entry.get('scope', 'user')
+        if scope not in ('user', 'project', 'local'):
+            raise ValueError('deploy cannot reinstall a policy-managed plugin: ' + plugin)
+        project = Path(entry['projectPath']) if scope != 'user' else checkout
+        settings = registry.parent / 'settings.json' if scope == 'user' else project / '.claude' / ('settings.local.json' if scope == 'local' else 'settings.json')
+        before = json.loads(settings.read_text()) if settings.exists() else {}
+        enabled = before.get('enabledPlugins', {})
+        try:
+            check()
+            # Unlike update, install refreshes a same-version cache. It also
+            # enables the plugin, so restore this scope's exact setting below.
+            run('claude', 'plugin', 'install', '--scope', scope, plugin, cwd=project)
+        finally:
+            current = json.loads(settings.read_text()) if settings.exists() else {}
+            flags = current.setdefault('enabledPlugins', {})
+            if plugin in enabled:
+                flags[plugin] = enabled[plugin]
+            else:
+                flags.pop(plugin, None)
+            if not flags and 'enabledPlugins' not in before:
+                current.pop('enabledPlugins', None)
+            if current != (json.loads(settings.read_text()) if settings.exists() else {}):
+                settings.parent.mkdir(parents=True, exist_ok=True)
+                fd, temporary = tempfile.mkstemp(prefix='.deploy-settings-', dir=settings.parent)
+                try:
+                    with os.fdopen(fd, 'w') as stream:
+                        json.dump(current, stream, indent=2);stream.write('\n')
+                    os.replace(temporary, settings)
+                finally:
+                    Path(temporary).unlink(missing_ok=True)
+        check()
+        installed = json.loads((registry / 'installed_plugins.json').read_text())['plugins'][plugin]
+        installed = installed if isinstance(installed, list) else [installed]
+        found = [row for row in installed if row.get('scope', 'user') == scope and (scope == 'user' or row.get('projectPath') == str(project))]
+        if not found:
+            raise ValueError('reinstall lost plugin scope: ' + plugin + ' ' + scope)
+        for row in found:
+            verify_plugin(row['installPath'], expected, plugin)
+
+
+def migrate_docs(registry, checkout, commit, plugins, check):
+    """Replace legacy docs in each scope after verifying its platform plugins."""
+    legacy = 'docs@devdroid'
+    if legacy not in plugins:
+        return []
+    targets = {'darwin': ['apple-docs'], 'win32': ['windows-docs'],
+               'linux': ['apple-docs', 'windows-docs']}.get(sys.platform)
+    if targets is None:
+        raise ValueError('docs migration supports macOS, Windows and Linux')
+    installed = json.loads((registry / 'installed_plugins.json').read_text())['plugins']
+    entries = installed[legacy]
+    entries = entries if isinstance(entries, list) else [entries]
+    completed = []
+    for entry in entries:
+        scope = entry.get('scope', 'user')
+        if scope not in ('user', 'project', 'local'):
+            raise ValueError('docs is policy-managed; ask your administrator to replace it')
+        project = Path(entry['projectPath']) if scope != 'user' else checkout
+        settings = registry.parent / 'settings.json' if scope == 'user' else project / '.claude' / ('settings.local.json' if scope == 'local' else 'settings.json')
+        flags = json.loads(settings.read_text()).get('enabledPlugins', {}) if settings.exists() else {}
+        for name in targets:
+            plugin = name + '@devdroid'
+            expected = plugin_files(checkout, commit, plugin)
+            current = json.loads((registry / 'installed_plugins.json').read_text())['plugins'].get(plugin, [])
+            current = current if isinstance(current, list) else [current]
+            same_scope = lambda row: row.get('scope', 'user') == scope and (scope == 'user' or row.get('projectPath') == str(project))
+            existing = [row for row in current if same_scope(row)]
+            check()
+            if existing:
+                reinstall_plugin(registry, checkout, commit, plugin, check)
+            else:
+                run('claude', 'plugin', 'install', '--scope', scope, plugin, cwd=project)
+                if flags.get(legacy) is False:
+                    run('claude', 'plugin', 'disable', '--scope', scope, plugin, cwd=project)
+            current = json.loads((registry / 'installed_plugins.json').read_text())['plugins'].get(plugin, [])
+            current = current if isinstance(current, list) else [current]
+            rows = [row for row in current if same_scope(row)]
+            if not rows:
+                raise ValueError('replacement plugin is missing from the original docs scope: ' + plugin)
+            for row in rows:
+                verify_plugin(row['installPath'], expected, plugin)
+            check()
+            if plugin not in plugins:
+                plugins.append(plugin)
+            if plugin not in completed:
+                completed.append(plugin)
+        run('claude', 'plugin', 'uninstall', '--scope', scope, legacy, cwd=project)
+        check()
+    plugins.remove(legacy)
+    return completed
 
 
 def publish_provider(script):
@@ -206,12 +359,19 @@ def verify_ask(checkout, commit, reconcile=False):
     if 'skills/ask/scripts/ask.py' not in expected:
         raise ValueError('deployed commit has no session-tools ask provider')
     providers = []
+    locations = []
     for entry in entries:
         if not isinstance(entry, dict) or not isinstance(entry.get('installPath'), str):
             continue
         location = Path(entry['installPath'])
         if not location.is_absolute() or entry.get('gitCommitSha', commit) != commit:
             continue
+        locations.append(location)
+    # A directory marketplace loads its plugins in place, so the running /ask is the checkout's own copy.
+    known = json.loads((registry.parent / 'known_marketplaces.json').read_text()) if (registry.parent / 'known_marketplaces.json').exists() else {}
+    if entries and known.get('devdroid', {}).get('source', {}).get('source') == 'directory':
+        locations.append(checkout / 'plugins' / 'session-tools')
+    for location in locations:
         try:
             matches = True
             for name, (mode, oid) in expected.items():
@@ -251,7 +411,7 @@ def verify_ask(checkout, commit, reconcile=False):
 request = json.load(sys.stdin)
 result, checkout = {'ok': False, 'completed': []}, None
 try:
-    registry = Path.home() / '.claude/plugins'
+    registry = Path(os.environ.get('CLAUDE_CONFIG_DIR', str(Path.home() / '.claude'))) / 'plugins'
     checkout = Path(json.loads((registry / 'known_marketplaces.json').read_text())['devdroid']['installLocation']).expanduser().resolve()
     # A directory inside another repository is not a marketplace checkout.
     try:
@@ -265,23 +425,36 @@ try:
     result.update(clean(checkout))
     installed = json.loads((registry / 'installed_plugins.json').read_text()).get('plugins', {})
     plugins = [name for name in installed if name.endswith('@devdroid')]
-    if request['action'] == 'update':
+    if request['action'] in ('update', 'local-update'):
         commit, bundle = request['commit'], request['bundle']
-        run('git', 'fetch', '--no-tags', bundle, 'HEAD', cwd=checkout)
-        if run('git', 'rev-parse', 'FETCH_HEAD', cwd=checkout) != commit:
-            raise ValueError('bundle HEAD differs from the deployed commit')
-        clean(checkout)
-        run('git', 'checkout', '--no-overwrite-ignore', '--detach', commit, cwd=checkout)
+        own_source = request['action'] == 'local-update' and checkout == Path(request['source']).resolve()
+        if not own_source:
+            run('git', 'fetch', '--no-tags', bundle, 'HEAD', cwd=checkout)
+            if run('git', 'rev-parse', 'FETCH_HEAD', cwd=checkout) != commit:
+                raise ValueError('bundle HEAD differs from the deployed commit')
+            clean(checkout)
+            run('git', 'checkout', '--no-overwrite-ignore', '--detach', commit, cwd=checkout)
         result['after'] = commit
+        check = lambda: deployed(checkout, commit, detached=not own_source)
+        check()
         run('claude', 'plugin', 'marketplace', 'update', 'devdroid')
-        result.update(deployed(checkout, commit))
-        for plugin in plugins:
-            deployed(checkout, commit)
-            run('claude', 'plugin', 'update', plugin)
+        result.update(check())
+        result['completed'].extend(migrate_docs(registry, checkout, commit, plugins, check))
+        # Plugins that installed ones depend on, such as the devdroid core, are installed when missing.
+        for plugin in required_plugins(checkout, plugins):
+            run('claude', 'plugin', 'install', '--scope', 'user', plugin, cwd=checkout)
+            plugins.append(plugin)
             result['completed'].append(plugin)
-        result.update(deployed(checkout, commit))
-        result['ask'] = verify_ask(checkout, commit, reconcile=True)
-        result.update(deployed(checkout, commit))
+        source = json.loads((registry / 'known_marketplaces.json').read_text())['devdroid'].get('source', {})
+        for plugin in [p for p in plugins if p not in result['completed']]:
+            # A directory marketplace loads its plugins in place from this checkout, which is
+            # already at the deployed commit; only copied installs need refreshing.
+            if source.get('source') != 'directory':
+                reinstall_plugin(registry, checkout, commit, plugin, check)
+            result['completed'].append(plugin)
+        result.update(check())
+        result['ask'] = verify_ask(checkout, commit, reconcile=True) if request['action'] == 'update' else []
+        result.update(check())
     elif request['action'] == 'verify':
         result.update(deployed(checkout, request['commit']))
         result['ask'] = verify_ask(checkout, request['commit'])
