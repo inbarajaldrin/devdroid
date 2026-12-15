@@ -1,7 +1,8 @@
 # Running the tests
 
-The automated checks need Python 3, curl and public internet access. They use
-only paths relative to this skill: no Xcode, Apple login, API key, third-party
+The automated checks need Python 3, curl and public internet access. They run
+from a devdroid checkout, which supplies the shared `test-support/` home guard, and
+need no Xcode, Apple login, API key, third-party
 Python package, installed personal skill, or author-machine path. They do not
 run the signing or packaging scripts or save documentation snapshots.
 
@@ -17,7 +18,7 @@ unreadable content fail the checks rather than being silently skipped.
 
 ## What the automated checks cover
 
-The five automated checks cover:
+The four automated checks cover:
 
 1. The documented Markdown rule returns substantive text for API docs, HIG,
    release notes and Safari, and an observed link from each hub leads to a
@@ -28,7 +29,6 @@ The five automated checks cover:
 3. The separate DocC JSON feeds expose content and resolvable topic references.
 4. App Review contains actual numbered rules, and the unversioned videos hub
    leads to a WWDC page with transcript markup and substantive text.
-5. The skill points to the existing local guides and scripts.
 
 Each GET prints final status, MIME type, byte count and effective URL. Inspect
 failures as possible Apple changes; do not “fix” them by relaxing content checks

@@ -1,0 +1,21 @@
+{
+  "name": "windows-docs",
+  "description": "Build Windows apps, tools and installers from Microsoft's current documentation.",
+  "author": {
+    "name": "Aldrin Inbaraj"
+  },
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/inbarajaldrin/devdroid",
+  "repository": "https://github.com/inbarajaldrin/devdroid",
+  "version": "0.2.0",
+  "dependencies": [
+    "devdroid"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "windows-docs",
+    "shortDescription": "Build Windows apps, tools and installers from Microsoft's current documentation",
+    "developerName": "Aldrin Inbaraj",
+    "category": "Developer Tools"
+  }
+}

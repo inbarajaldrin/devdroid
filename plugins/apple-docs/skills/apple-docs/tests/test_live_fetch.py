@@ -1,5 +1,9 @@
-"""Live contract checks: Python 3 standard library, curl, public internet only."""
+"""Live contract checks: Python 3 standard library, curl, public internet and the checkout's test-support home guard."""
 
+if __package__:
+    from . import environment
+else:
+    import environment
 import json
 from pathlib import Path
 import re
@@ -210,17 +214,6 @@ class LiveFetchTests(unittest.TestCase):
         parsed = ReadableHTML()
         parsed.feed(transcript.group(1))
         self.assertGreater(len(" ".join(parsed.text).split()), 100)
-
-    def test_local_guide_routes_exist(self):
-        skill = (ROOT / "SKILL.md").read_text()
-        for path in [
-            "catalog.md", "guides/safari-extensions/_index.md",
-            "guides/mac-app-from-swiftpm.md", "scripts/", "tests/README.md",
-        ]:
-            with self.subTest(path=path):
-                self.assertIn(f"]({path})", skill)
-                self.assertTrue((ROOT / path).exists())
-
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -6,7 +6,8 @@ From the skill directory, run:
 python3 -B -m unittest discover -s tests -p 'test_*.py' -v
 ```
 
-Only Python 3's standard library, curl and public internet are required. The
+Python 3's standard library, curl, public internet and the checkout's `test-support/`
+home guard are required. The
 checks GET every catalog URL and its readable representation, follow an actual
 hub link to a leaf, and query Learn search before reading a returned API page.
 Each GET prints status, MIME type, byte count and effective URL. Network errors,

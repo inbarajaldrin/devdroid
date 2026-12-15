@@ -1,5 +1,9 @@
-"""Live contracts: Python 3 standard library, curl and public internet only."""
+"""Live contracts: Python 3 standard library, curl, public internet and the checkout's test-support home guard."""
 
+if __package__:
+    from . import environment
+else:
+    import environment
 import json
 from html.parser import HTMLParser
 from pathlib import Path
