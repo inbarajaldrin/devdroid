@@ -15,7 +15,7 @@ struct CaptureFailure: Error {
 
 func requireGrant() throws {
     guard CGPreflightScreenCaptureAccess() else {
-        throw CaptureFailure(code: 3, message: "This agent process may not hold the Mac screen-recording grant. No prompt was requested. Run from a terminal that holds the grant, or arrange permission before retrying.")
+        throw CaptureFailure(code: 3, message: "Screen Recording access is missing. Grant it to the invoking terminal in System Settings → Privacy & Security → Screen & System Audio Recording.")
     }
 }
 
@@ -107,7 +107,7 @@ func metadata(_ w: SCWindow) -> [String: Any] {
     let launched = NSRunningApplication(processIdentifier: pid)?.launchDate?.timeIntervalSince1970 ?? 0
     return ["id": String(w.windowID), "title": w.title ?? "", "app": w.owningApplication?.applicationName ?? "",
      "x": w.frame.minX, "y": w.frame.minY, "width": w.frame.width, "height": w.frame.height,
-     "capturable": available, "cg_is_on_screen": cgOnscreen, "intersects_active_display": onDisplay,
+     "capturable": available, "stage_manager_shrunk": stageManager() == true && !onDisplay, "cg_is_on_screen": cgOnscreen, "intersects_active_display": onDisplay,
      "capture_state": available ? "onscreen CG metadata; pixels checked at capture" : "not onscreen or outside active displays; possible Stage Manager strip",
      "process_identity": "\(pid):\(launched)",
      "sck_is_on_screen": w.isOnScreen] // Diagnostic only; never a filter.
@@ -132,16 +132,27 @@ func filterConfig(_ w: SCWindow) throws -> (SCContentFilter, SCStreamConfigurati
     return (f, c)
 }
 
-func assertAvailable(_ w: SCWindow) throws {
+@MainActor
+func assertAvailable(_ w: SCWindow) async throws {
+    let shrunkByStage = stageManager() == true && !intersectsActiveDisplay(w.frame)
+    if let pid = w.owningApplication?.processID, NSRunningApplication(processIdentifier: pid)?.isHidden == true {
+        throw CaptureFailure(code: 6, message: "The app is hidden; its window has no current-Space pixels.")
+    }
     // CG metadata is independent of SCK's unreliable isOnScreen diagnostic.
     let rows = CGWindowListCopyWindowInfo(.optionIncludingWindow, w.windowID) as? [[String: Any]] ?? []
-    guard !rows.isEmpty else { throw CaptureFailure(code: 4, message: "The selected window closed during capture.") }
+    // SCK still lists this window. CG omits Stage Manager strip windows; absence is not closure.
+    guard !rows.isEmpty else {
+        guard try await content().windows.contains(where: { $0.windowID == w.windowID }) else {
+            throw CaptureFailure(code: 4, message: "ScreenCaptureKit no longer lists the selected window; it may have closed or moved to another Space.")
+        }
+        throw CaptureFailure(code: 6, message: shrunkByStage ? "Window is shrunk by Stage Manager." : "Window is unavailable on the current Space (possibly minimized).", stageSpoiled: shrunkByStage)
+    }
     guard let row = rows.first, row[kCGWindowIsOnscreen as String] as? Bool == true else {
-        // With Stage Manager on, a window in another stage group is off screen too; bringing its app forward shows it.
-        throw CaptureFailure(code: 6, message: "Window is off-Space, hidden, minimized or in another Stage Manager group. It must be visible in the current Space before capture can work.", stageSpoiled: stageManager() == true)
+        // Offscreen metadata cannot distinguish minimization from another Space without Accessibility access.
+        throw CaptureFailure(code: 6, message: shrunkByStage ? "Window is shrunk by Stage Manager." : "Window is on another Space or minimized; no current-Space pixels are available.", stageSpoiled: shrunkByStage)
     }
     guard intersectsActiveDisplay(w.frame) else {
-        throw CaptureFailure(code: 6, message: "The window is outside the active displays; it may be in the Stage Manager thumbnail strip.", stageSpoiled: stageManager() == true)
+        throw CaptureFailure(code: 6, message: "The window is outside the active displays; it may be in the Stage Manager thumbnail strip.", stageSpoiled: shrunkByStage)
     }
     if let bounds = row[kCGWindowBounds as String] as? [String: Any],
        let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary),
@@ -330,7 +341,7 @@ final class Frames: NSObject, SCStreamOutput, SCStreamDelegate {
 
 @MainActor
 func record(_ window: SCWindow, path: String, seconds: Double, fps: Int32, result: inout [String: Any]) async throws {
-    try assertAvailable(window)
+    try await assertAvailable(window)
     let (filter, config) = try filterConfig(window)
     // H.264 needs even dimensions. Expanding the writer canvas preserves all source pixels.
     config.minimumFrameInterval = CMTime(value: 1, timescale: fps)
@@ -341,8 +352,8 @@ func record(_ window: SCWindow, path: String, seconds: Double, fps: Int32, resul
     try requireGrant()
     try stream.addStreamOutput(frames, type: .screen, sampleHandlerQueue: DispatchQueue(label: "capture-window.frames"))
     try requireGrant()
-    try await stream.startCapture()
     do {
+        try await stream.startCapture()
         let deadline = Date().addingTimeInterval(3)
         var first: CGImage?
         while first == nil && Date() < deadline {
@@ -350,7 +361,7 @@ func record(_ window: SCWindow, path: String, seconds: Double, fps: Int32, resul
             if first == nil { try await Task.sleep(nanoseconds: 20_000_000) }
         }
         guard let initial = first else {
-            try assertAvailable(window)
+            try await assertAvailable(window)
             throw CaptureFailure(code: 7, message: "Window metadata is available but the stream supplied no complete frames; use shot or step for static content.")
         }
         let movie = try MovieWriter(path: path, width: initial.width, height: initial.height, fps: fps)
@@ -369,7 +380,7 @@ func record(_ window: SCWindow, path: String, seconds: Double, fps: Int32, resul
         var meaningfulMotion = false
         for i in 0..<count {
             try await clock.sleep(until: start.advanced(by: .seconds(Double(i) / Double(fps))))
-            try assertAvailable(window)
+            try await assertAvailable(window)
             let (optional, serial, _) = try frames.snapshot()
             guard let image = optional else { throw CaptureFailure(code: 7, message: "Live frame disappeared; use step.") }
             let value = spread(image)
@@ -407,7 +418,7 @@ func record(_ window: SCWindow, path: String, seconds: Double, fps: Int32, resul
         result["meaningful_source_change"] = meaningfulMotion
         result["foreground_observed"] = observed
         guard !sustainedBlank(blankFrames, fps: Int(fps)) else {
-            throw CaptureFailure(code: 6, message: "Source frames are uniformly blank for a sustained interval; wait for app content.", stageSpoiled: stageManager() == true)
+            throw CaptureFailure(code: 6, message: "Source frames are uniformly blank for a sustained interval; wait for app content.")
         }
         guard hashes.count >= 2 && meaningfulMotion else {
             throw CaptureFailure(code: 7, message: "No changing complete frames: static or unavailable window. Idle gaps alone cannot establish a live movie. Use step.")
@@ -429,7 +440,7 @@ func record(_ window: SCWindow, path: String, seconds: Double, fps: Int32, resul
         let diagnostic = frames.diagnostics()
         result["stream_status_counts"] = diagnostic.1; result["complete_frames"] = diagnostic.0
         if CGPreflightScreenCaptureAccess() { try? await stream.stopCapture() }
-        try assertAvailable(window)
+        try await assertAvailable(window)
         throw error
     }
 }
@@ -443,13 +454,6 @@ func record(_ window: SCWindow, path: String, seconds: Double, fps: Int32, resul
         do {
             switch args.first {
             case "front": result["front"] = front() as Any? ?? NSNull()
-            case "bundle":
-                guard args.count == 2, let pid = Int32(args[1]), let app = NSRunningApplication(processIdentifier: pid), let path = app.bundleURL?.path else { throw CaptureFailure(code: 4, message: "That app is not running") }
-                result["bundle"] = path
-                result["hidden"] = app.isHidden
-            case "hide":
-                guard args.count == 2, let pid = Int32(args[1]), let app = NSRunningApplication(processIdentifier: pid) else { throw CaptureFailure(code: 4, message: "That app is not running") }
-                result["hidden"] = app.hide()
             case "check":
                 result["screen_recording_grant"] = CGPreflightScreenCaptureAccess()
                 result["shot_available"] = CGPreflightScreenCaptureAccess()
@@ -458,7 +462,7 @@ func record(_ window: SCWindow, path: String, seconds: Double, fps: Int32, resul
                 result["tools"] = ["swiftc": true]
                 result["backend"] = "ScreenCaptureKit"
                 result["record"] = "Complete moving frames required; static/idle-only streams fail with a step alternative."
-                result["setup"] = "Xcode command line tools; arrange Screen Recording permission before capture. No permission prompt is requested."
+                result["setup"] = CGPreflightScreenCaptureAccess() ? [] : ["Grant the invoking terminal Screen Recording access in System Settings → Privacy & Security → Screen & System Audio Recording."]
             case "list":
                 // Owned alerts and utility panels remain capturable above the normal window level.
                 result["windows"] = try await content().windows.filter {
@@ -468,7 +472,7 @@ func record(_ window: SCWindow, path: String, seconds: Double, fps: Int32, resul
                 guard args.count == 5, let id = UInt32(args[1]), let seconds = Double(args[3]), seconds > 0,
                       let fps = Int32(args[4]), fps > 0 else { throw CaptureFailure(code: 2, message: "Invalid record arguments") }
                 guard let window = try await content().windows.first(where: { $0.windowID == id }) else {
-                    throw CaptureFailure(code: 4, message: "Window closed before recording")
+                    throw CaptureFailure(code: 4, message: "ScreenCaptureKit no longer lists the selected window; it may have closed or moved to another Space.")
                 }
                 if stageManager() == true { result["warnings"] = ["Stage Manager is enabled; compare pixel_size with the intended window size. No setting was changed."] }
                 try await record(window, path: args[2], seconds: seconds, fps: fps, result: &result)
@@ -500,16 +504,16 @@ func record(_ window: SCWindow, path: String, seconds: Double, fps: Int32, resul
             case "shot":
                 guard args.count == 3, let id = UInt32(args[1]) else { throw CaptureFailure(code: 2, message: "Invalid shot arguments") }
                 guard let w = try await content().windows.first(where: { $0.windowID == id }) else {
-                    throw CaptureFailure(code: 4, message: "Window closed before capture")
+                    throw CaptureFailure(code: 4, message: "ScreenCaptureKit no longer lists the selected window; it may have closed or moved to another Space.")
                 }
-                try assertAvailable(w)
+                try await assertAvailable(w)
                 let (f, c) = try filterConfig(w)
                 try requireGrant()
                 let image = try await SCScreenshotManager.captureImage(contentFilter: f, configuration: c)
                 let value = spread(image)
                 result["frame_spread"] = value
                 result["pixel_size"] = [image.width, image.height]
-                guard !uniformPixels(image) else { throw CaptureFailure(code: 6, message: "Uniform pixels across the full frame; wait for app content or use its own export.", stageSpoiled: stageManager() == true) }
+                guard !uniformPixels(image) else { throw CaptureFailure(code: 6, message: "Uniform pixels across the full frame; wait for app content or use its own export.") }
                 let url = URL(fileURLWithPath: args[2])
                 guard let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
                     throw CaptureFailure(code: 7, message: "Cannot create PNG")

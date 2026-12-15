@@ -1,13 +1,13 @@
 # Command contract
 
 The entrance is `scripts/capture`, using Python 3 standard library. Mac capture uses
-Swift and ScreenCaptureKit; Linux capture uses X11 tools. `check` is read-only and
-reports dependencies, actual helper permission, display/session state, saved answers,
-and unanswered setup questions. It never installs packages or requests permission.
+Swift and ScreenCaptureKit; Linux capture uses X11 tools. `check` normally only reads and
+reports dependencies, actual helper permission, display/session state, and saved policy. It never installs packages or requests permission. Any invocation first completes
+a pending Stage Manager restoration left by a crashed run.
 
 ```sh
 scripts/capture setup --show
-scripts/capture setup --set stage_manager=wait
+scripts/capture setup --set stage_manager=report
 scripts/capture list
 scripts/capture shot 'literal title or app' -o still.png
 scripts/capture step 'literal title or app' frames/
@@ -16,71 +16,73 @@ scripts/capture record 'literal title or app' -o live.mp4 --seconds 5 --fps 30
 scripts/capture --display :123 shot 'literal title or class' -o still.png
 ```
 
-## Setup and saved answers
+## Setup
 
-`setup` asks only unanswered questions in an interactive terminal, one feature per
-plain line. Otherwise it returns those questions as JSON for the agent to ask in
-chat. `setup --show` reads; `setup --set feature=choice` changes an answer without
-re-asking others. Answers are saved atomically in
-`~/.devdroid/capture-window/settings.json` and no capture verb repeats those questions.
-The choices explain who makes the change; none authorizes an agent to grant access,
-install packages, or change Stage Manager.
+`setup`, `setup --show` and `check` detect the current platform's prerequisites and
+ask nothing. `unanswered` and `setup_unanswered` are always empty; missing prerequisites are listed in `setup`.
+Missing Mac Screen Recording access is named once with System Settings → Privacy &
+Security → Screen & System Audio Recording, for the invoking terminal. Missing
+command line tools are reported with `xcode-select --install`. No permission prompt
+is requested. Mac setup contains no Linux prerequisites.
 
-| Feature | Recommendation and choices |
-| --- | --- |
-| `mac_permission` | Recommend granting Screen Recording access to the invoking terminal yourself before capture: `person_grants`, `unavailable`, `ask`. |
-| `linux_packages` | Recommend installing X11 tools, ImageMagick and ffmpeg yourself before capture: `person_installs`, `unavailable`, `ask`. |
-| `private_display` | Recommend an owned private Xvfb/Xephyr display: `prefer`, `require`, `shared`, `ask`. `require` rejects captures without explicit `--display`. |
-| `stage_manager` | Recommend bringing the shrunk app forward for about a second, capturing it full size and returning to the person's app: `bring-forward`, `wait`, `report`, `ask`. |
+Linux checks X11 tools, ImageMagick and ffmpeg. Missing packages are reported with
+`sudo apt-get install x11-utils imagemagick ffmpeg xvfb` (Debian/Ubuntu; use equivalent
+packages on other distributions). Nothing is installed automatically.
+An existing owned private display selected by `--display` or `CAPTURE_WINDOW_DISPLAY`
+is used without a question; otherwise use `DISPLAY`. A new empty display cannot
+capture an app already running on another display. Launch the app on the owned
+display first; the tool never relocates the person's windows.
 
-A saved `ask` remains saved. When that feature needs a decision, the receipt contains
-`decision_required`, a question and choices. Supply `--decision feature=choice` for
-this run; it does not replace the saved ruling. Captures never prompt on stdin.
-Permission and package decisions are needed only when access or dependencies are missing.
+Optional policies are saved atomically in `~/.devdroid/capture-window/settings.json`
+with `setup --set feature=choice`. `stage_manager` accepts `switch` (default) or
+`report` (refuse thumbnail capture without changing the preference). Saved
+`bring-forward`, `wait` and `ask` values for `stage_manager` resolve to `switch`. Per-run overrides use
+`--decision stage_manager=report`. No policy asks a question during capture.
+Linux `private_display=require` requires a display selected by `--display` or `CAPTURE_WINDOW_DISPLAY`; `prefer` and `shared`
+use the selected display or `DISPLAY`. Saved `mac_permission` and `linux_packages`
+entries are ignored.
 
-Mac needs Xcode command line tools (`swiftc`); the native `codesign` verifier checks
-cache integrity. Screen Recording is preflighted in the actual helper. A grant may
-follow the invoking terminal; a rebuilt helper might need a different grant. Source
-hashes select cached builds outside the skill, and invalid binaries are rebuilt.
-Linux needs `xwininfo`, `xprop`, ImageMagick (`import`, `convert`), and ffmpeg for video.
-`ffprobe` is used by live tests. Optional Xvfb/Xephyr keeps the app off the person's
-desktop; set `LIBGL_ALWAYS_SOFTWARE=1` for its apps. No Python packages are required.
+## Temporary Stage Manager switch
 
-## Stage Manager stays on
+Still error `-3811`, stream `contentScale < 1`, shrunk geometry, and windows listed
+by ScreenCaptureKit but omitted by CG and outside active displays while Stage
+Manager is on trigger the switch. Offscreen windows whose frames remain on a
+display are refused as another Space or minimization, without switching.
+CG visibility and active-display intersection support selection; SCK `isOnScreen`
+alone is never a filter. Small dimensions alone do not mean a thumbnail.
+A missing CG row is not evidence of closure. Offscreen metadata cannot reliably
+distinguish a minimized window from another Space without Accessibility access;
+errors state that uncertainty. The tool requests no Accessibility permission.
 
-Still error `-3811` and stream `contentScale < 1` are measured thumbnail signals.
-Those pixels are refused even if a stream labels them complete. CG visibility and
-active-display intersection support selection; SCK `isOnScreen` alone is never a
-filter. Small dimensions alone do not mean a thumbnail.
+When the wanted window needs full-size content, the tool acquires a capture lock,
+saves the exact original preference value and type to
+`~/.devdroid/capture-window/stage-manager-restore.json`, flushes it to disk, then
+switches Stage Manager off. It retries against compositor metadata until pixels
+are ready. Visible captures never write the preference. Uniform blank pixels alone
+do not trigger a switch. Focus is never changed.
 
-With `bring-forward` (the default), the capture brings the app forward for about a
-second, takes the full-size shot, returns to the app that was in front, and says so in
-the receipt's warnings. With `stage_manager=wait`, the capture prints one line explaining the temporary
-Control Centre switch, polls the preference read-only, retries after it is off,
-and reminds the person to switch it back on at the end, including failure or timeout.
-`--stage-timeout` defaults to 60 seconds. `report` returns the failed receipt without
-waiting. The skill does not suggest turning Stage Manager off permanently.
+Restoration runs in `finally`, including failed captures and SIGINT/SIGTERM, and
+verifies the original value before removing the journal. A restoration failure
+fails the command and retains the journal. Every Mac capture first restores any
+journal left by a crashed run. Captures serialize so one cannot restore another's
+active switch. SIGKILL or power loss needs the next capture to perform recovery.
+The receipt states `Stage Manager was off for N seconds` and restoration status.
 
-There is one person-run wrapper, which the agent **must never execute**, including
-through a PTY:
+`record` holds one switch for the whole recording. `step --count 3 --interval 1`
+holds one switch for all three frames; separate invocations each restore before
+returning. The tool never activates an app: activation would break the
+background-focus contract.
 
-```sh
-scripts/capture film-session -- scripts/capture record 'literal title or app' -o live.mp4 --seconds 5
-```
-
-Both stdin and stdout must be real terminals. The wrapper serializes sessions,
-reads the earlier preference, disables Stage Manager for the person's command, and
-restores that exact value in `finally`, including command failure and interruption.
-Only this verb writes the setting. Its JSON receipt reports the earlier value,
-command exit code, and restoration status. Every other verb is read-only for it.
-The wait message offers `capture film-session -- <command>` as the alternative to
-the temporary Control Centre switch. Actual restore failure is reported as failure.
+Source hashes select cached Swift builds outside the skill. `codesign` checks
+cache integrity; invalid binaries are rebuilt. No Python packages are required.
 
 ## Matching and outputs
 
 Title and app/class matching is literal and case-insensitive, including punctuation.
-Capturable matches rank first, then largest area, then stable id. The receipt reports
-all matches and how many unavailable ones were skipped. `--exact` requires exactly
+Capturable matches rank first, then Stage Manager strip candidates, then largest
+area and stable id. This keeps a full-size unavailable utility window from hiding
+the wanted app window shrunk in the strip. The receipt reports
+match counts and how many unavailable ones were skipped. `--exact` requires exactly
 one matching row, including unavailable matches; it does not change substring syntax.
 `list` includes `capturable` and `capture_state`; those are metadata checks, with
 pixel availability still validated during capture. Closed windows fail distinctly.
@@ -120,15 +122,14 @@ The tool makes no stronger claim for an arbitrary display argument.
 Each capture prints one JSON object: `tool`, `verb`, `window_title`, `app`, `id`
 (string), `pixel_size`, `front_app_before`/`after` (`{app,id}` or null), `frame_spread`,
 `output_path`, `warnings`, `ok`, and `exit_code`. Unknown values are null. Foreground
-changes made elsewhere remain in the receipt. Apart from the Stage Manager
-bring-forward, the tool never changes or restores focus.
+changes made elsewhere remain in the receipt. The tool never changes or restores focus.
 Mac recordings also sample foreground identities during capture. Keep receipts
 private: actual titles and foreground app names belong to the run, not public evidence.
 
 | Exit | Meaning |
 | --- | --- |
 | 0 | Success |
-| 2 | Invalid arguments, missing human decision, or refused person-only wrapper |
+| 2 | Invalid arguments, invalid policy |
 | 3 | Mac Screen Recording grant absent; no prompt requested |
 | 4 | No match, or the selected window closed |
 | 5 | Ambiguous `--exact` match |

@@ -1,9 +1,9 @@
 # Running the tests
 
-From the directory containing the skill:
+From the repository root:
 
 ```sh
-python3 -B -m unittest discover -s capture-window/tests -v
+python3 -B -m unittest discover -s plugins/utils/skills/capture-window/tests -v
 ```
 
 Use `-B` so Python does not cache test bytecode beside the relocated skill. All
@@ -13,10 +13,12 @@ test directories. The public entrance disables library bytecode writes itself.
 Linux run, set the home override to a directory inside the private run folder;
 pass the SSH destination through your own environment variable, never this skill.
 
-Unit tests fake parsing, matching, geometry, settings, terminal checks, failures,
-quality signals, provenance and receipts. Native policy tests use generated pixels
-and metadata. `film-session` tests always inject a fake settings command and fake
-terminal checks; never invoke the real wrapper as an agent, even to test refusal.
+Unit tests cover parsing, matching, geometry, failures, quality signals, provenance
+and receipts. Stage Manager regression tests inject only the preference command
+and window pixels, with journals in disposable homes. They verify restoration on
+failure, recovery before a capture after a crash, and the shrunk-window switch.
+Native policy tests
+use generated pixels and metadata.
 
 Mac live tests compile an owned AppKit fixture with activation prohibited. They
 capture only that fixture, including sparse dark content and brief dark gaps;
@@ -35,13 +37,7 @@ steps, odd dimensions, static early exit, and SIGTERM child/staging cleanup.
 Only an absent platform or private display is skipped, with a reason. Other missing
 prerequisites fail. Use `gtimeout` on Mac and `timeout` on Linux for an outer guard.
 
-The remaining live checks belong to the person at the Mac:
-
-1. With an owned throwaway target already thumbnailed and the saved `wait` ruling,
-   temporarily switch Stage Manager off in Control Centre for the run. Confirm
-   capture resumes by itself and reminds you to restore it; switch it back on.
-   Do not ask an agent to force another real shrink or operate that control.
-2. In your own real terminal run `scripts/capture film-session -- <command>`.
-   Check the earlier value and restoration fields, the actual setting afterward,
-   and command success, failure and interruption. Agents must never execute this
-   real wrapper, including through a PTY; automated tests use only fake commands.
+Live Stage Manager checks use already-open background windows. Verify full-size
+pixels, identical foreground identities before/after, the off-time receipt, and
+that the final preference value and type match the initial ones. Use `step --count`
+to check that a batch holds one switch. Never change focus to prepare a target.
