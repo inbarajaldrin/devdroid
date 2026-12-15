@@ -2,9 +2,7 @@
 # Reference: https://github.com/cli/cli/blob/trunk/internal/attachments/client.go (gh's --attach upload)
 """Upload a local image or video to GitHub's user-attachments store and print its URL.
 
-A `https://github.com/user-attachments/assets/<id>` URL on its own line in a README renders
-inline (a video plays in place); a file committed to the repo does not. This sends the bytes the
-way `gh`'s --attach flag does: POST to uploads.github.com/user-attachments/assets for a numeric
+Uploads use POST to uploads.github.com/user-attachments/assets for a numeric
 repository id, authenticated with the caller's existing `gh` login. The token is read from
 `gh auth token` into memory and never written anywhere.
 

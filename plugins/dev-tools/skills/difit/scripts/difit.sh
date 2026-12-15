@@ -58,6 +58,10 @@ case "$verb" in
     case "${targets[*]:-}" in
       .|working) [ -z "$(git -C "$root" ls-files --others --exclude-standard)" ] || flags+=(--include-untracked) ;;
     esac
+    # One address family for every viewer: difit checks only the address it binds when it
+    # picks a port, so a viewer on ::1 and another on 127.0.0.1 could share one port and
+    # "localhost" would reach either.
+    case " ${flags[*]:-} " in *" --host "*) ;; *) flags+=(--host 127.0.0.1) ;; esac
     stop
     mkdir -p "$state_dir"
     cd "$root" || exit 2
@@ -65,6 +69,13 @@ case "$verb" in
     json="$(printf '%s\n' "$out" | grep -E '^\{.*"pid"' | tail -1)"
     if [ -z "$json" ]; then echo "difit did not start:" >&2; printf '%s\n' "$out" >&2; exit 1; fi
     printf '%s\n' "$json" > "$state"
+    port="$(field url | sed -E 's#.*:([0-9]+).*#\1#')"
+    others="$(lsof -nP -iTCP:"$port" -sTCP:LISTEN -t 2>/dev/null | grep -vx "$(field pid)" | sort -u | tr '\n' ' ')"
+    if [ -n "$others" ]; then
+      stop
+      echo "port $port is also served by process(es) $others; stopped this viewer. Pass -- --port N with a free port." >&2
+      exit 1
+    fi
     echo "Review at: $(field url)"
     files
     ;;
