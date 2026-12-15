@@ -1,6 +1,10 @@
 # Tests for serve.py's web app routes: /web/ static files without a token, /web/api/ = the token-checked API on both
 # listeners (tailnet Handler and the loopback LinkPageHandler behind `tailscale serve`), path traversal refused,
 # and the app-opener page sending desktop browsers to /web/. Scratch data only, never the live records.
+if __package__:
+    from . import environment
+else:
+    import environment
 import http.client
 import json
 import shutil

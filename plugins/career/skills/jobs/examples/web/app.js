@@ -2694,7 +2694,7 @@
   async function renderNotificationSettings(box) {
     try {
       const status=await api('/notifications');
-      box.replaceChildren(h('h2',null,'WhatsApp notifications'),h('p',null,status.choice==null?'Would you like WhatsApp notifications for this search?':status.enabled?'On: '+(status.group?.name || 'group setup needs attention'):'Off: everything stays in the app.'),
+      box.replaceChildren(h('h2',null,'WhatsApp notifications'),h('p',null,status.choice==null?'Would you like WhatsApp notifications for this search?':status.enabled?'On: '+(status.group?.name || 'destination setup needs attention'):'Off: everything stays in the app.'),
         ...status.issues.map(issue=>h('p',{class:'warn'},issue)),
         ...[[true,'Yes'],[false,'No']].map(([enabled,label])=>h('button',{type:'button',class:'btn',onclick:async()=>{
           try{await api('/notifications',{method:'POST',body:{enabled}});await renderNotificationSettings(box);}catch(e){toast(e.message,'error');}
@@ -2748,7 +2748,7 @@
 
   // ---------- chat: the round button at the bottom right ----------
   // One ongoing thread with the coordinating agent session (tools/career.py chat, GET/POST /chat). A message is stored on
-  // the server, posted to the session and copied to the dedicated career WhatsApp group when notifications are enabled; replies come back here on the next poll.
+  // the server, posted to the session and copied to the selected WhatsApp destination when notifications are enabled; replies come back here on the next poll.
   // Unread = agent messages newer than the highest one this browser has shown with the panel open.
   const CHAT_SEEN_KEY = 'careerapp.chat.seen';
   const CHAT_POLL_OPEN = 4000, CHAT_POLL_CLOSED = 30000;
@@ -2770,7 +2770,7 @@
     const panel = h('section', { class: 'chat-panel', id: 'chat-panel', role: 'dialog', 'aria-label': 'Ask your agent', hidden: true },
       h('header', { class: 'chat-head' },
         h('div', { class: 'chat-title' }, h('div', { class: 't' }, 'Ask your agent'),
-          h('div', { class: 's' }, 'Goes to your agent. WhatsApp copies, when on, go only to your career group.')),
+          h('div', { class: 's' }, 'Goes to your agent. WhatsApp copies, when on, go to your selected destination.')),
         h('button', { type: 'button', class: 'icon-btn', id: 'chat-close', 'aria-label': 'Close chat', title: 'Close (Esc)' }, icon('x'))),
       h('div', { class: 'chat-body', id: 'chat-body', 'aria-live': 'polite' }),
       h('div', { class: 'chat-attach', id: 'chat-attach', hidden: true }),

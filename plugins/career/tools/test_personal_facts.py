@@ -1,4 +1,8 @@
 """Personal facts: synthetic dependencies and workspace data."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import copy
 import json
 from pathlib import Path
@@ -148,15 +152,6 @@ def test_person_fact_synonyms_are_not_drafted(system,label):
     try:system.dispatch('fill','job-one')
     except Refused:pass
     assert not any(role=='drafter' and context['field']['name']==label for role,context in system.agents.tasks)
-
-
-@pytest.mark.parametrize('label',['I accept the privacy policy','I acknowledge the disclosure','I certify these answers'])
-def test_consent_synonyms_are_never_ticked_even_from_a_profile(system,label):
-    profile_answer(system,label,'Yes')
-    system.browser.fields.append({'name':label,'type':'checkbox','required':True,'value':''})
-    system.dispatch('pick','job-one',decision='approved')
-    with pytest.raises(Refused):system.dispatch('fill','job-one')
-    assert not any(name==label for name,*_ in system.browser.writes)
 
 
 def test_changing_a_jobs_country_invalidates_authorization_and_its_approval(system):

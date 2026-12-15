@@ -1,7 +1,12 @@
 """Role-specific providers/models, installed model discovery, migration and both public entrances."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import json
 import subprocess
 import sys
+import shlex
 
 import pytest
 
@@ -56,14 +61,16 @@ def test_save_models_uses_installed_catalog_and_migrates_both_roles(system, api,
 
 def test_models_cli_and_codex_protocol_are_discovery_only(tmp_path,monkeypatch):
     executable=tmp_path/'codex'
-    executable.write_text('#!'+sys.executable+'''\nimport json,sys
+    script=tmp_path/'codex.py'
+    script.write_text('''import json,sys
 for line in sys.stdin:
     req=json.loads(line)
     assert req['method'] in ('initialize','initialized','model/list')
     if req['method']=='initialized':continue
     result={} if req['method']=='initialize' else {'data':[{'model':'synthetic-model','displayName':'Invented model'}],'nextCursor':None}
     print(json.dumps({'id':req['id'],'result':result}),flush=True)
-''');executable.chmod(0o700)
+''')
+    executable.write_text('#!/bin/sh\nexec '+shlex.quote(sys.executable)+' '+shlex.quote(str(script))+' "$@"\n');executable.chmod(0o700)
     monkeypatch.setattr(models.shutil,'which',lambda agent:str(executable) if agent=='codex' else None)
     assert models.available('codex')==[{'agent':'codex','model':'synthetic-model','label':'Invented model'}]
     import career
@@ -90,11 +97,11 @@ def test_checker_verifies_both_role_models_and_the_enabled_group(system,monkeypa
     monkeypatch.setattr(doctor.shutil,'which',lambda executable:'/invented/'+executable)
     monkeypatch.setattr(models,'available',lambda agent,**kwargs:[{'model':'opus' if agent == 'claude' else 'synthetic-model'}])
     groups=[]
-    monkeypatch.setattr(integrations.Text,'check_group',lambda self,group:groups.append(group) or {})
+    monkeypatch.setattr(integrations.Text,'check_destination',lambda self,group:groups.append(group) or {})
     def inspect():
         return {row['check']:row for row in doctor.inspect(system.root,run=lambda *a,**k:SimpleNamespace(returncode=0,stdout='{}',stderr=''))['checks']}
     rows=inspect()
-    assert rows['drafter']['ok'] and rows['reviewer']['ok'] and rows['WhatsApp group']['ok']
+    assert rows['drafter']['ok'] and rows['reviewer']['ok'] and rows['WhatsApp destination']['ok']
     assert groups==['synthetic-career@g.us']
     settings['reviewer']['model']='unlisted';write_json(system.root/'settings.json',settings)
     assert not inspect()['reviewer']['ok']

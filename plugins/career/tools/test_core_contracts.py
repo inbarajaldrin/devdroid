@@ -1,4 +1,8 @@
 """Workspace extensions cross the same offline trust boundaries as native fields."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import copy
 import json
 import subprocess

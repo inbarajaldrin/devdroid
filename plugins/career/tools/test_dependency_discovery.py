@@ -1,4 +1,8 @@
 """Dependency discovery: synthetic dependencies and workspace data."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import copy
 import json
 from pathlib import Path
@@ -34,17 +38,24 @@ def test_ask_finds_publication_and_registry_without_scanning_checkout(tmp_path, 
     assert missing.value.code == 'DEPENDENCY_MISSING'
 
 
-def test_installer_consumes_manifest_and_stops_on_refusal(tmp_path, monkeypatch):
+@pytest.mark.parametrize('host,caller,expected',[(None,'CODEX_THREAD_ID','codex'),
+    (None,'CLAUDE_CODE_SESSION_ID','claude'),('claude','CODEX_THREAD_ID','claude'),('codex','CLAUDE_CODE_SESSION_ID','codex')])
+def test_installer_consumes_manifest_in_selected_host_and_stops_on_refusal(tmp_path, monkeypatch, host, caller, expected):
     from dependencies import install
     import dependencies
     monkeypatch.setattr(dependencies, 'script', lambda *args: (_ for _ in ()).throw(Refused('DEPENDENCY_MISSING','fake missing')))
+    for name in ('CODEX_THREAD_ID','CODEX_SESSION_ID','CLAUDE_CODE_SESSION_ID','CLAUDECODE'):
+        monkeypatch.delenv(name,raising=False)
+    monkeypatch.setenv(caller,'synthetic-session')
+    monkeypatch.setattr(dependencies.shutil,'which',lambda name:'/synthetic/'+name)
     calls=[]
-    installed=install(marketplace='local-test', runner=lambda argv:calls.append(argv))
-    assert len(installed)==3 and [c[3] for c in calls] == ['sign-in@local-test','session-tools@devdroid','docs@devdroid']
+    installed=install(marketplace='local-test', host=host, runner=lambda argv:calls.append(argv))
+    assert len(installed)==3 and [c[3] for c in calls] == ['sign-in@local-test','session-tools@devdroid','apple-docs@devdroid']
+    assert all(c[:3]==[expected,'plugin','add' if expected=='codex' else 'install'] for c in calls)
     calls.clear()
     def refuse(argv):
         calls.append(argv);raise Refused('DEPENDENCY_REFUSED','fake installer refused')
-    with pytest.raises(Refused):install(marketplace='local-test',runner=refuse)
+    with pytest.raises(Refused):install(marketplace='local-test',host=host,runner=refuse)
     assert len(calls)==1
 
 

@@ -1,4 +1,8 @@
 """Today through the real CLI, workflow and authenticated HTTP entrance; all data is invented."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import json
 import subprocess
 import sys

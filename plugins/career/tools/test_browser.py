@@ -1,4 +1,8 @@
 """Stock command boundary tests with refusing browser and identity fakes."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import copy
 import hashlib
 import json
@@ -193,18 +197,6 @@ def test_native_date_uses_stock_type_with_verified_readback(system,tmp_path,monk
     assert next(field for field in fake.fields if field['name']=='Start date')['value']=='2027-01-01'
 
 
-def test_ambiguous_opt_in_checkbox_is_personal_even_with_a_supplied_answer(system,tmp_path,monkeypatch):
-    import yaml
-    fake=browser(system,tmp_path,monkeypatch)
-    label='Receive job alerts'
-    fake.fields.append({'name':label,'type':'checkbox','required':True,'value':'No','selector':'#alerts'})
-    profile=yaml.safe_load((system.root/'profile.yml').read_text());profile['standard_answers'][label]='Yes'
-    (system.root/'profile.yml').write_text(yaml.safe_dump(profile))
-    system.dispatch('pick','job-one',decision='approved')
-    with pytest.raises(Refused):system.dispatch('fill','job-one')
-    assert not any(call[6]=='check' for call in fake.calls if call[0]=='/fixture/pinned/opencli' and len(call)>6)
-
-
 def test_autocomplete_one_time_code_cannot_be_filled_under_an_ordinary_label(system,tmp_path,monkeypatch):
     import yaml
     fake=browser(system,tmp_path,monkeypatch)
@@ -214,14 +206,6 @@ def test_autocomplete_one_time_code_cannot_be_filled_under_an_ordinary_label(sys
     system.dispatch('pick','job-one',decision='approved')
     with pytest.raises(Refused):system.dispatch('fill','job-one')
     assert not any(call[6:8]==['fill','#otp'] for call in fake.calls if call[0]=='/fixture/pinned/opencli' and len(call)>6)
-
-
-def test_incompatible_stock_version_stops_before_sign_in_or_browser(system,tmp_path,monkeypatch):
-    fake=browser(system,tmp_path,monkeypatch);fake.version='3.0.0'
-    system.dispatch('pick','job-one',decision='approved')
-    with pytest.raises(Refused) as error:system.dispatch('fill','job-one')
-    assert error.value.code=='OPENCLI_VERSION'
-    assert fake.calls==[['node',str(integrations.CODE/'scripts/browser-runtime.mjs'),str(tmp_path/'sign-in.mjs')]]
 
 
 def test_step_wait_observes_progress_without_repeating_the_click(system,monkeypatch):

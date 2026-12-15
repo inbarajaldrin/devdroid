@@ -142,7 +142,7 @@ class Workflow:
                 write_json(path, rows)
                 return row
             try:
-                row.update(state="sent", receipt=self.text.send(message, group=Text.group_id((read_json(self.root / "settings.json", {}).get("notification_group") or {}).get("id"))))
+                row.update(state="sent", receipt=self.text.send(message, group=Text.destination((read_json(self.root / "settings.json", {}).get("notification_group") or {}).get("id"))))
             except Refused as error:
                 row.update(state="unconfirmed", code=error.code, error=str(error))
             write_json(path, rows)
@@ -382,7 +382,7 @@ class Workflow:
             raise Refused("AMBIGUOUS_FIELDS", "Fields need unique accessible names; qualify repeated sections by name.")
         for field in fields:
             if personal_control(field) and not field.get("human_completed"):
-                raise Refused("SENSITIVE_FIELD", "The person must handle passwords and checkbox consent directly.")
+                raise Refused("SENSITIVE_FIELD", "The person must handle authentication and legal actions directly.")
             if (not isinstance(field.get('write'), dict) and not field.get('human_completed') or
                     not isinstance(field.get('compare'), dict) or
                     not isinstance(field.get('options', []), list) or

@@ -1,4 +1,8 @@
 """Real stock parser/DOM reads on pages served only by this test's loopback server."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import json
 import os
 from pathlib import Path

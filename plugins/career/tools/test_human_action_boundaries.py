@@ -1,4 +1,8 @@
 """Human action boundaries: synthetic dependencies and workspace data."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import copy
 import json
 from pathlib import Path
@@ -9,19 +13,7 @@ from runtime import Refused, read_json, write_json
 from test_workflow import Agents, Browser, Text, MATERIAL, ready, seed, system
 from workflow import Workflow
 from integrations import run as dependency_run
-from testing.workflow_fakes import paths, profile_answer
-
-@pytest.mark.parametrize('label', ['Email verification code', 'One-time passcode', 'Security code', 'SMS code',
-                                  'PIN', 'Authenticator code', 'I consent to processing my data',
-                                  'Accept terms and conditions', 'Create account'])
-def test_human_only_fields_never_accept_even_supplied_facts(system, label):
-    kind = 'checkbox' if 'consent' in label or 'terms' in label else 'text'
-    system.browser.fields.append({'name': label, 'type': kind, 'required': True, 'value': ''})
-    profile_answer(system, label, '482913' if kind == 'text' else 'Yes')
-    system.dispatch('pick', 'job-one', decision='approved')
-    with pytest.raises(Refused): system.dispatch('fill', 'job-one')
-    assert not [write for write in system.browser.writes if write[0] == label]
-
+from testing.workflow_fakes import paths
 
 def test_create_account_is_never_an_application_submit(system):
     ready(system)

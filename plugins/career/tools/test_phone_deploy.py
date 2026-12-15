@@ -1,3 +1,7 @@
+if __package__:
+    from . import environment
+else:
+    import environment
 import json
 import sys
 from datetime import datetime, timedelta, timezone
@@ -78,12 +82,12 @@ def test_older_build_installs_and_notifies_through_text(ota_dir, monkeypatch):
 def test_phone_update_has_no_dm_fallback_or_optional_transport_dependency(ota_dir,monkeypatch,settings):
     monkeypatch.setattr(D,'devicectl',Phone())
     monkeypatch.setattr(D,'unpack',lambda ipa,dest:dest/'Payload'/'Career.app')
-    monkeypatch.setattr(D.Text,'send',lambda *a,**k:pytest.fail('No group was configured; transport must stay untouched'))
+    monkeypatch.setattr(D.Text,'send',lambda *a,**k:pytest.fail('No destination was configured; transport must stay untouched'))
     result=D.run_once(ota_dir,device=DEVICE,now=NOW,settings=settings)
     notice=json.loads((ota_dir/'notification.json').read_text())
     assert result.action == 'installed'
     assert notice['state'] == ('pending' if settings.get('notifications') == 'Enabled' else 'disabled')
-    if settings.get('notifications') == 'Enabled': assert 'dedicated career group' in notice['error']
+    if settings.get('notifications') == 'Enabled': assert 'destination' in notice['error']
 
 
 def test_install_hands_devicectl_the_app_inside_the_ipa(tmp_path, monkeypatch):

@@ -1,4 +1,8 @@
 """One workflow through a wizard with refusing transitions and durable resume."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import copy
 import json
 

@@ -1,5 +1,9 @@
 # Tests for posting_guard.py (LIFT-LIST item 5): the vendored ai-job-search guard behind the career agent wrapper.
 # Run:  cd tools && uv run --with pytest pytest test_posting_guard.py -q
+if __package__:
+    from . import environment
+else:
+    import environment
 import json
 import os
 import subprocess

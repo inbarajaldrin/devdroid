@@ -1,4 +1,8 @@
 """Published update metadata and the native banner's build-selection logic, without a device or signing."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import plistlib
 import re
 import subprocess

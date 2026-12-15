@@ -752,7 +752,7 @@ def _effect(paths: Paths, q: dict) -> str:
             if key == "notifications":
                 from notifications import configure
                 configure(root, value, name=to.get('group_name') or 'Career updates')
-                return "WhatsApp notification choice saved; see the app for group status"
+                return "WhatsApp notification choice saved; see the app for destination status"
             if choices[key] and value not in choices[key]:
                 if key != "review_min_words":
                     raise AskError("Choose one of the explained setup options.")

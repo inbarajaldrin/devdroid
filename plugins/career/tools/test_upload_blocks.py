@@ -1,4 +1,8 @@
 """Grouped native uploads, using only the invented application and an owned loopback browser."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import hashlib
 
 import pytest

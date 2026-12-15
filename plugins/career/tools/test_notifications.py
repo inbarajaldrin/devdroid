@@ -1,4 +1,8 @@
-"""Optional WhatsApp through a private career group, never a DM or another notice group."""
+"""Selected WhatsApp destinations use /text permissions and keep failures visible."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import json
 
 import pytest
@@ -14,7 +18,7 @@ from test_workflow import api, system
 def transport(monkeypatch, tmp_path):
     entry=tmp_path/'text.cjs';entry.write_text('// fake entrance')
     monkeypatch.setenv('TEXT_SCRIPT',str(entry))
-    state={'calls':[], 'members':[{'id':'owner-one@lid'}], 'offline':False}
+    state={'calls':[], 'members':[{'id':'owner-one@lid'}], 'offline':False, 'held':False}
     monkeypatch.setattr(Text,'configuration',lambda self:{'owners':['owner-one@lid','owner-two@lid'],
                                                            'noticeChat':'dev-notices@g.us','ownerChat':'owner-one@lid'})
     def run(argv, **kwargs):
@@ -23,11 +27,14 @@ def transport(monkeypatch, tmp_path):
             if state['offline']: raise Refused('TEXT_UNAVAILABLE','Group is unreachable.')
             if payload['cmd']=='group-create':return json.dumps({'ok':True,'group':{'id':'career-only@g.us','name':payload['subject']}})
             if payload['cmd']=='members':return json.dumps({'ok':True,'participants':state['members']})
+            if payload['cmd']=='resolve':return json.dumps({'ok':True,'chat':payload['chat']})
             assert payload=={'cmd':'group-add','chat':'career-only@g.us','participant':'owner-two@lid'}
             state['members'].append({'id':payload['participant']})
             return json.dumps({'ok':True})
         state['calls'].append(argv)
-        assert argv[2:4]==['send','career-only@g.us']
+        assert argv[2]=='send'
+        if state['offline']:raise Refused('TEXT_UNAVAILABLE','Destination is unreachable.')
+        if state['held']:return json.dumps({'ok':True,'held':True,'draftId':'synthetic-held'})
         return json.dumps({'ok':True,'id':'synthetic-publication'})
     monkeypatch.setattr(integrations,'run',run)
     return state
@@ -56,7 +63,7 @@ def test_missing_group_or_text_never_falls_back_and_failures_show_in_app(system,
     settings=read_json(system.root/'settings.json');settings.pop('notification_group')
     write_json(system.root/'settings.json',settings)
     calls=[];monkeypatch.setattr(integrations,'run',lambda *a,**k:calls.append(a))
-    assert system.receipt('Needs attention.')['code']=='NOTIFICATION_GROUP'
+    assert system.receipt('Needs attention.')['code']=='NOTIFICATION_DESTINATION'
     assert not calls and api('GET','/notifications')[1]['issues']
     monkeypatch.setenv('TEXT_SCRIPT',str(system.root/'missing-text.cjs'))
     assert api('POST','/notifications',{'enabled':True})[0]==200
@@ -65,18 +72,29 @@ def test_missing_group_or_text_never_falls_back_and_failures_show_in_app(system,
     assert not calls
 
 
-def test_unreachable_group_and_notice_group_are_not_redirected(system, api, transport):
+def test_unreachable_destination_is_not_redirected(system, api, transport):
     system.text=Text()
     settings=read_json(system.root/'settings.json');settings['notification_group']={'id':'career-only@g.us','name':'Career updates'}
     write_json(system.root/'settings.json',settings)
     transport['offline']=True
     assert system.receipt('An update.')['state']=='unconfirmed'
     assert api('GET','/notifications')[1]['issues']
-    assert not any(isinstance(call,list) for call in transport['calls'])
-    for target in ('me','owner-one@lid','owner-one@s.whatsapp.net','dev-notices@g.us'):
-        before=len(transport['calls'])
-        with pytest.raises(Refused): Text().send('Never here.',group=target)
-        assert len(transport['calls'])==before
+    assert [call[3] for call in transport['calls'] if isinstance(call,list)]==['career-only@g.us']
+
+
+@pytest.mark.parametrize('target',['owner-one@lid','dev-notices@g.us'])
+def test_selected_existing_destination_does_not_change_members_and_respects_text_holds(system,api,transport,target):
+    settings=read_json(system.root/'settings.json')
+    settings['notification_group']={'id':target,'name':'Selected destination'}
+    write_json(system.root/'settings.json',settings)
+    assert api('POST','/notifications',{'enabled':True})[0]==200
+    assert transport['calls']==[{'cmd':'resolve','chat':target}]
+    system.text=Text()
+    assert system.receipt('Selected update.')['state']=='sent'
+    assert transport['calls'][-1][2:4]==['send',target]
+    transport['held']=True
+    assert system.receipt('Needs owner approval.')['state']=='unconfirmed'
+    assert api('GET','/notifications')[1]['issues']
 
 
 def test_uncertain_group_creation_is_not_repeated(system, api, transport, monkeypatch):
@@ -105,7 +123,7 @@ def test_text_is_optional_for_install_and_checker_but_enabled_group_is_checked(s
     assert next(row for row in result['checks'] if row['check']=='WhatsApp notifications')['ok']
     settings['notifications']='Enabled';settings.pop('notification_group');write_json(system.root/'settings.json',settings)
     result=doctor.inspect(system.root,offline=True)
-    assert not next(row for row in result['checks'] if row['check']=='WhatsApp group')['ok']
+    assert not next(row for row in result['checks'] if row['check']=='WhatsApp destination')['ok']
 
 
 def test_question_ping_is_local_when_notifications_are_off(system, monkeypatch):

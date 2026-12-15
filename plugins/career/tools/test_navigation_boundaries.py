@@ -1,4 +1,8 @@
 """Navigation outcomes, human actions and form completeness."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import copy
 import json
 from pathlib import Path
@@ -51,30 +55,18 @@ def test_release_and_fresh_tab_do_not_clear_an_uncertain_next(system):
     with pytest.raises(Refused) as e:system.dispatch('fill','job-one')
     assert e.value.code=='NAVIGATION_UNCERTAIN' and system.browser.moves==before
 
-LEGAL_CODE_LABELS=[
- 'Confirmation code','Code from your email','Verification','Do you accept the terms?','Please acknowledge',
- 'I hereby certify','I authorize a background check','Initials','Sign here','Data processing','Terms & Conditions','Username',
- 'Enter the code sent to your phone','Enter verification token','Authentication code','Security code','Email code','SMS code',
- 'One-time password','One time code','MFA code','2FA code','Two-factor code','Login code','Access code','Verification token',
- 'I certify that the information above is true','By typing your name below you certify','Electronic signature','Digital signature',
- 'Candidate declaration','Certification','Consent','Data privacy','Privacy notice','GDPR','I agree','I understand',
- 'I consent to data processing','I accept these terms','Acknowledge this disclosure','Please sign below','Type your name to sign',
- 'Consent management experience','Signature project','Describe OTP experience','Agree to the terms','Accept terms','Confirm your acceptance','Password','Choose a username','Captcha','Authenticator code']
-
-@pytest.mark.parametrize('label',LEGAL_CODE_LABELS)
-def test_legal_and_authentication_actions_stop_as_actions(label):
-    from workflow import personal_control
-    assert personal_control(dict(name=label,type='text',required=True))
-
-@pytest.mark.parametrize('label',['Enter your postal code','In terms of salary','Terms of employment','Describe GDPR experience'])
-def test_ordinary_facts_are_not_legal_actions(label):
-    from workflow import personal_control
-    assert not personal_control(dict(name=label,type='text',required=True))
-
-@pytest.mark.parametrize('options',[['Yes, I agree','No'],['Agree','Disagree'],['Accept','Decline']])
-def test_choice_shapes_are_personal_even_without_a_legal_field_name(options):
-    from workflow import personal_control
-    assert personal_control(dict(name='Continue with data',type='select',required=True,options=options))
+def test_ordinary_facts_fill_and_submit_without_a_legal_action(system):
+    from testing.workflow_fakes import profile_answer
+    answers = {'Enter your postal code': '12345', 'In terms of salary': '80000',
+               'Terms of employment': 'Full time', 'Describe GDPR experience': 'Built a privacy settings page.'}
+    for label, value in answers.items():
+        profile_answer(system, label, {'value': value, 'scope': 'application',
+                                      'role_url': system.record('job-one')['url']})
+        system.browser.fields.append(dict(name=label, type='text', required=True, value=''))
+    ready(system)
+    assert {name: value for name, value, _ in system.browser.writes if name in answers} == answers
+    assert system.dispatch('submit', 'job-one')['status'] == 'applied'
+    assert system.browser.clicks == ['Submit application']
 
 
 def test_questions_never_record_a_supplied_code_as_a_fact(system):

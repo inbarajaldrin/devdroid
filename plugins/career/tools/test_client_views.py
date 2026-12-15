@@ -1,4 +1,8 @@
 """Client contracts against the actual server and workflow, with invented records and dependencies."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import json
 
 import questions

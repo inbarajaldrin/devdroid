@@ -1,4 +1,8 @@
 """Multi-select facts use the same drafting, Questions, personal review and digest as text facts."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import pytest
 import yaml
 

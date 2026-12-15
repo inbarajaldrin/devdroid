@@ -1,4 +1,8 @@
 """The real workflow against fake browser, /sign-in, /text and capable agents."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import copy
 import http.client
 import json
@@ -190,6 +194,10 @@ class Text:
 
 @pytest.fixture
 def system(tmp_path):
+    return make_system(tmp_path)
+
+
+def make_system(tmp_path):
     (tmp_path / "resume.txt").write_text(MATERIAL)
     (tmp_path / "resume.pdf").write_bytes(b"%PDF-1.4\n%%EOF\n")
     (tmp_path / "profile.yml").write_text(yaml.safe_dump({
@@ -459,7 +467,6 @@ def test_question_and_text_delivery_use_documented_dependencies(system, tmp_path
     agents = integrations.Agents({"coordinator": {"agent": "codex", "session": "demo-thread"}})
     agents.message("Literal $HOME `text`\nnext line")
     assert "--codex" in calls[0] and "--no-wait" in calls[0]
-    monkeypatch.setattr(integrations.Text,"check_group",lambda self,group:{"ok":True})
     assert integrations.Text().send("Question ready", group="synthetic-career@g.us")["id"] == "fake-publication"
     assert calls[1][2:4] == ["send", "synthetic-career@g.us"]
     monkeypatch.setattr(integrations, "run", lambda *args, **kwargs: '{"ok":true,"held":true,"draftId":"fake"}')

@@ -105,7 +105,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workspace", type=Path, required=True)
     parser.add_argument("--marketplace", help="Registered catalog containing the required plugins")
+    parser.add_argument("--host", choices=('claude','codex'), help="Plugin CLI; defaults to the invoking agent")
     args = parser.parse_args()
     from dependencies import install
-    install(marketplace=args.marketplace)
+    install(marketplace=args.marketplace, host=args.host)
     print(json.dumps(prepare(args.workspace), indent=2))

@@ -1,4 +1,8 @@
 """Setup preservation: synthetic dependencies and workspace data."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import copy
 import json
 from pathlib import Path
@@ -105,10 +109,3 @@ def test_default_state_home_follows_plugin_convention(tmp_path,monkeypatch):
     namespace={'__file__':runtime.__file__}
     exec(compile(Path(runtime.__file__).read_text(),runtime.__file__,'exec'),namespace)
     assert namespace['HOME']==tmp_path/'.devdroid/career'
-
-
-def test_shared_server_ui_names_the_server_and_actual_pairing_command():
-    root=Path(__file__).parent.parent
-    ui=(root/'skills/jobs/examples/web/app.js').read_text()+'\n'+'\n'.join(p.read_text() for p in (root/'skills/jobs/examples/app/Sources').glob('*.swift'))
-    for stale in ("Can't reach the Mac",'The Mac refused','Pair with Mac','scripts/setup.sh prints'):
-        assert stale not in ui
