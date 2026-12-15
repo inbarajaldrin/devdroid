@@ -29,18 +29,18 @@ test('GNOME is recognized from the session or a running gnome-shell; Plasma, mac
 });
 
 test('on GNOME login browsers carry the window class', async t => {
-  assert.ok(launchArgs({ profileDir: '/tmp/demo', port: 19340, headless: false }, { ownClass: true }).includes('--class=devdroid-signin'));
+  assert.ok(launchArgs({ profileDir: '/tmp/demo', port: 19340 }, { ownClass: true }).includes('--class=devdroid-signin'));
   const dir = temp(t), ext = path.join(dir, 'ext'); fs.mkdirSync(ext); fs.writeFileSync(path.join(ext, 'manifest.json'), '{"version":"1.0.26"}');
   for (const [where, classed] of [['gnome', true], ['other', false]]) {
     let launched;
     const deps = {
-      root: dir, desktop: async () => where, pid: async () => null, compatible: async () => {}, portFree: async () => {}, recover: async () => {},
+      root: dir, desktop: async () => where, pid: async () => null, compatible: async () => {}, recover: async () => {},
       execute: async () => ({ stdout: JSON.stringify({ profiles: [] }) }), layer: { extension: ext, binary: () => '/bin/chrome' },
-      pipe: () => ({ stdio: [], send: async () => {}, close() {} }), ownership: async () => 'start',
-      spawn: (bin, args) => { launched = args; const child = { pid: 1, once: (e, f) => { if (e === 'spawn') f(); return child; }, unref() {} }; return child; },
+      startCDP: async()=>{}, pipe: () => ({ stdio: [], send: async () => {}, close() {} }), ownership: async () => 'start',
+      launch: async (bin, args) => { launched = args; return { pid: 1 }; },
       ready: async () => { throw new Error('stop after launch'); },
     };
-    await assert.rejects(up('demo', { profileDir: path.join(dir, 'p'), port: 19999, headless: false }, deps), /stop after launch/);
+    await assert.rejects(up('demo', { profileDir: path.join(dir, 'p'), port: 19999 }, deps), /stop after launch/);
     assert.equal(launched.includes('--class=devdroid-signin'), classed, where);
   }
 });

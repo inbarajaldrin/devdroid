@@ -63,6 +63,8 @@ export function judge(i,observed){
   insist(Object.entries(expected).every(([k,v])=>identity[k]===v),'IDENTITY_MISMATCH','Expected identity not proven; stop and ask the user');
   return {status:'signed-in',identity};
 }
+export const ACCOUNT_PAGE='https://myaccount.google.com/';
+export const googleOrigin=url=>{const host=new URL(url).hostname;return host==='google.com'||host.endsWith('.google.com');};
 export function googleIdentity(raw){const identity=cleanIdentity(raw);return identity.name?{name:identity.name}:{};}
 export function capture(i,raw){
   insist(i.kind==='google','IDENTITY_UNKNOWN','Unknown identity kind');

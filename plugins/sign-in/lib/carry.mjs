@@ -9,11 +9,12 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import net from 'node:net';
 import { spawn } from 'node:child_process';
+import { launchChrome } from '../browser/launch.mjs';
 import { HOME, insist, Refusal, privateDir, atomicJSON, read, local, machineId, quote, slug, locked, safeMessage, json } from './core.mjs';
 import { load, validate, accountAt } from './accounts.mjs';
-import { browserCDP } from '../browser/opencli-bridge.mjs';
+import { browserCDP,devtoolsPipe } from '../browser/opencli-bridge.mjs';
+import {startCDP} from '../browser/private-cdp.mjs';
 import { binary, platform } from '../browser/settings.mjs';
 
 export const MARKER = 'sign-in-browser.json';
@@ -43,7 +44,7 @@ export function legacyBrowsers(root = HOME, target = (() => { try { return platf
   return [...versions].map(version => ({ version, binary: target ? cftBinary(root, version, target) : null }));
 }
 const pendingDir = (profileDir) => path.join(path.dirname(profileDir), `.carry-${path.basename(profileDir)}`);
-const STATE_PATHS = ['Default/Cookies', 'Default/Cookies-journal', 'Default/Network/Cookies', 'Default/Network/Cookies-journal', 'Default/Local Storage', 'Default/IndexedDB', 'Default/WebStorage'];
+const STATE_PATHS = ['Local State', 'Default/Cookies', 'Default/Cookies-journal', 'Default/Network/Cookies', 'Default/Network/Cookies-journal', 'Default/Local Storage', 'Default/IndexedDB', 'Default/WebStorage'];
 
 // What happens the first time Google Chrome opens a login's profile. A profile Chrome for Testing last
 // opened carries over when that browser is still installed; otherwise the person signs in again once.
@@ -58,32 +59,36 @@ export function firstOpenDecision(profileDir, { legacy = legacyBrowsers(), canRu
 export const SIGN_IN_AGAIN = 'This login was made in Chrome for Testing, whose saved sign-in Google Chrome cannot read here; sign in again once';
 
 // ---- Browsers -------------------------------------------------------------------------------------------
-async function freePort() { return new Promise((resolve, reject) => { const s = net.createServer(); s.once('error', reject); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); }); }
-// A short-lived headless browser on one profile, with every host name unresolvable: nothing reaches a site.
-export function carryArgs(profileDir, port) {
-  return [`--user-data-dir=${profileDir}`, `--remote-debugging-port=${port}`, '--remote-debugging-address=127.0.0.1', '--headless=new',
+// Short-lived carry browsers resolve no hosts. The common launcher gives persistent profiles a window.
+export function carryArgs(profileDir) {
+  return [`--user-data-dir=${profileDir}`, '--remote-debugging-pipe', '--headless=new',
     '--no-first-run', '--no-default-browser-check', '--disable-sync', '--disable-background-networking', '--disable-component-update',
     '--disable-extensions', '--host-resolver-rules=MAP * ~NOTFOUND', 'about:blank'];
 }
-export async function withBrowser(bin, profileDir, work, { launch = spawn, cdp = browserCDP } = {}) {
+export async function withBrowser(bin, profileDir, work, { launch = launchChrome, cdp = browserCDP, store, source = false } = {}) {
   privateDir(profileDir);
-  const port = await freePort(), child = launch(bin, carryArgs(profileDir, port), { stdio: 'ignore' });
-  let exited = false; const gone = new Promise(resolve => child.once('exit', () => { exited = true; resolve(); }));
-  await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', () => reject(new Refusal('CARRY_BROWSER', `${path.basename(bin)} could not start`))); });
+  const pipe=devtoolsPipe();let endpoint,pid;
+  const exited = () => { if(!pid)return true;try { process.kill(pid, 0); return false; } catch { return true; } };
   try {
+    try {
+      ({pid}=await launch(bin,carryArgs(profileDir),{pipe,...(store?{savedSignIns:{store,source}}:{}),stdio:['ignore','ignore','ignore',...pipe.stdio],pid:async()=>(await import('../browser/ext-bridge.mjs')).profilePid(profileDir)}));
+      endpoint=await startCDP('carry-'+pid,pipe,pid);
+    } finally {pipe.close();}
     const end = Date.now() + 30000;
     while (true) {
-      insist(!exited, 'CARRY_BROWSER', `${path.basename(bin)} exited before it was ready`);
-      try { const r = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(2000) }); if (r.ok) break; } catch { /* not yet */ }
+      insist(!exited(), 'CARRY_BROWSER', `${path.basename(bin)} exited before it was ready`);
+      try { await cdp(endpoint,send=>send('Browser.getVersion'));break; } catch { /* not yet */ }
       insist(Date.now() < end, 'CARRY_BROWSER', `${path.basename(bin)} did not become ready`);
       await new Promise(r => setTimeout(r, 200));
     }
-    return await work(port);
+    return await work(endpoint);
   } finally {
     // A clean close writes cookies and page storage to disk before the process ends.
-    if (!exited) { try { await cdp(port, send => send('Browser.close')); } catch { /* already closing */ } }
-    await Promise.race([gone, new Promise(r => setTimeout(r, 20000))]);
-    if (!exited) { child.kill('SIGKILL'); await gone; }
+    if (!exited()) { try { if(endpoint)await cdp(endpoint, send => send('Browser.close'));else process.kill(pid,'SIGTERM'); } catch { /* already closing */ } }
+    for (const end = Date.now() + 20000; !exited() && Date.now() < end;) await new Promise(r => setTimeout(r, 100));
+    if (!exited()) process.kill(pid, 'SIGKILL');
+    for (const end = Date.now() + 5000; !exited() && Date.now() < end;) await new Promise(r => setTimeout(r, 100));
+    insist(exited(), 'CARRY_BROWSER_RUNNING', 'The carry browser has not stopped; its profile was preserved');
   }
 }
 
@@ -154,7 +159,7 @@ const READ_PAGE = `(async()=>{${CODEC}
   }catch(e){skipped.push(why(e));}}
   return {localStorage:local,indexedDB:databases,skipped};
 })()`;
-const WRITE_PAGE = data => `(async data=>{${CODEC}
+const WRITE_PAGE = (data,expression=false) => `(async data=>{${CODEC}
   const local=data.localStorage||{};for(const [k,v] of Object.entries(local))localStorage.setItem(k,v);
   const kept=Object.entries(local).filter(([k,v])=>localStorage.getItem(k)===v).length;
   const done=[],skipped=[];
@@ -169,7 +174,7 @@ const WRITE_PAGE = data => `(async data=>{${CODEC}
     done.push(d.name);
   }catch(e){skipped.push(why(e));}}
   return {localStorage:{carried:kept,of:Object.keys(local).length},indexedDB:{carried:done.length,of:(data.indexedDB||[]).length,skipped}};
-})(${JSON.stringify(data)})`;
+})(${expression?data:JSON.stringify(data)})`;
 const BLANK = Buffer.from('<!doctype html><title></title>').toString('base64');
 
 // Runs one expression in a page of the origin. The browser answers the page's request itself: the site is
@@ -195,22 +200,24 @@ export async function inOrigin(send, on, origin, expression) {
       insist(Date.now() < end, 'CARRY_PAGE', `A page of ${origin} did not open in the browser`);
       await new Promise(r => setTimeout(r, 100));
     }
-    const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId);
-    insist(!exceptionDetails, 'CARRY_PAGE', `Page storage of ${origin} could not be reached`);
-    return result.value;
+    const evaluate=async expression=>{
+      const {result,exceptionDetails}=await send('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true},sessionId);
+      insist(!exceptionDetails,'CARRY_PAGE',`Page storage of ${origin} could not be reached`);return result.value;
+    };
+    return typeof expression==='function'?await expression(evaluate):await evaluate(expression);
   } finally { await send('Target.closeTarget', { targetId }).catch(() => {}); }
 }
 // Everything a login keeps: every cookie of its profile, and page storage of its own origins.
-export async function readState(port, origins, { cdp = browserCDP } = {}) {
-  return cdp(port, async (send, on) => {
+export async function readState(endpoint, origins, { cdp = browserCDP } = {}) {
+  return cdp(endpoint, async (send, on) => {
     const { cookies } = await send('Storage.getCookies');
     const storage = [];
     for (const origin of origins) storage.push({ origin, ...await inOrigin(send, on, origin, READ_PAGE) });
     return { cookies: cookies.map(cookieParam), storage };
   }, { timeout: 120000 });
 }
-export async function writeState(port, snapshot, origins, { cdp = browserCDP } = {}) {
-  return cdp(port, async (send, on) => {
+export async function writeState(endpoint, snapshot, origins, { cdp = browserCDP } = {}) {
+  return cdp(endpoint, async (send, on) => {
     const cookies = snapshot.cookies || [];
     if (cookies.length) {
       // One malformed cookie refuses the whole batch; then each is set on its own.
@@ -220,13 +227,115 @@ export async function writeState(port, snapshot, origins, { cdp = browserCDP } =
     const pages = [];
     for (const s of snapshot.storage || []) {
       if (!origins.includes(s.origin)) continue;
-      const result = await inOrigin(send, on, s.origin, WRITE_PAGE({ localStorage: s.localStorage, indexedDB: s.indexedDB }));
+      const data={localStorage:s.localStorage,indexedDB:s.indexedDB},serialized=JSON.stringify(data);
+      insist(Buffer.byteLength(serialized)<=MAX_PAYLOAD,'CARRY_INPUT','The carried origin exceeds the supported 256 MiB size');
+      const restore=serialized.length<=256*1024?WRITE_PAGE(data):async evaluate=>{
+        await evaluate('globalThis.__signInCarryChunks=[];true');
+        try {
+          for(let at=0;at<serialized.length;at+=256*1024)await evaluate(`globalThis.__signInCarryChunks.push(${JSON.stringify(serialized.slice(at,at+256*1024))});true`);
+          return await evaluate(WRITE_PAGE('JSON.parse(globalThis.__signInCarryChunks.join(""))',true));
+        }finally{await evaluate('delete globalThis.__signInCarryChunks').catch(()=>{});}
+      };
+      const result = await inOrigin(send, on, s.origin, restore);
       pages.push({ origin: s.origin, ...result, indexedDB: { ...result.indexedDB, skipped: [...(s.skipped || []).map(r => 'unreadable at the source: ' + r), ...result.indexedDB.skipped] } });
     }
     const have = new Set((await send('Storage.getCookies')).cookies.map(cookieKey));
     const missing = cookies.filter(c => !have.has(cookieKey(c))).length;
     return { cookies: { carried: cookies.length - missing, of: cookies.length }, origins: pages };
   }, { timeout: 120000 });
+}
+
+function copyClosedProfile(original,dest) {
+  fs.cpSync(original,dest,{recursive:true,filter:file=>{
+    if(path.dirname(file)===original&&['SingletonLock','SingletonSocket','SingletonCookie','RunningChromeVersion','DevToolsActivePort','sign-in-display.json'].includes(path.basename(file)))return false;
+    insist(!fs.lstatSync(file).isSymbolicLink(),'PROFILE_SYMLINK','Unexpected symbolic link in the login profile; the original is unchanged');
+    return true;
+  }});
+}
+function completePages(written,origins,message='Some page storage did not carry; the private source copy was preserved') {
+  insist(origins.every(origin=>written.origins?.some(row=>row.origin===origin&&Number.isSafeInteger(row.localStorage?.of)&&Number.isSafeInteger(row.indexedDB?.of)&&
+    row.localStorage.carried===row.localStorage.of&&row.indexedDB.carried===row.indexedDB.of&&!row.indexedDB.skipped?.length)),
+    'CARRY_INCOMPLETE',message);
+}
+async function carryTestingProtection(name,a,decision,d) {
+  const {protection,cookieProtection,markProtection}=await import('../browser/protection.mjs');
+  const {desktopSession,keyringReady}=await import('../browser/linux-session.mjs');
+  const policy=protection(),original=a.bridge.profileDir,origins=loginOrigins(a),sourceOriginal=fs.existsSync(pendingDir(original))?pendingDir(original):original,counts=cookieProtection(sourceOriginal);
+  insist(!counts.unknown,'SIGN_INS_PROTECTED','Unknown saved sign-in protection; keep the original and unlock its previous browser at this computer’s screen');
+  const store=counts.keyring?await keyringReady(await desktopSession()):'basic';
+  const stage=fs.mkdtempSync(path.join(path.dirname(original),'.testing-carry-')),source=path.join(stage,'source'),target=path.join(stage,'target'),backup=path.join(stage,'original');
+  fs.chmodSync(stage,0o700);let moved=false,published=false;
+  try{
+    copyClosedProfile(sourceOriginal,source);
+    const snapshot=await d.launch(decision.binary,source,endpoint=>d.read(endpoint,origins),{store,source:true});
+    insist(snapshot.cookies.length===counts.total,'SIGN_INS_PROTECTED','Chrome for Testing could not read every saved sign-in; the original is unchanged');
+    copyClosedProfile(original,target);
+    for(const rel of STATE_PATHS.filter(p=>p!=='Local State'))fs.rmSync(path.join(target,rel),{recursive:true,force:true});
+    fs.rmSync(path.join(target,'sign-in-protection.json'),{force:true});
+    const written=await d.launch(d.chrome(),target,endpoint=>d.write(endpoint,snapshot,origins),{store:policy.store});
+    insist(written.cookies.carried===counts.total,'CARRY_INCOMPLETE','Some saved sign-ins did not carry; the original is unchanged');completePages(written,origins);
+    const checked=await d.launch(d.chrome(),target,endpoint=>d.read(endpoint,origins),{store:policy.store});
+    insist(checked.cookies.length===counts.total,'CARRY_INCOMPLETE','Chrome could not reopen every saved sign-in; the original is unchanged');
+    markProtection(target,policy.store);mark(target,{carried:{from:'chrome-for-testing',version:decision.version,cookies:counts.total}});
+    const {profilePid}=await import('../browser/ext-bridge.mjs');insist(!await profilePid(original),'BRIDGE_RUNNING','Close the original Chrome before publishing its carry');
+    fs.renameSync(original,backup);moved=true;
+    try{fs.renameSync(target,original);published=true;}catch(e){fs.renameSync(backup,original);moved=false;throw e;}
+    return {status:'carried',from:'chrome-for-testing',version:decision.version,...written,sourceBackup:backup};
+  }finally{if(!moved&&!published)fs.rmSync(stage,{recursive:true,force:true});}
+}
+
+// Convert protection without opening the original. Preserve the entire source, including unregistered page storage.
+export async function carryProtection(name,a,{chrome=()=>binary(),launch=withBrowser,readState:readCookies=readState,writeState:writeCookies=writeState,root=HOME,...options}={}) {
+  const {protection,cookieProtection,profileProtection,markProtection}=await import('../browser/protection.mjs');
+  const {desktopSession,keyringReady}=await import('../browser/linux-session.mjs');
+  const policy=protection(root),original=a.bridge.profileDir,counts=cookieProtection(original),saved=profileProtection(original);
+  insist(!saved||saved.machine===policy.machine||saved.store==='basic','SIGN_INS_PROTECTED','This login was saved with another computer’s keyring. Keep it unchanged here; on that original computer, use carry LOGIN --to SSH_ALIAS to send a readable copy. A local carry cannot unlock the other computer’s key');
+  const expected=policy.store==='basic'?'basic':'keyring';
+  if(!counts.unknown&&(!saved?policy.store==='basic'||counts.total===0:saved.store===policy.store)&&counts.total===counts[expected]){
+    markProtection(original,policy.store);return {status:'nothing-to-carry',protection:policy.store};
+  }
+  insist(!counts.unknown,'SIGN_INS_PROTECTED','Unknown saved sign-in encryption; the original profile is unchanged. Use the browser that last saved this login at this computer’s screen');
+  const stores=[];
+  if(counts.basic)stores.push('basic');
+  if(counts.keyring){
+    const env=await (options.session||desktopSession)();
+    for(const store of [...new Set([saved?.store,'kwallet6','kwallet5','gnome-libsecret'])]){
+      if(!store||store==='basic')continue;
+      try{await (options.ready||keyringReady)(env,{store});stores.push(store);}catch(e){if(e.code!=='LINUX_KEYRING_LOCKED')throw e;}
+    }
+    insist(stores.some(s=>s!=='basic'),'LINUX_KEYRING_LOCKED',"Unlock the desktop key store after you log in on this computer's own login screen, then retry carry LOGIN. Nothing was changed");
+  }
+  const stage=fs.mkdtempSync(path.join(path.dirname(original),'.protection-carry-'));
+  fs.chmodSync(stage,0o700);
+  let moved=false,published=false;
+  const target=path.join(stage,'target'),backup=path.join(stage,'original');
+  const copy=dest=>copyClosedProfile(original,dest);
+  try{
+    const cookies=new Map();
+    for(const store of stores){
+      const source=path.join(stage,store);copy(source);
+      const state=await launch(chrome(),source,endpoint=>readCookies(endpoint,[]),{store,source:true});
+      for(const c of state.cookies)cookies.set(cookieKey(c),c);
+      // Each store gets a fresh copy: an unreadable cookie may be dropped by Chrome in this copy only.
+    }
+    insist(cookies.size===counts.total,'SIGN_INS_PROTECTED','Chrome could not read every saved sign-in with the unlocked stores; the original profile is unchanged. Unlock the key store used by the previous Chrome and retry carry LOGIN');
+    copy(target);
+    fs.rmSync(path.join(target,'sign-in-protection.json'),{force:true});
+    for(const rel of ['Default/Cookies','Default/Network/Cookies'])for(const suffix of ['','-journal','-wal','-shm'])fs.rmSync(path.join(target,rel+suffix),{force:true});
+    const snapshot={cookies:[...cookies.values()],storage:[]};
+    const written=await launch(chrome(),target,endpoint=>writeCookies(endpoint,snapshot,[]),{store:policy.store});
+    insist(written.cookies.carried===counts.total,'CARRY_INCOMPLETE','Some saved sign-ins did not carry; the original profile is unchanged');
+    // Reopen, because an in-memory write alone does not prove the recorded key can decrypt the saved file.
+    const checked=await launch(chrome(),target,endpoint=>readCookies(endpoint,[]),{store:policy.store});
+    insist(checked.cookies.length===counts.total&&checked.cookies.every(c=>cookies.has(cookieKey(c))),'CARRY_INCOMPLETE','Chrome could not reopen every carried saved sign-in; the original profile is unchanged');
+    markProtection(target,policy.store);
+    const {profilePid}=await import('../browser/ext-bridge.mjs');
+    insist(!await (options.pid||profilePid)(original),'BRIDGE_RUNNING','Close the login Chrome before publishing its protection carry');
+    fs.renameSync(original,backup);moved=true;
+    try{fs.renameSync(target,original);published=true;}catch(e){fs.renameSync(backup,original);moved=false;throw e;}
+    // Keep the source permanently: it can include state outside the caller's recorded origins.
+    return {status:'carried',protection:policy.store,cookies:counts.total,sourceBackup:backup};
+  }finally{if(!moved&&!published)fs.rmSync(stage,{recursive:true,force:true});}
 }
 
 // ---- The one-time carry from Chrome for Testing ---------------------------------------------------------
@@ -245,21 +354,23 @@ function copyState(profileDir, dest) {
 }
 export async function carryFromTesting(name, a, decision, dependencies = {}) {
   const d = { launch: withBrowser, read: readState, write: writeState, chrome: () => binary(), ...dependencies };
+  if(process.platform==='linux'&&d.launch===withBrowser)return carryTestingProtection(name,a,decision,d);
   const profileDir = a.bridge.profileDir, copy = pendingDir(profileDir), origins = loginOrigins(a);
   if (!fs.existsSync(copy)) copyState(profileDir, copy);
   try {
-    const snapshot = await d.launch(decision.binary, copy, port => d.read(port, origins));
-    const written = await d.launch(d.chrome(), profileDir, port => d.write(port, snapshot, origins));
+    const snapshot = await d.launch(decision.binary, copy, endpoint => d.read(endpoint, origins));
+    const written = await d.launch(d.chrome(), profileDir, endpoint => d.write(endpoint, snapshot, origins));
     insist(written.cookies.carried === written.cookies.of, 'CARRY_INCOMPLETE', `${written.cookies.of - written.cookies.carried} of ${written.cookies.of} cookies did not carry`);
     fs.rmSync(copy, { recursive: true, force: true });
     mark(profileDir, { carried: { from: 'chrome-for-testing', version: decision.version, cookies: written.cookies.carried } });
     return { status: 'carried', from: 'chrome-for-testing', version: decision.version, ...written };
   } catch (e) {
+    if(process.platform==='linux')throw e;
     mark(profileDir, { signInAgain: true, pending: { version: decision.version, binary: decision.binary } });
     return { status: 'sign-in-again', code: e.code || 'CARRY_FAILED', message: `${SIGN_IN_AGAIN}, or try again with carry ${name}`, reason: safeMessage(e.message).slice(0, 200) };
   }
 }
-// Called before Google Chrome first starts a login's profile. Never stops the launch.
+// Called before Google Chrome first starts a login’s profile. Unreadable Linux state blocks the launch.
 export async function firstOpen(name, a, dependencies = {}) {
   const d = { legacy: legacyBrowsers(), ...dependencies }, profileDir = a.bridge.profileDir;
   try {
@@ -268,7 +379,7 @@ export async function firstOpen(name, a, dependencies = {}) {
     if (decision.action === 'mark') { mark(profileDir, {}); return null; }
     if (decision.action === 'sign-in-again') { mark(profileDir, { signInAgain: true }); return { status: 'sign-in-again', message: SIGN_IN_AGAIN }; }
     return await carryFromTesting(name, a, decision, d);
-  } catch (e) { return { status: 'sign-in-again', code: e.code || 'CARRY_FAILED', message: SIGN_IN_AGAIN }; }
+  } catch (e) { if(process.platform==='linux')throw e;return { status: 'sign-in-again', code: e.code || 'CARRY_FAILED', message: SIGN_IN_AGAIN }; }
 }
 
 // ---- carry LOGIN and carry LOGIN --to HOST --------------------------------------------------------------
@@ -292,6 +403,7 @@ export async function carryHere(file, name, a, dependencies = {}) {
     const decision = firstOpenDecision(a.bridge.profileDir, d), pending = decision.marker?.pending;
     if (decision.action === 'carry') return carryFromTesting(name, a, decision, d);
     if (pending && fs.existsSync(pendingDir(a.bridge.profileDir)) && (d.canRun || executable)(pending.binary)) return carryFromTesting(name, a, pending, d);
+    if(process.platform==='linux' && !['carry','sign-in-again'].includes(decision.action) && !pending && fs.existsSync(path.join(HOME,'saved-sign-ins.json')))return carryProtection(name,a,d);
     if (decision.action === 'sign-in-again' || pending) { mark(a.bridge.profileDir, { signInAgain: true }); return { status: 'sign-in-again', message: SIGN_IN_AGAIN }; }
     if (decision.action === 'mark') mark(a.bridge.profileDir, {});
     return { status: decision.marker?.carried ? 'already-carried' : 'nothing-to-carry' };
@@ -343,7 +455,7 @@ export async function carryTo(file, name, a, host, dependencies = {}) {
     // A login Chrome for Testing made carries into Chrome here first.
     const first = await firstOpen(name, a, d);
     insist(first?.status !== 'sign-in-again', 'CARRY_UNREADABLE', 'This login\'s saved sign-in cannot be read here; sign in again once, then carry it');
-    return d.launch(d.chrome(), a.bridge.profileDir, port => d.read(port, origins));
+    return d.launch(d.chrome(), a.bridge.profileDir, endpoint => d.read(endpoint, origins));
   });
   let payload = JSON.stringify({ version: 1, login: name, from: machineId(), record: { label: a.label, primary: a.primary, sites: a.sites }, snapshot });
   try {
@@ -371,18 +483,39 @@ async function adopt(file, name, record) {
     const data = fs.existsSync(file) ? load(file) : { version: 1, accounts: {} };
     insist(!Object.hasOwn(data.accounts, name), 'ACCOUNT_EXISTS', 'Login exists');
     const locals = Object.values(data.accounts).filter(x => local(x.machine));
-    insist(locals.some(x => x.machine.exclusive), 'PRIVATE_HOLDER_REQUIRED', 'Confirm this private machine first: add-site with --private-machine here, then carry again');
     const profileDir = path.join(path.dirname(file), 'profiles', name);
     insist(!fs.existsSync(profileDir), 'MIGRATION_REQUIRED', 'A profile already exists here for this name; nothing was carried');
     let port = 19340; while (locals.some(x => x.bridge.port === port)) port++;
-    data.accounts[name] = { label: typeof record.label === 'string' ? record.label.slice(0, 200) : name, machine: { id: machineId(), exclusive: true, ssh: null, cli: path.join(HOME, 'runtime/scripts/sign-in.mjs'), accounts: path.resolve(file) },
+    data.accounts[name] = { label: typeof record.label === 'string' ? record.label.slice(0, 200) : name, machine: { id: machineId(), ssh: null, cli: path.join(HOME, 'runtime/scripts/sign-in.mjs'), accounts: path.resolve(file) },
       bridge: { name, profileDir, port, driveBlocked: false, contextIds: [] }, primary: record.primary, sites: structuredClone(record.sites), permissions: [] };
     validate(data); atomicJSON(file, data);
     return data.accounts[name];
   });
 }
+// A receiving login can already contain unreadable state from the source machine. Never open that original.
+async function receiveProtected(a,payload,origins,d) {
+  const {protection,markProtection}=await import('../browser/protection.mjs');
+  const store=protection(d.root).store,original=a.bridge.profileDir;
+  const stage=fs.mkdtempSync(path.join(path.dirname(original),'.receive-carry-')),target=path.join(stage,'target'),backup=path.join(stage,'original');
+  fs.chmodSync(stage,0o700);let moved=false,published=false;
+  try{
+    copyClosedProfile(original,target);
+    for(const rel of ['Default/Cookies','Default/Network/Cookies'])for(const suffix of ['','-journal','-wal','-shm'])fs.rmSync(path.join(target,rel+suffix),{force:true});
+    fs.rmSync(path.join(target,'sign-in-protection.json'),{force:true});
+    const result=await d.launch(d.chrome(),target,endpoint=>d.write(endpoint,payload.snapshot,origins),{store});
+    insist(result.cookies.carried===payload.snapshot.cookies.length,'CARRY_INCOMPLETE','The receiving Chrome could not keep every carried sign-in; the original profile is unchanged');completePages(result,origins,'Some page storage could not carry; the original receiving profile is unchanged and the sending login still holds its full state');
+    const checked=await d.launch(d.chrome(),target,endpoint=>d.read(endpoint,origins),{store});
+    const expected=new Set(payload.snapshot.cookies.map(cookieKey));
+    insist(checked.cookies.length===expected.size&&checked.cookies.every(c=>expected.has(cookieKey(c))),'CARRY_INCOMPLETE','The receiving Chrome could not reopen every carried sign-in; the original is unchanged');
+    markProtection(target,store);mark(target,{carried:{from:payload.from,cookies:result.cookies.carried}});
+    const {profilePid}=await import('../browser/ext-bridge.mjs');insist(!await (d.pid||profilePid)(original),'BRIDGE_RUNNING','Close the original Chrome before publishing its carried sign-in');
+    fs.renameSync(original,backup);moved=true;
+    try{fs.renameSync(target,original);published=true;}catch(e){fs.renameSync(backup,original);moved=false;throw e;}
+    return {...result,sourceBackup:backup};
+  }finally{if(!moved&&!published)fs.rmSync(stage,{recursive:true,force:true});}
+}
 export async function receive(file, name, payload, dependencies = {}) {
-  const d = { launch: withBrowser, write: writeState, chrome: () => binary(), ...dependencies };
+  const d = { launch: withBrowser, write: writeState, read:readState, chrome: () => binary(), root:HOME, system:process.platform, ...dependencies };
   checkPayload(payload, name);
   const existing = fs.existsSync(file) ? load(file).accounts[name] : null;
   let a = existing, created = false;
@@ -393,10 +526,15 @@ export async function receive(file, name, payload, dependencies = {}) {
   await stopped(file, name, a, d);
   const origins = loginOrigins(a);
   const written = await locked(path.join(HOME, 'locks', a.bridge.name), async () => {
-    const result = await d.launch(d.chrome(), a.bridge.profileDir, port => d.write(port, payload.snapshot, origins));
+    if(d.system==='linux'&&existing){
+      const {protection,checkProtection}=await import('../browser/protection.mjs');
+      try{checkProtection(a.bridge.profileDir,protection(d.root).store);}
+      catch(e){if(e.code!=='SIGN_INS_PROTECTED')throw e;return receiveProtected(a,payload,origins,d);}
+    }
+    const result = await d.launch(d.chrome(), a.bridge.profileDir, endpoint => d.write(endpoint, payload.snapshot, origins));
     mark(a.bridge.profileDir, { carried: { from: payload.from, cookies: result.cookies.carried } });
     return result;
   });
   payload.snapshot = null;
-  return { holdingMachine: machineId(), created, cookies: written.cookies, origins: written.origins, check: await verifyLogin(file, name, d) };
+  return { holdingMachine: machineId(), created, cookies: written.cookies, origins: written.origins, ...(written.sourceBackup?{sourceBackup:written.sourceBackup}:{}), check: await verifyLogin(file, name, d) };
 }

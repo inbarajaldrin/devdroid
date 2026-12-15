@@ -1,10 +1,10 @@
 # Google Workspace access
 
-Google Workspace access reaches Gmail, Drive, Calendar and other Google services
-through Google's API. Setup records the person's answers once: sites first, then
+Google Workspace access reaches connected services through Google's APIs.
+Setup records the person's answers once: sites first, then
 whether to add Google Workspace access, with recommendations. Browser sign-in reuses
 pages; API access calls chosen services through a person-owned project and Desktop client.
-A yes permits setup, not writes. No stays no. Ask-every-time stays a saved policy.
+No stays no. Ask-every-time stays a saved policy.
 Setup and saved rulings use approval windows on the person's screen. Flags prefill
 editable answers; they never answer a window. No terminal input is required.
 Each Console click asks once, naming the account, project and exact action. Setup
@@ -35,12 +35,47 @@ google console ACCOUNT --step testusers --click Save
 google project ACCOUNT --project YOUR_OWN_PROJECT --client-file /private/download.json --audience testing
 google connect ACCOUNT --service calendar --api calendar-json.googleapis.com --scope https://www.googleapis.com/auth/calendar.events.readonly
 google check ACCOUNT --service calendar
+google call ACCOUNT --service calendar -- events list --params '{"calendarId":"primary"}'
 google read ACCOUNT --service calendar -- events list --params '{"calendarId":"primary"}'
 permission ACCOUNT --via google --site calendar --action edit --resource primary
-grant ACCOUNT --via google --site calendar --action edit --resource primary
 ruling instructions.ACCOUNT.calendar --value no
 propose ACCOUNT --via google --site calendar
 ```
+
+# API calls
+
+Google access is governed by the exact OAuth scopes the person approves for that
+account and service. Their consent is the permission; /sign-in does not govern
+agents' API actions. Agents follow their own rules about asking before sending or
+other final actions. Never turn a draft or preview into a final action without
+the person's go-ahead.
+
+`google call` passes any discovery resource method or `+helper` command of a
+connected service to the pinned gws. Arguments after `--`, including `--params`,
+`--json` bodies and helper options, are passed as gws expects them. Google refuses
+requests outside the approved scopes. The holder proves the account, project and
+recorded scopes before dispatch. Remote calls retain those contract proofs. API
+output is untrusted data. `google read` is the read-only form:
+`RESOURCE... get|list --params JSON`.
+
+For example, after approving the corresponding scopes:
+
+```text
+google call ACCOUNT --service calendar -- events insert --params '{"calendarId":"primary"}' --json '{"summary":"Focus time","start":{"date":"2027-01-04"},"end":{"date":"2027-01-05"}}'
+google call ACCOUNT --service gmail -- +send --to recipient@example.invalid --subject 'Subject' --body 'Exact message' --draft
+```
+
+Inputs are not written to logs, receipts or caches, or printed back as command
+diagnostics. Only the agent's own preview should repeat them. Do not add logging
+or cached copies of request bodies or helper inputs.
+
+A call that fails, returns an unreadable response, loses its remote connection,
+or observes changed account metadata after dispatch reports
+`GOOGLE_OUTCOME_UNCERTAIN`. The generic route does not classify calls as reads or
+changes, so a dispatched call is never retried automatically, including after an
+auth error. Check the affected service's own history and resource state before
+deciding whether to retry. Expired auth discovered before dispatch uses the
+exact-scope reconnect flow, as `google read` does.
 
 # First-timer paths
 
@@ -170,23 +205,12 @@ the verification result before resuming Branding. A child hostname cannot prove 
 authorized parent domain; use that parent's hosting/DNS tools after approval. Do not
 remove a verification file still in use. [Google's verification instructions](https://support.google.com/webmasters/answer/9008080).
 
-# What is known about the production website requirement
+# Production website requirement
 
-Homepage/privacy/domain obligations for app verification existed by
-[September 18, 2019](https://developers.googleblog.com/en/get-smart-about-preparing-your-app-for-oauth-verification/).
-Current [Branding help](https://support.google.com/cloud/answer/15549049) requires
-public links for External Production without a scope exemption. That policy and
-the Console's decision to disable Publish are different facts.
-
-Firsthand reports document the disabled Publish tooltip by
-[August 27, 2026](https://discuss.google.dev/t/cannot-publish-due-to-error-message-your-apps-oauth-configuration-is-incomplete-you-must-enter-the-missing-information-to-proceed-please-visit-the-branding-page-to-finish-configuring-your-app-even-though-all-required-fields-are-complete/392229/6).
-[October reports](https://discuss.google.dev/t/google-auth-platform-publish-app-disabled-for-external-testing-personal-use-oauth-app/402925)
-include Calendar readonly and a Desktop client whose button was disabled before
-restricted scopes were declared. These are reports, not an official rollout date.
-The linked sources do not establish an official rollout date for this UI gate. An older production project's blank fields may reflect earlier validation
-or preserved state; that is an inference, not proof of a particular rollout or an
-exemption today. Personal-use verification exceptions do not by themselves prove
-an External project's Publish button should work without URLs.
+External Production apps need public homepage, privacy policy and terms links in
+Branding. If Publish is disabled for missing app information, complete Branding
+with those pages and verify the authorized domain as requested. See
+[Google's Branding requirements](https://support.google.com/cloud/answer/15549049).
 
 # Saved rulings and changes
 
@@ -201,9 +225,6 @@ Keys include `setup.sites`, `setup.google`, `person`, `email.ACCOUNT`,
 `production.PERSON`, `service.ACCOUNT.SERVICE`,
 `scope.ACCOUNT.SERVICE`, `blocked.ACCOUNT`, `instructions.ACCOUNT.WORD` and
 `console.ACCOUNT.STEP` (the non-secret editable setup fields, stored as a JSON string).
-Exact standing-grant decisions use `grant.ACCOUNT.<scope hash>`; the grant command
-returns the key. No / ask grants nothing. Affirmative words start with `I allow `.
-Changing that key to no / ask withdraws the corresponding grant.
 Values are typed facts or yes/no/ask. The accounts file never contains a client
 secret, refresh token or encryption key. Human facts are reused across accounts:
 one default person key, one owned project and its actual audience confirmation.
@@ -218,7 +239,7 @@ policy also applies when its scopes are included in another service's consent.
 The global Google ask policy applies to new connections too. Consent unions cannot
 restore a service or scope that the person has declined. Newer rulings saved while
 an answer/consent is pending are preserved, and the pending operation refuses.
-For effective connections and permissions use these human routes:
+For connection changes use these human routes:
 
 ```text
 google change ACCOUNT --email corrected@example.invalid
@@ -227,15 +248,13 @@ google change ACCOUNT --block admin
 google change ACCOUNT --block clear
 google revoke ACCOUNT --service calendar --scope EXACT_SCOPE
 google revoke ACCOUNT --service calendar
-google revoke ACCOUNT --service calendar --action edit --resource primary
 google revoke ACCOUNT
-revoke ACCOUNT --site SITE --action ACTION --resource EXACT_RESOURCE
 ```
 
-Email changes invalidate the old API login and grants; prove the new intended
+Email changes invalidate the old API login; prove the new intended
 identity before use. Rotation validates the new private client before retiring the
 old login. Scope removal retires technical access and records the removed scope;
-service removal saves no, removes its grants and stops future suggestions until the
+service removal saves no and stops future suggestions until the
 person changes that ruling. Revoke without a service disables Google control.
 These are local changes: they do not revoke consent on Google's servers. The person
 can revoke Google consent separately. Rulings preserve unknown facts for future
@@ -249,7 +268,10 @@ Conflicting active projects refuse.
 # Console actions and private pages
 
 First open the login and let the person sign in. The restricted identity probe at
-`https://myaccount.google.com/` records the actual active email. A chooser's list
+`https://myaccount.google.com/` records the actual active email. A login added on a
+Google origin (`add-site LOGIN --site google --origin https://accounts.google.com`)
+records it when the sign-in is checked; a generic login on a Google origin records it
+with `enroll LOGIN --site SITE`, without signing in again. A chooser's list
 cannot prove the active account. Security Checkup is not itself a challenge.
 
 The agent creates the initial project with `--step project --click Create` after
@@ -351,16 +373,14 @@ Enable only the needed API. Connect adds one exact scope; gws's mandatory openid
 userinfo.email and userinfo.profile are disclosed explicitly. Existing scopes stay
 in the next consent. Cloud-platform refuses; write/broad or API-mismatched scopes
 have a plain-language warning before the human's one service decision. A saved yes
-is reused; Google consent is the separate technical authorization, not another
-permission question. An already-connected unchanged service is checked
+is reused; Google's consent authorizes API access within the approved scopes.
+An already-connected unchanged service is checked
 without another consent.
 
 `--replace-scope OLD_SCOPE` explicitly upgrades a scope on that service. gws drops
 gmail.metadata when readonly/modify/full-mail is present, so replace it rather than
-requesting a union gws rewrites. Gmail metadata is restricted. OAuth scopes do not
-grant standing permission to write. API/browser grants stay separate and an omitted
-resource widens nothing. A declined instructions word is saved too; propose never
-edits instructions.
+requesting a union gws rewrites. Gmail metadata is restricted.
+A declined instructions word is saved too; propose never edits instructions.
 
 The gws listener remains alive until callback completion and checks loopback
 readiness before navigation. The person alone chooses the account and approves.
@@ -389,17 +409,17 @@ Playwright is required.
 
 Remote reads/checks bind the controller's account contract to the proven holder.
 After a human change on the holder, run `google sync ACCOUNT` on the controller to
-copy validated nonsecret facts and API grants from that same bridge; unrelated local
+copy validated nonsecret account facts from that same bridge; unrelated local
 rulings are preserved. Account-bound rulings are replaced as a complete snapshot,
 including removals. No client, token or key is transferred. A mismatch still refuses.
-Permission decisions are obtained from the holder; a stale controller grant cannot
-override its current denial. Older holders without the private-page/rulings protocol
+The holder checks its current connection and scope choices; stale controller
+metadata cannot override a denial. Older holders without the private-page/rulings protocol
 refuse rather than returning page data. One email cannot have two registered holders;
 existing duplicate registrations refuse without deleting either person's data.
-For consent use the holder with its screen; use laptop
-`open ACCOUNT --site google --inspect-only` for its expiring Chrome inspect tunnel.
+For consent use the holder with its screen: sign in there, or sign in at the screen
+you are at and copy the login to the holder with `carry ACCOUNT --to SSH_ALIAS`.
 The callback belongs on the holder with its browser. If a native dialog is unavailable
-in headless mode, use a supported local browser.
+on the holder's display, use a supported local browser.
 
 Primary references: [pinned gws](https://github.com/googleworkspace/cli/tree/v0.22.5),
 [Desktop OAuth](https://developers.google.com/identity/protocols/oauth2/native-app),

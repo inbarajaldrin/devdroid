@@ -30,7 +30,7 @@ test('open records Claude and Codex openers before starting the keeper, and expl
 });
 test('completion sends exactly one short notice after the handoff is already complete',async t=>{
   const f=fixture(t),messages=[],send=async(recipient,message)=>{assert.equal(read(f.stateFile).status,'completed');assert.deepEqual(recipient,{kind:'codex',id:codex});messages.push(message);return {status:'delivered'};};
-  await keepSignIn(f.stateFile,{execute:async()=>observed,delay:async()=>{},notify:(file,generation)=>notifyHandoff(file,generation,{send})});
+  await keepSignIn(f.stateFile,{evidence:async()=>true,execute:async()=>observed,delay:async()=>{},notify:(file,generation)=>notifyHandoff(file,generation,{send})});
   await notifyHandoff(f.stateFile,f.state.generation,{send});
   assert.deepEqual(messages,['Signed in: login work (www.example.org). It is ready for drive.']);
   assert.equal(read(f.stateFile).notification.status,'delivered');assert.equal(messages.join('').includes(observed.identity.profile),false);
@@ -38,18 +38,18 @@ test('completion sends exactly one short notice after the handoff is already com
 test('cancellation notifies even without a live keeper, and the keeper cannot send a duplicate',async t=>{
   const f=fixture(t),messages=[],send=async(_recipient,message)=>{messages.push(message);return {status:'delivered'};},notify=(file,generation)=>notifyHandoff(file,generation,{send});
   await cancelHandoff(f.stateFile,f.state,f.a,{notify});
-  await keepSignIn(f.stateFile,{execute:async()=>assert.fail('cancelled handoff must not read'),notify});
+  await keepSignIn(f.stateFile,{evidence:async()=>true,execute:async()=>assert.fail('cancelled handoff must not read'),notify});
   assert.deepEqual(messages,['Sign-in cancelled: login work (www.example.org).']);assert.equal(read(f.stateFile).status,'cancelled');
 });
 test('a keeper failure reports only an allowed reason code, with no page or identity values',async t=>{
   const f=fixture(t),messages=[];
-  await keepSignIn(f.stateFile,{execute:async()=>{throw Object.assign(Error('invented private page text'),{code:'IDENTITY_MISMATCH'});},notify:(file,generation)=>notifyHandoff(file,generation,{send:async(_recipient,message)=>{messages.push(message);return {status:'delivered'};}})});
+  await keepSignIn(f.stateFile,{evidence:async()=>true,execute:async()=>{throw Object.assign(Error('invented private page text'),{code:'IDENTITY_MISMATCH'});},notify:(file,generation)=>notifyHandoff(file,generation,{send:async(_recipient,message)=>{messages.push(message);return {status:'delivered'};}})});
   assert.equal(read(f.stateFile).status,'attention-required');assert.deepEqual(messages,['Sign-in needs attention: login work (www.example.org). Reason: IDENTITY_MISMATCH.']);
   assert.equal(JSON.stringify(read(f.stateFile).notification).includes('invented private'),false);
 });
 test('without an opener, completion skips delivery without looking for an ask script',async t=>{
   const f=fixture(t);atomicJSON(f.stateFile,{...f.state,opener:null,notify:null,notification:{status:'skipped',code:'NO_OPENER'}});
-  await keepSignIn(f.stateFile,{execute:async()=>observed,delay:async()=>{},notify:(file,generation)=>notifyHandoff(file,generation,{send:async()=>assert.fail('no recipient')})});
+  await keepSignIn(f.stateFile,{evidence:async()=>true,execute:async()=>observed,delay:async()=>{},notify:(file,generation)=>notifyHandoff(file,generation,{send:async()=>assert.fail('no recipient')})});
   assert.equal(read(f.stateFile).status,'completed');assert.deepEqual(read(f.stateFile).notification,{status:'skipped',code:'NO_OPENER'});
 });
 test('delivery failure is recorded, never retried, and never changes the completed handoff',async t=>{
@@ -97,14 +97,11 @@ test('ask transport uses a private prompt file, exact session routing and typed 
   assert.deepEqual(fs.readdirSync(path.dirname(f.stateFile)).filter(name=>name.startsWith('.notice-')),[]);
   const result=await sendNotification({kind:'codex',id:codex},'Short fixture notice.',f.stateFile,{env:{ASK_SCRIPT:script},execute:async(_bin,args)=>{atomicJSON(args[args.indexOf('--outcome')+1],{version:1,kind:'not-delivered'});throw Error('fixture refused');}});assert.equal(result.code,'ASK_DELIVERY_FAILED');
 });
-test('CLI records the opener and explicit target, exposes notification state and forwards the request to a holder',async t=>{
+test('CLI records the opener and explicit target and exposes notification state',async t=>{
   const f=fakeCLI(t),exec=promisify(execFile),invoke=async args=>JSON.parse((await exec(process.execPath,[path.join(ROOT,'scripts/sign-in.mjs'),'--accounts',f.file,...args],{env:{...f.env,CODEX_THREAD_ID:codex}})).stdout).data;
-  await invoke(['open','work','--notify','claude:example-agent']);
+  await invoke(['open','work','--controlled','--notify','claude:example-agent']);
   const state=await invoke(['sign-in-status','work']);assert.deepEqual(state.opener,{codexThreadId:codex});assert.deepEqual(state.notify,{kind:'claude',id:'example-agent'});assert.equal(state.notification.status,'pending');
   const stateFile=signInFile(f.file,'work',f.a,'portal',f.env.SIGN_IN_HOME),stored=read(stateFile);atomicJSON(stateFile,{...stored,status:'completed'});
   await notifyHandoff(stateFile,stored.generation,{send:async()=>{throw Error('fixture delivery failed');}});
   const failed=await invoke(['sign-in-status','work']);assert.equal(failed.status,'completed');assert.equal(failed.notification.status,'failed');assert.equal(failed.notification.code,'ASK_DELIVERY_FAILED');
-  const remote=fakeCLI(t),data=read(remote.file);data.accounts.work.machine.id='f'.repeat(64);data.accounts.work.machine.ssh='holder';atomicJSON(remote.file,data);
-  await exec(process.execPath,[path.join(ROOT,'scripts/sign-in.mjs'),'--accounts',remote.file,'open','work','--ttl','60'],{env:{...remote.env,CODEX_THREAD_ID:codex}});
-  const delegated=remote.calls().find(c=>c.args.at(-1)?.includes("'window'"));assert.ok(delegated.args.at(-1).includes('--notification-request'));assert.ok(delegated.args.at(-1).includes(codex));
 });

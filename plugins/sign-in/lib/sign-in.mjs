@@ -2,13 +2,12 @@ import extension from '../extensions.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import net from 'node:net';
 import crypto from 'node:crypto';
-import { ROOT, HOME, insist, Refusal, run, json, oc, local, remote, locked, privateDir, atomicJSON, read, processStart,assertReadable,untrusted,protectSession,stateLocked,safeMessage,tabCare,redactSecrets } from './core.mjs';
+import { ROOT, HOME, insist, Refusal, run, json, oc, local, remote, machineId, locked, privateDir, atomicJSON, read, processStart,assertReadable,untrusted,protectSession,stateLocked,safeMessage,tabCare,redactSecrets } from './core.mjs';
 import { siteAt, drivable, canonical,load,validate,accountAt } from './accounts.mjs';
 import { arm, report, runScript } from '../browser/guard.mjs';
-import { expression, identityFields, identityAssurance,validMarker } from '../browser/identity.mjs';
-import { privateHolder } from './daemon.mjs';
+import { expression, identityFields, identityAssurance,validMarker,confirmedMarker,reviewedIdentity } from '../browser/identity.mjs';
+import { ownerAccess } from './daemon.mjs';
 import {worker} from './bridge-lifecycle.mjs';
 import {notificationRequest,validateNotificationRequest,notifyHandoff,scheduleNotification} from './notifications.mjs';
 export {stateLocked} from './core.mjs';
@@ -17,19 +16,48 @@ export const identityExpression=expression;
 export const bridgeOperation=a=>path.join(os.tmpdir(),'devdroid-sign-in',`${a.machine.id}-${a.bridge.port}`);
 export {cleanIdentity} from './identity-facts.mjs';
 import {cleanIdentity} from './identity-facts.mjs';
-// A generic site's account label is recorded from the page where sign-in finished. Other pages of the
-// same site (an editor, a JSON view) often never show it, so a task page with no account label at all is
-// accepted as long as it is signed in; any other visible account label still stops the task.
-// Whether the login is still signed in by evidence that does not depend on what a page shows: learned sign-in
-// cookies, then OpenCLI's own account check for the site. true, false, or null when there is no such evidence.
+// Learned cookies, the site's account check, then its response to the agent-confirmed URL.
+// true, false, or null when the evidence cannot decide.
 export async function signedInEvidence(a,i,contextId,execute,{cookies,whoami}={}){
   if(i.signInCookies?.length){const v=await (cookies||(async()=>{const c=await import('./cookies.mjs'),b=await import('../browser/opencli-bridge.mjs');return c.verdict(i.signInCookies,await c.liveCookies(a.bridge.port,i.url,b.browserCDP));}))().catch(()=>null);if(v)return v==='present';}
   const asked=await (whoami||(async()=>{const w=await import('./whoami.mjs');return w.probe(a,i,contextId);} ))().catch(()=>null);
-  return asked?asked.loggedIn:null;
+  if(asked)return asked.loggedIn;
+  if(i.kind!=='generic'||!i.checkUrl)return null;
+  try{await confirmedURL(a,i,contextId,execute);return true;}catch(e){return e.code==='SIGNED_OUT'?false:null;}
+}
+async function confirmedURL(a,i,contextId,execute,{delay=ms=>new Promise(r=>setTimeout(r,ms)),now=Date.now}={}){
+  const session=`check-url-${crypto.randomUUID()}`,args=['browser','--session',session,'--window','background'];
+  const signInUrl=Object.values(a.sites).find(s=>s.identity?.url===i.url)?.signInUrl||i.url;
+  const evidence='confirmed check URL';
+  try{
+    await navigate(a,args,i.checkUrl,contextId,execute);
+    const deadline=now()+8000;let last='',hits=0;
+    while(now()<deadline){
+      const raw=await execute(a,[...args,'eval',expression(i,{confirmed:true,signInUrl})],contextId);
+      const observed=typeof raw==='string'?JSON.parse(raw):raw;
+      insist(observed?.state!=='signed-out','SIGNED_OUT','The site redirected to sign-in, left its origin or requires credentials',{evidence});
+      if(observed?.state!=='loading'){
+        const result=genericObservation(observed);
+        const marker=confirmedMarker(i);
+        insist(!marker||result.identity.marker===marker||!result.page.candidates.length||result.page.candidates.includes(marker),'IDENTITY_MISMATCH','A different account label is visible');
+        const fingerprint=JSON.stringify(result.identity);hits=fingerprint===last?hits+1:1;last=fingerprint;
+        if(hits>=2)return {status:'signed-in',identity:result.identity,evidence,...identityAssurance(i)};
+      }
+      await delay(250);
+    }
+    throw new Refusal('IDENTITY_UNSETTLED','The confirmed check page did not settle');
+  }catch(e){
+    if(e.code==='SIGNED_OUT'&&e.detail?.evidence===evidence)throw e;
+    throw new Refusal('CHECK_URL_UNCLEAR','The confirmed check URL needs the agent\'s look; navigation, response or account identity was unclear');
+  }finally{
+    try{await execute(a,['browser','--session',session,'close'],contextId);}
+    catch{throw new Refusal('CHECK_URL_UNCLEAR','The confirmed check tab could not be closed; the agent must inspect');}
+  }
 }
 export function judge(i,observed,{taskPage=false}={}) {
   if(i.kind==='generic'){
     const result=genericObservation(observed);
+    insist(reviewedIdentity(i),'IDENTITY_ENROLLMENT_REQUIRED','Sign-in needs agent review; unconfirmed labels cannot establish identity',identityAssurance(i));
     if(!i.expected?.marker&&i.recordedAt)return {status:'signed-in',identity:{},...identityAssurance(i)};
     insist(i.expected?.marker,'IDENTITY_ENROLLMENT_REQUIRED','Generic site (lower assurance): open the site and sign in by hand first',identityAssurance(i));
     insist(result.identity.marker||!result.page.candidates.length||result.page.candidates.includes(i.expected.marker),'IDENTITY_MISMATCH','Generic site (lower assurance): a different account label is visible; stop and ask the user',identityAssurance(i));
@@ -90,7 +118,7 @@ export function genericObservation(raw,i={kind:'generic'}){
   const detail=identityAssurance(i),state=raw?.state;
   const codes={'signed-out':'SIGNED_OUT',blocked:'BLOCKED',private:'SENSITIVE_SESSION',loading:'IDENTITY_LOADING'};
   const why=typeof raw?.reason==='string'?' ('+raw.reason.replace(/[\r\n\t]/g,' ').slice(0,120)+')':'';
-  insist(state==='ready',codes[state]||'IDENTITY_UNKNOWN',(i.kind==='generic'?'Generic site (lower assurance): ':'Task ')+'page is '+(Object.hasOwn(codes,state)?state:'unrecognized')+why+'; stop and ask the user',detail);
+  insist(state==='ready',codes[state]||'IDENTITY_UNKNOWN',(i.kind==='generic'?'Generic site (lower assurance): ':'Task ')+'page is '+(Object.hasOwn(codes,state)?state:'unrecognized')+why+(state==='loading'?'; reopen the page, and ask the user only if it stays loading':'; stop and ask the user'),detail);
   return {identity:raw.identity?.marker&&validMarker(raw.identity.marker)?{marker:raw.identity.marker}:{},page:{title:typeof raw.page?.title==='string'?raw.page.title.replace(/[\r\n\t]/g,' ').slice(0,200):'',candidates:Array.isArray(raw.page?.candidates)?raw.page.candidates.filter(validMarker).slice(0,12):[]},...detail};
 }
 function lowerAssuranceError(i,e){
@@ -128,20 +156,21 @@ async function checkSite(file,name,a,site,dependencies) {
     const proof=await remote(a,[dependencies.observe?'observe':'check',name,'--site',key]);
     if(dependencies.observe){insist(proof.account===name&&proof.site===key&&proof.status==='observed','REMOTE_IDENTITY_UNKNOWN','Remote observation is not proven');return {account:name,site:key,status:'observed',...(i.kind==='generic'?genericObservation({state:'ready',...proof}):{identity:extension.identities[i.kind].clean(proof.identity)})};}
     insist(proof.account===name&&proof.site===key&&proof.status==='signed-in','REMOTE_IDENTITY_UNKNOWN','Remote identity is not proven');
-    return {account:name,site:key,holdingMachine:a.machine.id,...judge(s.identity,{state:'ready',identity:proof.identity})};
+    return {account:name,site:key,holdingMachine:a.machine.id,...(i.kind==='generic'&&!confirmedMarker(i)?{status:'signed-in',identity:{},...identityAssurance(i)}:judge(s.identity,{state:'ready',identity:proof.identity}))};
   }
-  const d={verify,execute:oc,guard:privateHolder,delay:ms=>new Promise(r=>setTimeout(r,ms)),now:Date.now,...dependencies};
+  const d={verify,execute:oc,guard:ownerAccess,delay:ms=>new Promise(r=>setTimeout(r,ms)),now:Date.now,...dependencies};
   await d.guard(a.machine);
   return locked(bridgeOperation(a),async()=>{
     const proof=await d.verify(file,name,a),session=`check-${name}-${crypto.randomUUID()}`;
-    // Learned sign-in cookies decide first: gone or expired is signed out, with no page read; present outweighs a
-    // page that merely looks signed out (its wording), though never a different account's label.
+    // Confirmed cookie names decide first. Page observations only guard credentials, challenges and account changes.
     const cookieState=i.signInCookies?.length?await (d.cookies||(async()=>{const c=await import('./cookies.mjs'),b=await import('../browser/opencli-bridge.mjs');return c.verdict(i.signInCookies,await c.liveCookies(a.bridge.port,i.url,b.browserCDP));}))().catch(()=>null):null;
-    insist(cookieState!=='missing','SIGNED_OUT','the site\'s sign-in cookies are gone or expired; stop and ask the user');
+    insist(cookieState!=='missing','SIGNED_OUT','the site\'s confirmed sign-in cookies are gone or expired',{evidence:'sign-in cookies'});
     // Without learned cookies, OpenCLI's own check for this site, when it has one, asks the site who is signed in.
     const asked=cookieState?null:await (d.whoami||(async()=>{const w=await import('./whoami.mjs');return w.probe(a,i.url?i:s.identity,proof.contextId);} ))().catch(()=>null);
-    insist(!asked||asked.loggedIn,'SIGNED_OUT','the site reports no signed-in account; stop and ask the user');
+    insist(!asked||asked.loggedIn,'SIGNED_OUT','the site reports no signed-in account',{evidence:'site account check'});
     const evidence=cookieState==='present'?'sign-in cookies':asked?.loggedIn?'the site\'s own account check':null;
+    if(i.kind==='generic'&&!dependencies.observe&&!evidence&&i.checkUrl)return {account:name,site:key,contextId:proof.contextId,...await confirmedURL(a,i,proof.contextId,d.execute,d)};
+    insist(i.kind!=='generic'||dependencies.observe||evidence,'IDENTITY_UNKNOWN','Sign-in needs the agent\'s look; no confirmed cookie names or site account check decides');
     const args=['browser','--session',session,'--window','background'];let opened=false;
     try{
       opened=true;await navigate(a,args,i.url,proof.contextId,d.execute);
@@ -153,11 +182,12 @@ async function checkSite(file,name,a,site,dependencies) {
             try{return {account:name,site:key,status:'observed',...genericObservation(observed)};}catch(e){if(e.code!=='IDENTITY_LOADING')throw e;}
           }else{const o=typeof observed==='string'?JSON.parse(observed):observed;insist(o.state==='ready',o.state==='signed-out'?'SIGNED_OUT':'IDENTITY_UNKNOWN','Authentication is not ready; stop and ask the user');return {account:name,site:key,status:'observed',identity:extension.identities[i.kind].clean(o.identity)};}
         }else try{
-          const recording=dependencies.record&&!i.recordedAt&&!Object.keys(i.expected||{}).length;
+          // A kind that reads the account itself records it at its first check; a generic label waits for review.
+          const recording=(dependencies.record||i.kind!=='generic')&&!i.recordedAt&&!Object.keys(i.expected||{}).length;
           const identity=recording?capturedIdentity(i,observed):null;
-          const result=recording?{status:'signed-in',identity,...identityAssurance(i)}:judge(i,observed),fingerprint=JSON.stringify(result.identity);
+          const result=recording?{status:'signed-in',identity,...identityAssurance(i)}:i.kind==='generic'&&!confirmedMarker(i)?{status:'signed-in',identity:genericObservation(observed).identity,...identityAssurance(i)}:judge(i,observed),fingerprint=JSON.stringify(result.identity);
           hits=fingerprint===last?hits+1:1;last=fingerprint;
-          if(hits>=2){if(recording)i=await recordHandoff(file,name,key,i,identity,dependencies.handoff);return {account:name,site:key,contextId:proof.contextId,...result};}
+          if(hits>=2){if(recording)i=await recordHandoff(file,name,key,i,identity,dependencies.handoff);return {account:name,site:key,contextId:proof.contextId,...result,...(evidence?{evidence}:{})};}
         }
         catch(e){if(evidence&&['SIGNED_OUT','MARKER_NOT_ON_PAGE'].includes(e.code)&&!dependencies.observe)return {account:name,site:key,contextId:proof.contextId,status:'signed-in',identity:{},evidence,...identityAssurance(i)};if(e.code!=='IDENTITY_LOADING')throw e;}
         await d.delay(250);
@@ -166,30 +196,76 @@ async function checkSite(file,name,a,site,dependencies) {
     }finally{if(opened)await d.execute(a,['browser','--session',session,'close'],proof.contextId);}
   });
 }
-export async function enroll(file,name,site,{check:observe=check}={}){
+export async function enroll(file,name,site,{check:observe=check,session,cookieNames,execute=oc,verify:prove=verify,root=HOME}={}){
   const data=load(file),a=accountAt(data,name),[key,s]=siteAt(a,site),before=JSON.stringify(a);
+  const i=extension.enrollmentIdentity?.(a,key)||s.identity;
   insist(local(a.machine),'HUMAN_STEP_ON_HOLDER','Re-record identity on its holder');drivable(a);
   try{
-    const observed=await observe(file,name,a,key,{observe:true});let expected;
-    if(s.identity?.kind==='generic'){
+    let observed,review,where;
+    if(session){
+      insist(session==='signin-review','USAGE','Use --session signin-review to enroll the page the agent inspected');
+      review=reviewHandoff(file,name,a,key,root);
+      const proof=await prove(file,name,a),args=['browser','--session',review.session,'--window','background'];
+      const location=new URL(await execute(a,[...args,'get','url'],proof.contextId));
+      insist(location.origin===new URL(i.url).origin,'PAGE_LOCATION_UNKNOWN','Review left the login origin');
+      where=location.origin+location.pathname;
+      const raw=await execute(a,[...args,'eval',expression(i)],proof.contextId);
+      observed=i.kind==='generic'?genericObservation(raw):{identity:capturedIdentity(i,raw)};
+      const marker=confirmedMarker(i);
+      insist(!marker||observed.identity.marker===marker||!observed.page.candidates.length||observed.page.candidates.includes(marker),'IDENTITY_MISMATCH','A different account label is visible; stop and involve the user');
+    }else observed=await observe(file,name,{...a,sites:{...a.sites,[key]:{...s,identity:i}}},key,{observe:true});
+    let expected;
+    if(i?.kind==='generic'){
       // Re-recording takes only what the page offers now; falling back to the old label would keep a bad one forever.
       const marker=observed.page.candidates.find(v=>v!==observed.page.title);expected=marker?{marker}:{};
     }else{
-      expected=extension.identities[s.identity.kind].enroll(observed.identity);
+      expected=extension.identities[i.kind].enroll(observed.identity);
+      if(i!==s.identity&&i.expected?.name)judge(i,{state:'ready',identity:expected});
     }
-    return await locked(file,()=>{
+    const c=await import('./cookies.mjs'),handoffFile=signInFile(file,name,a,key,root);
+    const handoff=review||(fs.existsSync(handoffFile)?read(handoffFile):null);
+    const current=c.fileCookies(a.bridge.profileDir,i.url);
+    const learned=cookieNames===undefined?c.learn(handoff?.cookiesBefore||current,current):cookieNames;
+    insist(c.validCookies(learned),'ACCOUNTS_FORMAT','Cookie names must contain only host and name');
+    insist(!learned.length||c.verdict(learned,current)==='present','COOKIE_EVIDENCE_MISSING','The confirmed cookie names are not present and unexpired');
+    const save=()=>locked(file,()=>{
       const fresh=load(file);insist(JSON.stringify(fresh.accounts[name])===before,'ACCOUNT_CHANGED','Account changed during enrollment; no enrollment was recorded');
-      fresh.accounts[name].sites[key].identity={...s.identity,expected,recordedAt:new Date().toISOString()};validate(fresh);atomicJSON(file,fresh);
-      return {account:name,site:key,enrolled:true,...identityAssurance(s.identity)};
+      const next={...i,...(where?{url:where,...(i.kind==='generic'?{checkUrl:where}:{})}:{}),expected,recordedAt:new Date().toISOString(),...(i.kind==='generic'?{expectedConfirmed:!!review}:{}),...(learned.length?{signInCookies:learned}:{})};
+      if(review){delete next.expectedLegacy;delete next.expectedLegacySource;}
+      fresh.accounts[name].sites[key].identity=next;validate(fresh);atomicJSON(file,fresh);
+      return {account:name,site:key,enrolled:true,...(session?{status:'signed-in'}:{}),...identityAssurance(i),cookieLearning:{count:learned.length,note:learned.length?'Confirmed cookie names recorded':'No sign-in cookie names could be isolated; none recorded'}};
+    });
+    if(!review)return await save();
+    return await stateLocked(handoffFile,async()=>{
+      const state=reviewHandoff(file,name,a,key,root);
+      insist(state.generation===review.generation,'HANDOFF_CHANGED','A different sign-in replaced this review; nothing recorded');
+      const result=await save();atomicJSON(handoffFile,{...state,status:'completed'});return result;
     });
   }catch(e){throw lowerAssuranceError(s.identity,e);}
 }
 export const handoffOwner=(file,name,a,site)=>({file:canonical(file),account:name,site,machine:a.machine.id,profile:canonical(a.bridge.profileDir),port:a.bridge.port});
 export const signInFile=(file,name,a,site,root=HOME)=>path.join(root,'sign-ins',crypto.createHash('sha256').update(JSON.stringify(handoffOwner(file,name,a,site))).digest('hex')+'.json');
 export async function updateHandoff(file,generation,change){return stateLocked(file,()=>{const s=read(file);if(s.generation!==generation)return null;const next=change(s);if(next)atomicJSON(file,next);return next;});}
+export const needsAgentLook=(i,e)=>i?.kind==='generic'&&['CHECK_URL_UNCLEAR','IDENTITY_UNKNOWN','IDENTITY_ENROLLMENT_REQUIRED','MARKER_NOT_ON_PAGE','IDENTITY_UNSETTLED','SIGNED_OUT'].includes(e?.code)&&!e?.detail?.evidence;
+function reviewHandoff(file,name,a,key,root=HOME,closing=false){
+  const state=read(signInFile(file,name,a,key,root));
+  insist((state.status==='needs-agent-review'||state.status==='completed'&&(closing||state.session===`review-${state.generation}`))&&typeof state.session==='string'&&JSON.stringify(state.owner)===JSON.stringify(handoffOwner(file,name,a,key)),'SIGNIN_REVIEW_UNAVAILABLE',`No sign-in is waiting for agent review; run finish ${name}, which starts one and returns its commands`);
+  return state;
+}
+export async function agentLook(file,name,a,key,error){
+  const stateFile=signInFile(file,name,a,key),i=extension.enrollmentIdentity?.(a,key)||a.sites[key].identity,url=i.checkUrl||i.url;
+  if(!fs.existsSync(stateFile))atomicJSON(stateFile,{owner:handoffOwner(file,name,a,key),generation:crypto.randomUUID()});
+  const state=read(stateFile);
+  insist(JSON.stringify(state.owner)===JSON.stringify(handoffOwner(file,name,a,key)),'HANDOFF_OWNER','The sign-in belongs to another login');
+  await updateHandoff(stateFile,state.generation,s=>({...s,status:'needs-agent-review',session:`review-${state.generation}`,code:error?.code||'IDENTITY_UNKNOWN'}));
+  const prefix=['--accounts',file],drive=['drive',name,'--site',key,'--','browser','--session','signin-review'];
+  const c=await import('./cookies.mjs');let cookieCandidates=[];
+  try{cookieCandidates=c.fileCookies(a.bridge.profileDir,url);}catch{}
+  return {account:name,site:key,status:'needs-agent-review',url,code:error?.code||'IDENTITY_UNKNOWN',cookieCandidates,note:'Read the page, decide whether the user is signed in, then enroll the visible account label and confirmed cookie names. Cookie metadata alone does not identify authentication cookies. Ask the user to sign in again only after inspecting.',commands:{open:[...prefix,...drive,'open',url],read:[...prefix,...drive,'extract'],enroll:[...prefix,'enroll',name,'--site',key,'--session','signin-review'],close:[...prefix,...drive,'close']}};
+}
 export async function window(file,name,a,site,dependencies={}) {
   drivable(a);insist(local(a.machine),'WRONG_MACHINE','Sign-in window must open on its holding machine');
-  const d={root:HOME,guard:privateHolder,verify,execute:oc,worker,notify:scheduleNotification,...dependencies};await d.guard(a.machine);
+  const d={root:HOME,guard:ownerAccess,verify,execute:oc,worker,notify:scheduleNotification,...dependencies};await d.guard(a.machine);
   const request=validateNotificationRequest(d.request||notificationRequest(d.env||process.env,d.notifyTarget));
   const [key,s]=siteAt(a,site),stateFile=signInFile(file,name,a,key,d.root),proof=await d.verify(file,name,a),owner=handoffOwner(file,name,a,key);
   // What the site had set before the person signs in, so what appears afterwards can be learned as the sign-in.
@@ -212,13 +288,10 @@ export async function window(file,name,a,site,dependencies={}) {
     const child=await d.worker('sign-in',stateFile);
     const current=await updateHandoff(stateFile,state.generation,s=>({...s,pid:child.pid,workerStart:s.workerStart||processStart(child.pid),status:s.status==='opening'?'waiting-for-user':s.status}));
     insist(current,'HANDOFF_CHANGED','A different hand-off replaced this request');
-    // What another machine needs to show this tab to the person: its target, and whether the browser allows the live view.
-    const target=await (d.target||(async()=>(await tabCare(a,(send,extension,bridge)=>bridge.sessionTarget(send,extension,current.session)))||{found:false}))();
-    const liveView=await (d.liveView||(async()=>(await import('../browser/ext-bridge.mjs')).liveViewReady(a.bridge.profileDir).catch(()=>false)))();
-    return {account:name,site:key,status:current.status,session:current.session,generation:current.generation,keeperPid:child.pid,...(target.found?{targetId:target.targetId}:{}),liveView};
+    return {account:name,site:key,status:current.status,session:current.session,generation:current.generation,keeperPid:child.pid};
   }catch(e){await updateHandoff(stateFile,state.generation,s=>['completed','cancelled'].includes(s.status)?s:{...s,status:'attention-required',code:s.code||e.code||'KEEPER_START_FAILED'});await d.notify(stateFile,state.generation);throw e;}
 }
-export async function keepSignIn(stateFile,{execute=oc,delay=ms=>new Promise(r=>setTimeout(r,ms)),ready=()=>{},notify=notifyHandoff}={}) {
+export async function keepSignIn(stateFile,{execute=oc,delay=ms=>new Promise(r=>setTimeout(r,ms)),ready=()=>{},notify=notifyHandoff,evidence=signedInEvidence}={}) {
   const start=read(stateFile),data=(await import('./accounts.mjs')).load(start.file),a=data.accounts[start.account],s=a.sites[start.site];
   insist(start.generation&&JSON.stringify(start.owner)===JSON.stringify(handoffOwner(start.file,start.account,a,start.site)),'HANDOFF_OWNER','Keeper state does not match its account source');
   const keeperStart=processStart(process.pid);insist(keeperStart,'KEEPER_OWNER','Cannot identify the keeper process');
@@ -231,10 +304,11 @@ export async function keepSignIn(stateFile,{execute=oc,delay=ms=>new Promise(r=>
         const observed=await stateLocked(bridgeOperation(a),()=>execute(a,['browser','--session',start.session,'eval',expression(i)],start.contextId),180000);
         // Read-only heartbeats preserve the lease while the human types. Never navigate.
         try{
-          const recording=!i.recordedAt&&!Object.keys(i.expected||{}).length,identity=recording?capturedIdentity(i,observed):judge(i,observed).identity,fingerprint=JSON.stringify(identity);
+          if(i.kind==='generic')insist(await evidence(a,i,start.contextId,execute)===true,'IDENTITY_UNKNOWN','Sign-in needs the agent\'s look; page wording cannot decide');
+          const recording=!i.recordedAt&&!Object.keys(i.expected||{}).length,identity=recording?capturedIdentity(i,observed):i.kind==='generic'&&!confirmedMarker(i)?genericObservation(observed).identity:judge(i,observed).identity,fingerprint=JSON.stringify(identity);
           hits=fingerprint===last?hits+1:1;last=fingerprint;
           if(recording&&hits>=2)s.identity=await recordHandoff(start.file,start.account,start.site,i,identity,{file:stateFile,generation:start.generation},pagePath(observed));
-        }catch(e){hits=0;if(!['SIGNED_OUT','BLOCKED','SENSITIVE_SESSION','IDENTITY_LOADING','IDENTITY_ENROLLMENT_REQUIRED'].includes(e.code))throw e;}
+        }catch(e){hits=0;if(!['SIGNED_OUT','BLOCKED','SENSITIVE_SESSION','IDENTITY_LOADING','IDENTITY_ENROLLMENT_REQUIRED','IDENTITY_UNKNOWN'].includes(e.code))throw e;}
         const changed=await updateHandoff(stateFile,start.generation,s=>['opening','waiting-for-user'].includes(s.status)?{...s,pid:process.pid,workerStart:keeperStart,heartbeatAt:new Date().toISOString(),status:hits>=2?'completed':'waiting-for-user'}:null);
         if(!changed)break;
         if(!acknowledged){acknowledged=true;ready();}
@@ -250,21 +324,16 @@ export async function cancelHandoff(stateFile,state,a,{notify=scheduleNotificati
   await notify(stateFile,state.generation);
   return changed;
 }
-export async function finish(file,name,a,site) {
+export async function finish(file,name,a,site,{check:prove=check}={}) {
   if(!local(a.machine))return remote(a,['finish',name,'--site',site||a.primary]);
-  const [key]=siteAt(a,site),stateFile=signInFile(file,name,a,key),before=fs.existsSync(stateFile)?read(stateFile):null,proof=await check(file,name,a,key,{record:!!before&&['opening','waiting-for-user'].includes(before.status),handoff:before?{file:stateFile,generation:before.generation}:null});
+  const [key,s]=siteAt(a,site),stateFile=signInFile(file,name,a,key),before=fs.existsSync(stateFile)?read(stateFile):null;
+  let proof;
+  try{proof=await prove(file,name,a,key,{record:!!before&&['opening','waiting-for-user'].includes(before.status),handoff:before?{file:stateFile,generation:before.generation}:null});}
+  catch(e){if(needsAgentLook(s.identity,e))return agentLook(file,name,a,key,e);throw e;}
+  if(before?.method==='plain-chrome'){await updateHandoff(stateFile,before.generation,s=>({...s,status:'completed'}));return proof;}
   if(before){insist(before.contextId===proof.contextId,'HANDOFF_CONTEXT','The human tab belongs to another context');const result=await updateHandoff(stateFile,before.generation,s=>s.status==='cancelled'?null:{...s,status:'completed'});insist(result,'HANDOFF_CHANGED','The hand-off changed or was cancelled during finish');await scheduleNotification(stateFile,before.generation);}return proof;
 }
-export async function expireTunnel(stateFile,{start,delay=ms=>new Promise(r=>setTimeout(r,ms)),now=Date.now,ready=()=>{}}={}) {
-  const state=read(stateFile);
-  const forward=await (start||(await import('./tunnel.mjs')).ownForward)(state);
-  try{
-    atomicJSON(stateFile,{...state,status:'open'});ready();
-    while(now()<state.expiresAt){try{if(read(stateFile).status==='closed')return;}catch{}await delay(Math.min(1000,state.expiresAt-now()));}
-  }finally{await forward.stop();try{atomicJSON(stateFile,{...read(stateFile),status:'expired'});}catch{}}
-}
-async function freePort(){return new Promise((resolve,reject)=>{const s=net.createServer();s.once('error',reject);s.listen(0,'127.0.0.1',()=>{const p=s.address().port;s.close(()=>resolve(p));});});}
-export async function open(file,name,a,site,{device='laptop',approve,ttl='900','inspect-only':inspectOnly=false,notify}={}) {
+export async function open(file,name,a,site,{device='laptop',approve,'inspect-only':inspectOnly=false,notify,controlled=false,'agent-machine':agentMachine}={},dependencies={}) {
   drivable(a);const [key,s]=siteAt(a,site);
   const request=notificationRequest(process.env,notify);
   if(device==='phone'){
@@ -272,26 +341,15 @@ export async function open(file,name,a,site,{device='laptop',approve,ttl='900','
     return {account:name,site:key,status:'waiting-for-user',method:'approve-on-phone',note:'Approve the site prompt already on your phone; never give an agent its code. Then use finish.'};
   }
   insist(device==='laptop','DEVICE_UNKNOWN','Choose laptop or phone');
+  if(!controlled&&!inspectOnly){
+    if(!local(a.machine))return remote(a,['open',name,'--site',key,'--agent-machine',agentMachine||machineId(),...(notify?['--notify',notify]:[])],{timeout:25*60*1000});
+    const placement=await (await import('./login-placement.mjs')).loginPlacement(file,agentMachine,dependencies.placement);
+    const result=await (await import('./plain.mjs')).openPlain(file,name,a,key,dependencies.plain,{request});
+    return {...result,placement};
+  }
+  insist(!inspectOnly&&local(a.machine),'REMOTE_VIEW_UNAVAILABLE','Chrome inspect requires an unauthenticated TCP endpoint that other local accounts could use. Open this login on its holding machine with open LOGIN, or use open LOGIN --controlled there for a local window');
   await bridge(file,name,a);
-  if(local(a.machine)&&inspectOnly){const inspect='chrome://inspect/#devices';await run(process.env.CHROME_OPEN_BIN||(process.platform==='darwin'?'open':'google-chrome'),process.platform==='darwin'?['-a','Google Chrome',inspect]:[inspect]);return {account:name,inspect,target:`localhost:${a.bridge.port}`,newSignInTab:false};}
   if(local(a.machine)){const result=await window(file,name,a,key,{request}),stateFile=signInFile(file,name,a,key);await stateLocked(stateFile,async()=>{const current=read(stateFile);if(current.generation===result.generation&&current.status==='waiting-for-user')await launch(file,name,'show',result.session);});return result;}
-  const seconds=Number(ttl);insist(Number.isInteger(seconds)&&seconds>=60&&seconds<=3600,'TUNNEL_TTL','Tunnel lifetime must be 60–3600 seconds');
-  const port=await freePort(),dir=path.join(HOME,'tunnels');privateDir(dir);
-  const token=crypto.randomBytes(6).toString('hex'),control=path.join(dir,token+'.sock'),ssh=process.env.SSH_BIN||'ssh';
-  const close=[ssh,'-S',control,'-O','exit','--',a.machine.ssh];
-  const open=[ssh,'-M','-S',control,'-N','-T','-o','ControlPersist=no','-o','ForkAfterAuthentication=no','-o','BatchMode=yes','-o','ExitOnForwardFailure=yes','-o','ConnectTimeout=15','-o','ServerAliveInterval=15','-o','ServerAliveCountMax=2','-L',`127.0.0.1:${port}:127.0.0.1:${a.bridge.port}`,'--',a.machine.ssh];
-  const stateFile=path.join(dir,token+'.json'),expiresAt=Date.now()+seconds*1000;
-  atomicJSON(stateFile,{open,close,expiresAt,status:'opening'});
-  try{
-    await worker('tunnel',stateFile);
-    const result=inspectOnly?{account:name,newSignInTab:false}:await remote(a,['window',name,'--site',key,'--notification-request',JSON.stringify(request)]);
-    // The person sees the sign-in tab itself, live, in their own Chrome; chrome://inspect (configure the target
-    // by hand) only when the holder's browser predates the live view or the tab cannot be found.
-    const live=!!(result.liveView&&result.targetId),inspect=live?`devtools://devtools/bundled/inspector.html?ws=127.0.0.1:${port}/devtools/page/${result.targetId}`:'chrome://inspect/#devices';
-    await run(process.env.CHROME_OPEN_BIN||(process.platform==='darwin'?'open':'google-chrome'),process.platform==='darwin'?['-a','Google Chrome',inspect]:[inspect]);
-    if(live)return {...result,inspect,liveView:true,expiresAt:new Date(expiresAt).toISOString(),closeTunnel:close,note:'The sign-in tab is open live in your Chrome; sign in there. Native passkey dialogs need the holding machine.'};
-    return {...result,inspect,target:`localhost:${port}`,expiresAt:new Date(expiresAt).toISOString(),closeTunnel:close,note:'Configure this localhost target, inspect the sign-in target; select popup targets too. Native passkey dialogs require another supported sign-in method. The tunnel expires automatically.'};
-  }catch(e){atomicJSON(stateFile,{...read(stateFile),status:'closed'});throw e;}
 }
 // Drive offers whatever the browser tool offers. Only these are held back, because they reach the person's
 // everyday Chrome rather than the login's own browser.
@@ -332,11 +390,11 @@ export function readCommand(args,site){
   const command=['browser','--session',session,'--window','background',op,...rest];
   return Object.defineProperty(command,'change',{value:READS.has(op)?null:{op,action:op==='upload'?'upload':'fill',script,...(answer?{answer}:{})}});
 }
-export async function drive(file,name,a,site,args,{root=HOME,check:prove=check,execute=oc,care=tabCare,evidence=signedInEvidence}={}){
+export async function drive(file,name,a,site,args,{root=HOME,check:prove=check,execute=oc,care=tabCare,evidence=signedInEvidence,approve}={}){
   try{
     const command=readCommand(args,siteAt(a,site)[1]),session=command[2];
-    const result=await driveSite(file,name,a,site,args,{root,prove,execute,care,evidence});
-    if(session==='signin'||['open','close','wait','tab','back','scroll','hover','focus'].includes(command[5])||result.data?.scriptError||result.data?.dialog||result.data?.stoppedAt)return result;
+    const result=await driveSite(file,name,a,site,args,{root,prove,execute,care,evidence,approve});
+    if(['signin','signin-review'].includes(session)||['open','close','wait','tab','back','scroll','hover','focus'].includes(command[5])||result.data?.scriptError||result.data?.dialog||result.data?.stoppedAt)return result;
     const {offerSiteSkill,taskSession}=await import('./site-skills.mjs');
     return await offerSiteSkill(file,name,a,site,taskSession(null)||session,result,{root});
   }catch(e){throw lowerAssuranceError(a.sites[site||a.primary]?.identity,e);}
@@ -358,10 +416,11 @@ async function watching(care,a,session,work){
   return first;
 }
 const signalled=(args,signal)=>Object.defineProperty(args,'signal',{value:signal});
-async function driveSite(file,name,a,site,args,{root,prove,execute,care,evidence=signedInEvidence}){
+async function driveSite(file,name,a,site,args,{root,prove,execute,care,evidence=signedInEvidence,approve}){
   drivable(a);const [key,s]=siteAt(a,site);insist(s.identity,'IDENTITY_UNCONFIGURED','Configure identity before driving');const command=readCommand(args,s);
   assertReadable(a,command[command.indexOf('--session')+1],root);
   if(!local(a.machine)){
+    insist(!approve,'HUMAN_STEP_ON_HOLDER','Approve this operation on the machine that holds this sign-in');
     const proof=await remote(a,['drive',name,'--site',key,'--policy','private-pages-v1','--',...command]);
     insist(proof?.pagePolicy==='private-pages-v1'&&Object.hasOwn(proof,'result'),'PAGE_POLICY_MISMATCH','The holder does not prove private-page read protection; align plugin versions');
     // The verified holder's offer is runtime metadata, beside the untrusted page payload.
@@ -371,8 +430,14 @@ async function driveSite(file,name,a,site,args,{root,prove,execute,care,evidence
   // Working in the person's own signed-in tab: for sites that keep the sign-in only in that page, a fresh check
   // tab would always look signed out, so the tab itself is what gets checked, and the browser stays open meanwhile.
   const inSignInTab=command[command.indexOf('--session')+1]==='signin';
+  const reviewing=command[command.indexOf('--session')+1]==='signin-review';
   let proof;
-  if(inSignInTab){
+  if(reviewing){
+    const review=reviewHandoff(file,name,a,key,root,command[5]==='close');
+    insist(!approve&&(!command.change||['run','eval'].includes(command.change.op)),'SIGNIN_REVIEW_READ_ONLY','Sign-in review only reads; enroll after inspecting the account evidence');
+    proof=await (prove===check?verify:async()=>prove(file,name,a,key))(file,name,a);
+    command[command.indexOf('--session')+1]=review.session;
+  }else if(inSignInTab){
     const handoffFile=signInFile(file,name,a,key,root);
     insist(fs.existsSync(handoffFile),'SIGNIN_TAB_UNKNOWN','There is no sign-in tab for this login; open it and let the person sign in first');
     const handoff=read(handoffFile);
@@ -403,13 +468,22 @@ async function driveSite(file,name,a,site,args,{root,prove,execute,care,evidence
     if(opening){try{await execute(a,command,proof.contextId);}catch{throw new Refusal('PAGE_NAVIGATION_FAILED','Task navigation failed; page payload and upstream error withheld');}location(await execute(a,[...task,'get','url'],proof.contextId));}
     // From here a dialog this tab opens is seen as it opens, so it can be answered.
     if(!answering)await care(a,(send,extension,bridge)=>bridge.watchDialogs(send,extension,session));
-    if(!answering){
+    const observePage=async()=>{
       const page=await execute(a,[...task,'eval',expression({kind:'generic',url:s.identity.url,expected:s.identity.kind==='generic'?s.identity.expected:{}})],proof.contextId);
+      if(reviewing){
+        const raw=typeof page==='string'?JSON.parse(page):page;
+        const reason=typeof raw?.reason==='string'?raw.reason.replace(/[\r\n\t]/g,' ').slice(0,120):undefined;
+        insist(['ready','unknown','signed-out'].includes(raw?.state),raw?.state==='blocked'?'BLOCKED':'IDENTITY_UNKNOWN',raw?.state==='blocked'?`The review page is blocked: ${reason||'the page gave no reason'}`:raw?.state==='loading'?'The review page is still loading; reopen it':'The review page is not ready',reason?{reason}:undefined);
+        const marker=confirmedMarker(s.identity);
+        if(raw.state==='ready'&&marker&&raw.page?.candidates?.length)insist(raw.page.candidates.includes(marker),'IDENTITY_MISMATCH','A different account label is visible');
+        return;
+      }
       // A label the page has not drawn yet (or never shows on this page) is not proof of anything; the login's own
       // evidence decides then, and the refusal stands only when there is none.
-      if(s.identity.kind==='generic')try{judge(s.identity,page,{taskPage:true});}catch(e){if(e.code!=='MARKER_NOT_ON_PAGE'||await evidence(a,s.identity,proof.contextId,execute)!==true)throw e;}
+      if(s.identity.kind==='generic'&&confirmedMarker(s.identity))try{judge(s.identity,page,{taskPage:true});}catch(e){if(e.code!=='MARKER_NOT_ON_PAGE'||await evidence(a,s.identity,proof.contextId,execute)!==true)throw e;}
       else genericObservation(page,s.identity);
-    }
+    };
+    if(!answering)await observePage();
     if(opening)return untrusted({opened:true},'browser-navigation');
     // Pointer input needs the task's page to be its window's visible tab; selecting it takes no focus.
     await tabCare(a,(send,extension,bridge)=>bridge.selectTab(send,extension,session));
@@ -418,9 +492,22 @@ async function driveSite(file,name,a,site,args,{root,prove,execute,care,evidence
       // A grant names a part of the site as host and path (arxiv.org/submit/), with or without https://.
       const place=here.host+here.pathname,granted=(load(file).accounts[name]?.permissions||[]).find(p=>!p.via&&p.site===key&&p.action===c.action&&typeof p.resource==='string'&&p.resource.replace(/^https:\/\//,'').length>here.host.length&&place.startsWith(p.resource.replace(/^https:\/\//,'')));
       const request=`grant ${name} --site ${key} --action ${c.action} --resource ${here.host}${here.pathname.replace(/[^/]*$/,'')} --why "what you will do"`;
+      let once=false;
+      if(approve){
+        const before=JSON.stringify(load(file).accounts[name]);
+        insist(before===JSON.stringify(a),'ACCOUNT_CHANGED','The login changed before approval; reload it before asking');
+        once=await approve({site:key,url:here.origin+here.pathname,command:command.slice(5),...(c.script!==undefined?{script:c.script}:{})});
+        insist(once===true,'APPROVAL_DECLINED','This operation was not approved; nothing was changed');
+        const fresh=accountAt(load(file),name);drivable(fresh);
+        insist(JSON.stringify(fresh)===before,'ACCOUNT_CHANGED','The login changed while awaiting approval; nothing was changed');
+        const current=answering?(await care(a,(send,extension,bridge)=>bridge.dialogState(send,extension,session))):null;
+        insist(!answering||current?.open&&current.seen&&JSON.stringify(current)===JSON.stringify(held),'DIALOG_CHANGED','The dialog changed while awaiting approval; nothing was answered');
+        insist(location(answering?current.url:await execute(a,[...task,'get','url'],proof.contextId)).href===here.href,'PAGE_LOCATION_CHANGED','The page changed while awaiting approval; nothing was changed');
+        if(!answering)await observePage();
+      }
       // A script or eval without a grant still runs, read-only: the page blocks every click, submit and change.
-      insist(granted||c.op==='run'||c.op==='eval','GRANT_REQUIRED',`Changing this page needs the person's standing grant. Ask for it with: ${request}. The person approves it in a window on their screen`);
-      const mode=granted?'fill':'read';
+      insist(granted||once||c.op==='run'||c.op==='eval','GRANT_REQUIRED',`Changing this page needs the person's approval. Use ask ${name} --site ${key} --why "what you will do" -- browser --session ${session} COMMAND ... for one operation, or ${request} for a standing grant`);
+      const mode=!reviewing&&(granted||once)?'fill':'read';
       if(c.script!==undefined)privateDir(root);fs.appendFileSync(path.join(root,'drive-scripts.log'),JSON.stringify({at:new Date().toISOString(),login:name,page:here.host+here.pathname,mode,script:c.script})+'\n',{mode:0o600});
       let outcome;
       try{
@@ -440,13 +527,10 @@ async function driveSite(file,name,a,site,args,{root,prove,execute,care,evidence
       if(answering){const next=await care(a,(send,extension,bridge)=>bridge.dialogState(send,extension,session));if(next?.open)return untrusted({done:c.op,mode,page:here.pathname,...(granted?{grant:granted.resource}:{}),result:outcome.result,dialog:next.seen?dialogShown(next):{type:'unknown'}},'browser-action');}
       const after=location(await execute(a,[...task,'get','url'],proof.contextId));
       let blocked=outcome.blocked;if(!blocked){try{blocked=JSON.parse(await execute(a,[...task,'eval',report],proof.contextId));}catch{blocked=[];}}
-      const afterPage=await execute(a,[...task,'eval',expression({kind:'generic',url:s.identity.url,expected:s.identity.kind==='generic'?s.identity.expected:{}})],proof.contextId);
-      // A label the page has not drawn yet (or never shows on this page) is not proof of anything; the login's own
-      // evidence decides then, and the refusal stands only when there is none.
-      if(s.identity.kind==='generic')try{judge(s.identity,afterPage,{taskPage:true});}catch(e){if(e.code!=='MARKER_NOT_ON_PAGE'||await evidence(a,s.identity,proof.contextId,execute)!==true)throw e;}
-      else genericObservation(afterPage,s.identity);
+      await observePage();
       if(blocked?.length){
         const what=[...new Set(blocked)].slice(0,5).join('; ');
+        if(reviewing)throw new Refusal('SIGNIN_REVIEW_READ_ONLY','Review scripts may only read; enroll after inspecting the account evidence');
         if(mode==='read')throw new Refusal('GRANT_REQUIRED',`The script tried to change the page (${what}); nothing it tried to change was changed. To change it, ask for the person's grant with: ${request}`);
         throw new Refusal('PERSON_ONLY',`Stopped in the page: ${what}. The person types passwords and codes themselves; anything else the command did stands, so check the page state`);
       }

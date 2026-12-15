@@ -6,7 +6,7 @@ const exec=promisify(cp.execFile);
 test('obsolete keeper cannot complete or heartbeat a replacement generation',async t=>{
   const {file,dir,a}=config(t),stateFile=path.join(dir,'handoff.json');
   const state={owner:handoffOwner(file,'work',a,'portal'),generation:'old',account:'work',site:'portal',file,session:'login-old',contextId:'ctx',status:'waiting-for-user'};atomicJSON(stateFile,state);let calls=0;
-  await keepSignIn(stateFile,{execute:async()=>{if(++calls===2)atomicJSON(stateFile,{...state,generation:'new',session:'login-new',status:'waiting-for-user'});return observed;},delay:async()=>{}});
+  await keepSignIn(stateFile,{evidence:async()=>true,execute:async()=>{if(++calls===2)atomicJSON(stateFile,{...state,generation:'new',session:'login-new',status:'waiting-for-user'});return observed;},delay:async()=>{}});
   assert.equal(read(stateFile).generation,'new');assert.equal(read(stateFile).status,'waiting-for-user');assert.equal(read(stateFile).heartbeatAt,undefined);
 });
 

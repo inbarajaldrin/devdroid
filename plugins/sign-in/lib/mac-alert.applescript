@@ -4,6 +4,49 @@ use framework "AppKit"
 use framework "Foundation"
 use scripting additions
 property didExpire : false
+property panelAnswer : missing value
+-- Only a click answers: Return, Escape or Space reach a button as a key event and are ignored.
+on panelClicked:sender
+  set theEvent to current application's NSApp's currentEvent()
+  if theEvent is missing value then return
+  set eventType to (theEvent's |type|()) as integer
+  if eventType is (current application's NSEventTypeLeftMouseUp as integer) or eventType is (current application's NSEventTypeLeftMouseDown as integer) then set my panelAnswer to sender's tag() as integer
+end panelClicked:
+-- Window-server bounds use a top-left origin; AppKit screens use a bottom-left origin.
+on placeSide(theWindow, bounds)
+  set screens to current application's NSScreen's screens()
+  set targetScreen to current application's NSScreen's mainScreen()
+  if bounds is not missing value then
+    set primaryFrame to (screens's objectAtIndex:0)'s frame()
+    set windowPoint to current application's NSMakePoint(((bounds's objectForKey:"x") as real) + ((bounds's objectForKey:"width") as real) / 2, (item 2 of item 2 of primaryFrame) - ((bounds's objectForKey:"y") as real) - ((bounds's objectForKey:"height") as real) / 2)
+    repeat with candidate in screens
+      if current application's NSPointInRect(windowPoint, candidate's frame()) then
+        set targetScreen to candidate
+        exit repeat
+      end if
+    end repeat
+  end if
+  set {{sx, sy}, {sw, sh}} to targetScreen's visibleFrame()
+  set {{wx, wy}, {ww, wh}} to theWindow's frame()
+  -- Top left: sites usually put their sign-in button at the top right.
+  theWindow's setFrameOrigin:(current application's NSMakePoint(sx + 16, sy + sh - wh - 16))
+end placeSide
+on runPanel(theApp, theWindow, buttons, fields, spec)
+  set my panelAnswer to missing value
+  set openedAt to current application's NSDate's timeIntervalSinceReferenceDate()
+  set deadline to openedAt + ((spec's objectForKey:"seconds") as real)
+  theWindow's orderFrontRegardless()
+  -- Dispatch mouse events without making the panel key or activating its app.
+  repeat while my panelAnswer is missing value
+    if (current application's NSDate's timeIntervalSinceReferenceDate()) >= deadline then exit repeat
+    set nextEvent to theApp's nextEventMatchingMask:(current application's NSEventMaskAny) untilDate:(current application's NSDate's dateWithTimeIntervalSinceNow:0.25) inMode:(current application's NSDefaultRunLoopMode) dequeue:true
+    if nextEvent is not missing value then theApp's sendEvent:nextEvent
+    theApp's updateWindows()
+  end repeat
+  theWindow's orderOut:(missing value)
+  if my panelAnswer is missing value then return my replyFor(-1001, buttons, fields, openedAt, spec, true)
+  return my replyFor(my panelAnswer, buttons, fields, openedAt, spec, false)
+end runPanel
 on alertExpired:sender
   set my didExpire to true
   current application's NSApplication's sharedApplication()'s abortModal()
@@ -19,16 +62,15 @@ on replyFor(answer, buttons, fields, openedAt, spec, expired)
     if buttonIndex >= 0 and buttonIndex < (buttons's |count|()) then
       set picked to buttons's objectAtIndex:buttonIndex
       set choice to (picked's objectForKey:"id") as text
-      if choice is not "cancel" then
-        if ((spec's objectForKey:"deliberate") as boolean) and (current application's NSDate's timeIntervalSinceReferenceDate()) - openedAt < 1.5 then
-          replyData's setObject:"too-fast" forKey:"status"
-        else
-          replyData's setObject:"accepted" forKey:"status"
-          replyData's setObject:choice forKey:"choice"
-          repeat with fieldView in fields
-            values's addObject:(fieldView's stringValue())
-          end repeat
-        end if
+      -- A click in the first moments may have been meant for the window underneath, whichever button it hit.
+      if ((spec's objectForKey:"deliberate") as boolean) and (current application's NSDate's timeIntervalSinceReferenceDate()) - openedAt < 1.5 then
+        replyData's setObject:"too-fast" forKey:"status"
+      else if choice is not "cancel" then
+        replyData's setObject:"accepted" forKey:"status"
+        replyData's setObject:choice forKey:"choice"
+        repeat with fieldView in fields
+          values's addObject:(fieldView's stringValue())
+        end repeat
       end if
     end if
   end if
@@ -146,15 +188,39 @@ on run argv
   end repeat
   alert's layout()
   alert's |window|()'s setLevel:(current application's NSFloatingWindowLevel)
-  theApp's activateIgnoringOtherApps:true
-  if (spec's objectForKey:"front") is not missing value then
-    if (spec's objectForKey:"front") as boolean then
-      alert's |window|()'s setTitle:alertTitle
-      alert's |window|()'s setHidesOnDeactivate:false
-      alert's |window|()'s |center|()
-      alert's |window|()'s makeKeyAndOrderFront:(missing value)
+  set displayWindow to alert's |window|()
+  -- A window asked for in front takes keyboard focus. Any other window never does: keys typed for another app stay
+  -- there, and a text field takes keys only after the person clicks into it.
+  set inFront to (spec's objectForKey:"front") is not missing value
+  if inFront then set inFront to (spec's objectForKey:"front") as boolean
+  if not inFront then
+    -- Nonactivation must be established when the panel is created.
+    set displayWindow to current application's NSPanel's alloc()'s initWithContentRect:(displayWindow's contentView()'s frame()) styleMask:((current application's NSWindowStyleMaskTitled as integer) + (current application's NSWindowStyleMaskNonactivatingPanel as integer)) backing:(current application's NSBackingStoreBuffered) defer:true
+    displayWindow's setContentView:(alert's |window|()'s contentView())
+    displayWindow's setTitle:alertTitle
+    displayWindow's setLevel:(current application's NSFloatingWindowLevel)
+    displayWindow's setBecomesKeyOnlyIfNeeded:true
+    displayWindow's setHidesOnDeactivate:false
+    if (spec's objectForKey:"placement") is not missing value and ((spec's objectForKey:"placement") as text) is "side" then
+      my placeSide(displayWindow, spec's objectForKey:"bounds")
+    else
+      displayWindow's |center|()
     end if
+    set buttonIndex to 0
+    repeat with buttonView in alert's buttons()
+      buttonView's setTarget:me
+      buttonView's setAction:"panelClicked:"
+      buttonView's setTag:((current application's NSAlertFirstButtonReturn as integer) + buttonIndex)
+      set buttonIndex to buttonIndex + 1
+    end repeat
   end if
+  -- Present the window only after construction.
+  if not inFront then return my runPanel(theApp, displayWindow, buttons, fields, spec)
+  theApp's activateIgnoringOtherApps:true
+  alert's |window|()'s setTitle:alertTitle
+  alert's |window|()'s setHidesOnDeactivate:false
+  alert's |window|()'s |center|()
+  alert's |window|()'s makeKeyAndOrderFront:(missing value)
   set my didExpire to false
   set openedAt to current application's NSDate's timeIntervalSinceReferenceDate()
   set expiryTimer to current application's NSTimer's timerWithTimeInterval:((spec's objectForKey:"seconds") as real) target:me selector:"alertExpired:" userInfo:(missing value) repeats:false

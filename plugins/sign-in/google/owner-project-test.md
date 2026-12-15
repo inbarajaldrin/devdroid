@@ -8,40 +8,26 @@ click, with editable values in that window. The owner alone signs in, accepts
 Google Terms of Service (a legal agreement in their name), and approves Google’s
 OAuth consent page in the browser. No terminal answers are needed.
 
-The agent runs commands from this worktree's `plugins/sign-in` folder:
+The agent runs commands from the repository's `plugins/sign-in` folder:
 
 ```sh
-export SIGN_IN_HOME="$PWD/../../.scratchpad/google-owner-project-test"
+export SIGN_IN_HOME="$(mktemp -d)/google-owner-project-test"
 mkdir -p "$SIGN_IN_HOME"
 chmod 700 "$SIGN_IN_HOME"
 cp -R "$HOME/.devdroid/browser/opencli" "$SIGN_IN_HOME/opencli"
 cp -R "$HOME/.devdroid/browser/opencli-extension" "$SIGN_IN_HOME/opencli-extension"
-node scripts/sign-in.mjs add-site google-project-test --site google --origin https://accounts.google.com --private-machine
+node scripts/sign-in.mjs add-site google-project-test --site google --origin https://accounts.google.com
 ```
 
 The copies above contain only installed code, not login profiles or API credentials.
-Configure the module's identity reader on this scratch login and allocate a free
-bridge port before signing in:
+Then open the scratch login:
 
 ```sh
-node --input-type=module <<'JS'
-import {accountsPath,load,validate} from './lib/accounts.mjs';
-import {atomicJSON} from './lib/core.mjs';
-import net from 'node:net';
-const file=accountsPath(),data=load(file);
-data.accounts['google-project-test'].sites.google.identity={
-  kind:'google',url:'https://myaccount.google.com/',expected:{}
-};
-const server=net.createServer();
-await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
-data.accounts['google-project-test'].bridge.port=server.address().port;
-await new Promise(resolve=>server.close(resolve));
-validate(data);atomicJSON(file,data);
-JS
-node scripts/sign-in.mjs open google-project-test --plain
+node scripts/sign-in.mjs open google-project-test
 ```
 
-Stop for the owner to sign in and click Done. The completed handoff must record
+Stop for the owner to sign in; the window closes by itself once they are signed in
+(Done is the fallback). The completed handoff must record
 the active account email. Then the agent runs opt-in; the owner confirms in the native window. The recorded
 sign-in supplies the email and person key:
 

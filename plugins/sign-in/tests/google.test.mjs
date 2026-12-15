@@ -1,18 +1,19 @@
-import './environment.mjs';
+import {testProcesses} from './environment.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
+import vm from 'node:vm';
 import { execFile,spawn } from 'node:child_process';
 import {once} from 'node:events';
 import {manualClock} from './clock.mjs';
 import { promisify } from 'node:util';
 import { config, account, temp } from './support.mjs';
 import { read, atomicJSON, run, machineId } from '../lib/core.mjs';
-import { validate, permission, grant } from '../lib/accounts.mjs';
+import { validate, permission } from '../lib/accounts.mjs';
 import { main, parse } from '../scripts/sign-in.mjs';
-import { instructionProposal } from '../lib/sign-in.mjs';
+import { instructionProposal, check, enroll, identityExpression } from '../lib/sign-in.mjs';
 import { setupInterview, identityScopes } from '../google/contract.mjs';
 import {consoleWizardStage} from '../google/identity.mjs';
 import { optIn, configureProject, googleHome, isolatedEnv, installGws, doctorGoogle, gwsPin, judgeGoogle, oauthURL, login, connect, checkGoogle, consoleStep, readGoogle, readArgs } from '../google/workspace.mjs';
@@ -44,13 +45,10 @@ test('only the human opt-in records their words; the account format rejects secr
   data.accounts.work.google=metadata();const b=account(dir,'other');b.google={...metadata(),expectedEmail:'second@example.invalid',project:'a-different-project'};data.accounts.other=b;assert.throws(()=>validate(data),{code:'GOOGLE_CONFLICT'});
   const no=config(t);await assert.rejects(optIn(no.file,'work',{ask:async()=>'',guard:async()=>{}}),{code:'RULING_REQUIRED'});assert.equal(read(no.file).accounts.work.google,undefined);
 });
-test('Google and browser permissions stay separate; omitted resource never widens API grants; proposed word is not written',async t=>{
+test('API permission reports recorded OAuth scopes while browser changes still need permission',async t=>{
   const {file,a}=fixture(t,{connected:true});
-  assert.equal(permission(a,'calendar','edit','primary','google').needsUserOK,true);
-  const answers=['I allow edits to my primary calendar','yes'];await grant(file,'work',{site:'calendar',via:'google',action:'edit',resource:'primary',ask:async()=>answers.shift(),prove:async()=>report()});
-  const saved=read(file).accounts.work;assert.equal(permission(saved,'calendar','edit','primary','google').needsUserOK,false);assert.equal(permission(saved,'calendar','edit',undefined,'google').needsUserOK,true);assert.equal(permission(saved,'calendar','read',undefined,'google').needsUserOK,false);
-  assert.throws(()=>permission(saved,'calendar','edit','primary'),{code:'SITE_UNKNOWN'});
-  const cli=await main(['--accounts',file,'permission','work','--via','google','--site','calendar','--action','edit']);assert.equal(cli.needsUserOK,true);
+  assert.equal(permission(a,'portal','fill','portal.example.invalid/form').needsUserOK,true);
+  const cli=await main(['--accounts',file,'permission','work','--via','google','--site','calendar','--action','edit']);assert.equal(cli.needsUserOK,false);assert.equal(cli.reason,'oauth-scopes');assert.deepEqual(cli.scopes,[scope]);
   const proposal=instructionProposal('work','calendar',{identity:{email:a.google.expectedEmail}});assert.equal(proposal.written,false);assert.equal(proposal.needsUserOK,true);assert.ok(proposal.proposals.every(p=>p.after.endsWith('calendar')));
 });
 test('Desktop client is explicit, private, person owned and never imported from live gws',async t=>{
@@ -103,6 +101,7 @@ test('fake gws talks to fake Google; identity check leaks neither raw output nor
   deps.execute=async()=>{throw Error('refresh_token=never-print-this');};await assert.rejects(checkGoogle(f.file,'work',f.a,'calendar',deps),e=>!e.message.includes('never-print-this'));
 });
 test('OAuth listener survives URL handoff and first-bind race until fake callback; no raw URLs leave login',async t=>{
+  testProcesses(t);
   const dir=temp(t),bin=path.join(dir,'gws.mjs'),home=path.join(dir,'isolated');fs.mkdirSync(home,{mode:0o700});
   fs.writeFileSync(bin,`#!/usr/bin/env node
 import http from 'node:http';
@@ -113,7 +112,7 @@ process.once('message',()=>s.listen(port,'127.0.0.1',()=>process.send({bound:tru
 });});`,{mode:0o700});
   let child,opened=0,retries=0;const clock=manualClock();
   clock.sleep=async ms=>{assert.equal(ms,50);retries++;const bound=once(child,'message');child.send({bind:true});assert.equal((await bound)[0].bound,true);};
-  const spawnProcess=(bin,args,opts)=>{child=spawn(bin,args,{...opts,stdio:['ignore','pipe','pipe','ipc']});t.after(()=>{if(child.exitCode===null)child.kill('SIGTERM');});return child;};
+  const spawnProcess=(bin,args,opts)=>{child=spawn(bin,args,{...opts,stdio:['ignore','pipe','pipe','ipc']});return child;};
   const result=await login(bin,isolatedEnv(home),[...identityScopes,scope],'synthetic.apps.googleusercontent.com',async url=>{opened++;const redirect=new URL(new URL(url).searchParams.get('redirect_uri'));redirect.hostname='127.0.0.1';const response=await fetch(redirect,{headers:{Connection:'close'}});assert.equal(response.status,200);assert.equal(await response.text(),'fake consent complete');},{timeout:5000,clock,spawnProcess});
   assert.equal(retries,1);assert.equal(opened,1);assert.deepEqual(result,{consented:true});assert.equal(JSON.stringify(result).includes('fake-state'),false);assert.equal(clock.now(),0);assert.equal(clock.pending,0);
   assert.throws(()=>oauthURL('https://evil.invalid/','synthetic',identityScopes),/./);
@@ -162,4 +161,29 @@ test('opt-in takes the email from the recorded sign-in and names the person by t
   const {file}=config(t),d=read(file);d.accounts.work.sites[d.accounts.work.primary].identity={kind:'google',url:'https://myaccount.google.com/',expected:{name:'First.Last@Example.invalid'}};atomicJSON(file,d);
   const asked=[];await optIn(file,'work',{ask:async q=>{asked.push(q);return 'yes';},guard:async()=>{}});
   const g=read(file).accounts.work.google;assert.equal(g.expectedEmail,'first.last@example.invalid');assert.equal(g.person,'first-last');assert.equal(asked.length,1,'only the yes to Google API control is asked');
+});
+
+// Google's account page as the identity check reads it: one account control naming the active email.
+function accountPage(email){
+  const control={getAttribute:n=>n==='aria-label'?`Google Account: Avery Example (${email})`:null};
+  const document={title:'Google Account',readyState:'complete',body:{innerText:'Welcome, Avery Example'},querySelector:()=>null,querySelectorAll:s=>s.includes('Google Account')?[control]:[]};
+  return {deps:{guard:async()=>{},verify:async()=>({contextId:'fixture'}),whoami:async()=>null,delay:async()=>{},execute:async(a,args)=>args.includes('eval')?vm.runInNewContext(args.at(-1),{document,location:new URL('https://myaccount.google.com/')}):{}}};
+}
+const reachesBrowser={guard:async()=>{},check:async()=>{throw Object.assign(Error('browser reached'),{code:'BROWSER_REACHED'});}};
+test('a new Google login records its Google email when the sign-in is checked, so Google setup needs no extra step',async t=>{
+  const file=path.join(temp(t),'accounts.json'),{deps}=accountPage('avery@example.invalid');
+  await main(['--accounts',file,'add-site','avery','--site','google','--origin','https://accounts.google.com']);
+  assert.equal((await check(file,'avery',read(file).accounts.avery,'google',deps)).status,'signed-in');
+  await optIn(file,'avery',{ask:async()=>'yes',guard:async()=>{}});
+  const a=read(file).accounts.avery;assert.equal(a.google.expectedEmail,'avery@example.invalid');
+  await assert.rejects(consoleStep(file,'avery',a,{step:'project'},reachesBrowser),{code:'BROWSER_REACHED'});
+});
+test('enroll records the Google email of an existing generic Google login without signing in again',async t=>{
+  const {file}=config(t),data=read(file),at='2026-12-05T08:00:00Z',{deps}=accountPage('avery@example.invalid');
+  data.accounts.work.sites={google:{signInUrl:'https://console.cloud.google.com/',identity:{kind:'generic',url:'https://console.cloud.google.com/',expected:{},recordedAt:at,expectedConfirmed:true}}};data.accounts.work.primary='google';
+  data.accounts.work.google={person:'avery',expectedEmail:'avery@example.invalid',optIn:{userWords:'yes',at},services:{}};data.rulings={'setup.google':{value:'yes',at},'email.work':{value:'avery@example.invalid',at},person:{value:'avery',at}};atomicJSON(file,data);
+  await assert.rejects(consoleStep(file,'work',read(file).accounts.work,{step:'project'},reachesBrowser),e=>e.code==='GOOGLE_BROWSER_IDENTITY'&&JSON.stringify(e.detail.command)===JSON.stringify(['enroll','work','--site','google']));
+  await enroll(file,'work','google',{check:(f,n,a,k,o)=>check(f,n,a,k,{...o,...deps})});
+  assert.deepEqual(read(file).accounts.work.sites.google.identity.expected,{name:'avery@example.invalid'});
+  await assert.rejects(consoleStep(file,'work',read(file).accounts.work,{step:'project'},reachesBrowser),{code:'BROWSER_REACHED'});
 });

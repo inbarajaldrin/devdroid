@@ -6,7 +6,7 @@ import {HOME,Refusal,insist,run,writeNew,local} from '../lib/core.mjs';
 import {load,accountAt} from '../lib/accounts.mjs';
 import {remember} from '../lib/rulings.mjs';
 import {feed} from '../lib/download.mjs';
-import {privateHolder} from '../lib/daemon.mjs';
+import {ownerAccess} from '../lib/daemon.mjs';
 import {promptOnScreen} from '../lib/approval.mjs';
 import {googleHome,consoleStep} from './workspace.mjs';
 import {email,exactScope,identityScopes} from './contract.mjs';
@@ -57,7 +57,7 @@ async function github(d,method,route,body){
 export async function website(file,name,o={},deps={}){
   const d={root:HOME,prompt:promptOnScreen,execute:run,feed,fetcher:fetch,console:consoleStep,...deps},a=accountAt(load(file),name),key=`website.${a.google?.person}`;
   insist(local(a.machine)&&a.google?.project,'GOOGLE_PROJECT_REQUIRED','Use the holder and the person’s recorded project');
-  await (deps.guard||privateHolder)(a.machine);
+  await (deps.guard||ownerAccess)(a.machine);
   insist(['authorize','preview','publish','check','apply'].includes(o.phase||'publish'),'GOOGLE_WEBSITE_PHASE','Choose authorize, preview, publish, check or apply');
   let saved;try{saved=JSON.parse(load(file).rulings[key]?.value);}catch{}
   let baseline=JSON.stringify(load(file));

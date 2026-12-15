@@ -11,6 +11,14 @@ export default {
  mutationCheck:()=>import('./mutation-check.mjs'),
  async doctor(examine,root){await examine('google-workspace',async()=>(await import('./workspace.mjs')).doctorGoogle(root));},
  identities:{google:identity},
+ // A login on a Google origin proves its account by the email on Google's own account page.
+ newIdentity:origin=>identity.googleOrigin(origin)?{kind:'google',url:identity.ACCOUNT_PAGE,expected:{}}:null,
+ // Re-recording a generic Google login records the Google email instead, without another sign-in.
+ enrollmentIdentity(a,key){
+   const i=a.sites[key]?.identity;
+   if(i?.kind!=='generic'||!identity.googleOrigin(i.url))return i;
+   return {kind:'google',url:identity.ACCOUNT_PAGE,expected:a.google?.expectedEmail?{name:a.google.expectedEmail}:{}};
+ },
  accountFields:['google'],
  validateRulings,setupChoices,upgradeRulings,
  finishHuman:async(...args)=>(await import('./handoff.mjs')).finishHuman(...args),

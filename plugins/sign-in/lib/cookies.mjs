@@ -8,6 +8,8 @@ import os from 'node:os';
 import path from 'node:path';
 
 const DAY = 86400000, CHROME_EPOCH = Date.UTC(1601, 0, 1);
+// Chrome's history marks a page reached by submitting a form with this transition type.
+const FORM_SUBMIT = 7;
 // The domain a site's cookies live under: the last two labels, or three under a two-letter country code with a
 // short second level (example.co.uk).
 export function siteDomain(origin) {
@@ -30,14 +32,30 @@ export function fileCookies(profileDir, origin) {
       fs.copyFileSync(db, copy);
       const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
       const sql = new DatabaseSync(copy, { readOnly: true });
-      try { for (const r of sql.prepare('select host_key, name, expires_utc / 1000 as expires_ms, is_persistent, is_httponly from cookies').all()) if (onSite(r.host_key, domain)) out.push({ host: r.host_key, name: r.name, expires: r.is_persistent ? CHROME_EPOCH + Number(r.expires_ms) : 0, httpOnly: !!r.is_httponly }); }
+      try { for (const r of sql.prepare('select host_key, name, expires_utc / 1000 as expires_ms, creation_utc / 1000 as created_ms, is_persistent, is_httponly from cookies').all()) if (onSite(r.host_key, domain)) out.push({ host: r.host_key, name: r.name, expires: r.is_persistent ? CHROME_EPOCH + Number(r.expires_ms) : 0, created: CHROME_EPOCH + Number(r.created_ms), httpOnly: !!r.is_httponly }); }
       finally { sql.close(); }
     } finally { fs.rmSync(path.dirname(copy), { recursive: true, force: true }); }
     return out;
   }
   return out;
 }
-// From the running login browser over its control port.
+// The pages the profile's Chrome has shown since a moment, oldest first, from its history file: each page's address, when
+// it was shown and whether a submitted form led to it. Chrome writes its history within seconds.
+export function fileVisits(profileDir, since) {
+  const db = path.join(profileDir, 'Default/History');
+  if (!fs.existsSync(db)) return [];
+  const copy = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sign-in-history-')), 'h');
+  try {
+    fs.copyFileSync(db, copy);
+    const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
+    const sql = new DatabaseSync(copy, { readOnly: true });
+    try {
+      return sql.prepare('select urls.url as url, visits.visit_time / 1000 as at_ms, visits.transition & 255 as core from visits join urls on urls.id = visits.url where visits.visit_time / 1000 >= ? order by visits.visit_time').all(since - CHROME_EPOCH)
+        .flatMap(r => { try { return [{ url: new URL(r.url), at: CHROME_EPOCH + Number(r.at_ms), form: r.core === FORM_SUBMIT }]; } catch { return []; } });
+    } finally { sql.close(); }
+  } finally { fs.rmSync(path.dirname(copy), { recursive: true, force: true }); }
+}
+// From the running login browser through its private pipe connection.
 export async function liveCookies(port, origin, cdp) {
   const domain = siteDomain(origin);
   const { cookies = [] } = await cdp(port, send => send('Storage.getCookies'));

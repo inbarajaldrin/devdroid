@@ -15,22 +15,15 @@ export function canAskOnScreen({ platform = process.platform, env = process.env 
   if (platform === 'darwin' || platform === 'linux' && (env.DISPLAY || env.WAYLAND_DISPLAY)) return true;
   throw new Refusal('APPROVAL_WINDOW_UNAVAILABLE', 'This machine has no screen for an approval window; use the machine with the person’s screen');
 }
-export async function approveOnScreen(title, message, { platform = process.platform, env = process.env, execute = run } = {}) {
+export async function approveOnScreen(title, message, { platform = process.platform, env = process.env, execute = run, clock = systemClock } = {}) {
   canAskOnScreen({ platform, env });
-  if (platform === 'darwin') {
-    const answer=await deliberateWindow(title,message,{accept:'Allow',decline:"Don't allow",platform,execute,clock:systemClock});
-    return answer.allowed?'allow':answer.timeout?'no-answer':'no';
-  }
-  if (platform === 'linux' && (env.DISPLAY || env.WAYLAND_DISPLAY)) {
-    try { await execute('zenity', ['--question', '--title', title, '--text', message, '--ok-label', 'Allow', '--cancel-label', "Don't allow", '--timeout', String(WAIT_SECONDS)], { timeout: (WAIT_SECONDS + 30) * 1000 }); return 'allow'; }
-    catch (e) { if (e.code === 1) return 'no'; if (e.code === 5) return 'no-answer'; throw new Refusal('APPROVAL_WINDOW_FAILED', 'The approval window could not be shown; install zenity'); }
-  }
-  throw new Refusal('APPROVAL_WINDOW_UNAVAILABLE', 'This machine has no screen for an approval window; use the machine with the person’s screen');
+  const answer=await deliberateWindow(title,message,{accept:'Allow',decline:"Don't allow",platform,execute,clock});
+  return answer.allowed?'allow':answer.timeout?'no-answer':'no';
 }
 
-// Wait for an idle keyboard before an editable window can take focus. Continuous input leaves the request unanswered.
-async function keyboardIdle({platform,execute,clock}) {
-  const deadline=clock.now()+15000;
+// Wait for typing to stop before an editable window opens, within the approval budget. Continuous input leaves the
+// request unanswered.
+async function keyboardIdle({platform,execute,clock,deadline}) {
   while(clock.now()<deadline){
     let stdout;
     try{({stdout}=await execute(platform==='darwin'?'ioreg':'xprintidle',platform==='darwin'?['-c','IOHIDSystem','-r','-d','1']:[],{timeout:Math.min(1000,deadline-clock.now())}));}
@@ -40,39 +33,43 @@ async function keyboardIdle({platform,execute,clock}) {
     if(Number(match[1])/(platform==='darwin'?1e6:1)>=2000)return;
     if(clock.now()<deadline)await clock.sleep(Math.min(250,deadline-clock.now()));
   }
-  throw new Refusal('APPROVAL_KEYBOARD_BUSY','The keyboard stayed busy for 15 seconds; no editable window was opened. Ask again when typing is finished');
+  throw new Refusal('APPROVAL_KEYBOARD_BUSY','The keyboard stayed busy for the approval budget; no editable window was opened');
 }
 
 // Native replies carry only the person's button and optional text, never an executable answer.
-async function promptWindow(title,message,{value,fields,label='Answer',accept,alternative,decline='Cancel',platform,execute,signal,seconds=WAIT_SECONDS,deliberate=true}){
+async function promptWindow(title,message,{value,fields,label='Answer',accept,alternative,decline='Cancel',platform,execute,signal,seconds=WAIT_SECONDS,deliberate=true,placement,bounds}){
   try{
     if(platform==='darwin'){
       const nativeFields=fields||(value===undefined?[]:[{label,value:String(value)}]);
-      const result=await macAlert(title,message,{fields:nativeFields,buttons:[...(deliberate?[{id:'allowed',label:accept}]:[]),...(alternative?[{id:'proposed',label:'Use proposed'}]:[]),{id:'cancel',label:decline}],seconds,deliberate,execute,signal});
+      const result=await macAlert(title,message,{fields:nativeFields,buttons:[...(deliberate?[{id:'allowed',label:accept}]:[]),...(alternative?[{id:'proposed',label:'Use proposed'}]:[]),{id:'cancel',label:decline}],seconds,deliberate,placement,bounds,execute,signal});
       if(result.status==='too-fast')return {allowed:true,tooFast:true};
       if(result.status==='timeout')return {allowed:false,timeout:true};
       if(result.status!=='accepted')return {allowed:false};
       if(result.choice==='proposed')return {allowed:true,proposed:true};
       return {allowed:true,value:nativeFields.length?result.values.join(' | '):'yes',...(fields?{fields:Object.fromEntries(fields.map((f,i)=>[f.label,result.values[i]]))}:{})};
     }
-    const {stdout}=await execute('zenity',[value===undefined?'--question':'--entry','--title',title,'--text',message,'--ok-label',accept,'--cancel-label','Cancel','--timeout',String(WAIT_SECONDS),...(alternative?['--extra-button','Use proposed']:[]),...(value===undefined?[]:['--entry-text',String(value)])],{timeout:(WAIT_SECONDS+30)*1000});
+    const {stdout}=await execute('zenity',[value===undefined?'--question':'--entry','--title',title,'--text',message,'--ok-label',accept,'--cancel-label',decline,'--timeout',String(seconds),...(alternative?['--extra-button','Use proposed']:[]),...(value===undefined?[]:['--entry-text',String(value)])],{timeout:(seconds+30)*1000});
     if(alternative&&stdout.trim()==='Use proposed')return {allowed:true,proposed:true};
     return {allowed:true,value:value===undefined?'yes':stdout.replace(/\n$/,'')};
   }catch(e){
     // Zenity's extra button returns its label on stdout with exit code 1, also used by Cancel.
     if(platform==='linux'&&alternative&&e.code===1&&e.stdout?.trim()==='Use proposed')return {allowed:true,proposed:true};
-    if(platform==='linux'&&(e.code===1||e.code===5)||/User canceled|-128/.test(String(e.stderr||e.message)))return {allowed:false};
+    if(platform==='linux'&&e.code===5)return {allowed:false,timeout:true};
+    if(platform==='linux'&&e.code===1||/User canceled|-128/.test(String(e.stderr||e.message)))return {allowed:false};
     throw new Refusal('APPROVAL_WINDOW_FAILED','The approval window could not be shown; install zenity on Linux');
   }
 }
 
-// A fast answer can be a keystroke intended for another window. Reopening restores the original proposal.
+// A fast answer, yes or no, can be a click or keystroke meant for another window. Reopening restores the original
+// proposal. The macOS window times its own answers; elsewhere the time to answer is measured here.
 async function deliberateWindow(title,message,options){
+  const deadline=options.deadline??options.clock.now()+(options.seconds??WAIT_SECONDS)*1000;
   for(let attempt=0;attempt<3;attempt++){
-    if(options.value!==undefined)await keyboardIdle(options);
+    if(options.value!==undefined)await keyboardIdle({...options,deadline});
+    if(options.clock.now()>=deadline)return {allowed:false,timeout:true};
     const started=options.clock.now();
-    const result=await promptWindow(title,attempt?`${message}\n\nThe last answer was too quick to be deliberate. Please review and click again.`:message,options);
-    if(!result.allowed||options.deliberate===false||!result.tooFast&&(options.platform==='darwin'||options.clock.now()-started>=1500))return result;
+    const result=await promptWindow(title,attempt?`${message}\n\nThe last answer was too quick to be deliberate. Please review and click again.`:message,{...options,seconds:Math.max(1,Math.floor((deadline-started)/1000))});
+    if(result.timeout||options.deliberate===false||!result.tooFast&&(options.platform==='darwin'||options.clock.now()-started>=1500))return result;
   }
   throw new Refusal('APPROVAL_TOO_FAST','The window was answered too quickly three times; nothing was approved');
 }
@@ -81,7 +78,7 @@ async function deliberateWindow(title,message,options){
 export async function promptOnScreen(title,message,{value,fields,label,accept='Allow',platform=process.platform,env=process.env,execute=run,clock=systemClock}={}){
   canAskOnScreen({platform,env});
   if(fields&&(!Array.isArray(fields)||fields.length<1||fields.length>12||fields.some(f=>!f||typeof f.label!=='string'||!f.label.trim()||typeof f.value!=='string')||new Set(fields.map(f=>f.label)).size!==fields.length))throw new Refusal('APPROVAL_FIELDS','Use distinct labels and text proposals for editable fields');
-  const options={value:value??(fields?fields.map(f=>f.value).join(' | '):undefined),fields:platform==='darwin'?fields:undefined,label,accept,platform,execute,clock};
+  const options={value:value??(fields?fields.map(f=>f.value).join(' | '):undefined),fields:platform==='darwin'?fields:undefined,label,accept,platform,execute,clock,deadline:clock.now()+WAIT_SECONDS*1000};
   const result=await deliberateWindow(title,message,options);
   const unchanged=options.fields?JSON.stringify(result.fields)===JSON.stringify(Object.fromEntries(fields.map(f=>[f.label,f.value]))):result.value===String(options.value);
   if(!result.allowed||options.value===undefined||unchanged)return result;
@@ -93,11 +90,11 @@ export async function promptOnScreen(title,message,{value,fields,label,accept='A
 
 // A step the person takes themselves (signing in): one window that waits for Done, or Cancel, for up to 20 minutes.
 const DONE_SECONDS = 1200;
-export async function doneOnScreen(title, message, { platform = process.platform, env = process.env, execute = run, signal, watching = false } = {}) {
+export async function doneOnScreen(title, message, { platform = process.platform, env = process.env, execute = run, signal, watching = false, placement = 'center', bounds } = {}) {
   canAskOnScreen({ platform, env });
   if (platform === 'darwin') {
     try {
-      const result=await deliberateWindow(title,message,{accept:watching?'Cancel':'Done',platform,execute,signal,seconds:DONE_SECONDS,deliberate:!watching,clock:systemClock,...(watching?{decline:'Cancel'}:{})});
+      const result=await deliberateWindow(title,message,{accept:watching?'Cancel':'Done',platform,execute,signal,seconds:DONE_SECONDS,deliberate:!watching,placement,bounds,clock:systemClock,...(watching?{decline:'Cancel'}:{})});
       return watching?(result.timeout?'no-answer':'cancel'):result.allowed?'done':result.timeout?'no-answer':'cancel';
     }catch(e){if(signal?.aborted)return 'finished';throw e;}
   }

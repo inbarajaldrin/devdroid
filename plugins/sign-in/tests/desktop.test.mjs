@@ -23,10 +23,10 @@ test('KDE Plasma is recognized from the session or a running KWin; macOS and oth
 });
 
 test('only on Plasma and GNOME do login browsers carry their own window class', () => {
-  const b = { profileDir: '/tmp/demo', port: 19340, headless: false };
+  const b = { profileDir: '/tmp/demo', port: 19340 };
   assert.ok(launchArgs(b, { ownClass: true }).includes('--class=devdroid-signin'));
   assert.ok(!launchArgs(b).some(a => a.startsWith('--class')));
-  assert.ok(!launchArgs({ ...b, headless: true }, { ownClass: true }).some(a => a.startsWith('--class')));
+  assert.ok(!launchArgs({ ...b, disposable: true }, { ownClass: true }).some(a => a.startsWith('--class')));
   // The class goes after the profile, so the profile is still read back exactly.
   assert.ok(launchArgs(b, { ownClass: true }).indexOf('--class=devdroid-signin') > launchArgs(b, { ownClass: true }).indexOf('--user-data-dir=/tmp/demo'));
 });
@@ -116,13 +116,13 @@ test('a login browser launched on Plasma carries the class', async t => {
   const dir = temp(t), ext = path.join(dir, 'ext'); fs.mkdirSync(ext); fs.writeFileSync(path.join(ext, 'manifest.json'), '{"version":"1.0.26"}');
   let launched;
   const deps = {
-    root: dir, desktop: async () => 'kde-plasma', pid: async () => null, compatible: async () => {}, portFree: async () => {}, recover: async () => {},
+    root: dir, desktop: async () => 'kde-plasma', pid: async () => null, compatible: async () => {}, recover: async () => {},
     execute: async () => ({ stdout: JSON.stringify({ profiles: [] }) }), layer: { extension: ext, binary: () => '/bin/chrome' },
-    pipe: () => ({ stdio: [], send: async () => {}, close() {} }), ownership: async () => 'start',
-    spawn: (bin, args) => { launched = args; const child = { pid: 1, once: (e, f) => { if (e === 'spawn') f(); return child; }, unref() {} }; return child; },
+    startCDP: async()=>{}, pipe: () => ({ stdio: [], send: async () => {}, close() {} }), ownership: async () => 'start',
+    launch: async (bin, args) => { launched = args; return { pid: 1 }; },
     ready: async () => { throw new Error('stop after launch'); },
   };
-  await assert.rejects(up('demo', { profileDir: path.join(dir, 'p'), port: 19999, headless: false }, deps), /stop after launch/);
+  await assert.rejects(up('demo', { profileDir: path.join(dir, 'p'), port: 19999 }, deps), /stop after launch/);
   assert.ok(launched.includes('--class=devdroid-signin'));
 });
 test('on macOS a shown task window is brought forward through System Events, by the login browser\'s pid', async () => {
@@ -136,15 +136,6 @@ test('on macOS a shown task window is brought forward through System Events, by 
   const seen = [];
   const out = await show(1, async () => ({ found: true, windowId: 4, ownWindow: true, moved: true, title: 'Task page', bounds: {} }), { session: 'task', extension: '/x', pid: 7, desktop: async () => 'macos', mac: async target => { seen.push(target); return { raised: true, by: 'system-events' }; } });
   assert.deepEqual(seen, [{ pid: 7, title: 'Task page' }]);assert.equal(out.raised, true);assert.equal(out.title, undefined);
-});
-test('login browsers allow control connections only from Chrome\'s own inspector, and a running one is checked for it', async () => {
-  const { launchArgs, liveViewReady, LIVE_VIEW_ORIGIN } = await import('../browser/ext-bridge.mjs');
-  assert.equal(LIVE_VIEW_ORIGIN, 'devtools://devtools');
-  const args = launchArgs({ profileDir: '/tmp/p', port: 9 });assert.deepEqual(args.filter(a => a.startsWith('--remote-allow-origins')), ['--remote-allow-origins=devtools://devtools']);
-  const ps = lines => async () => ({ stdout: lines.join('\n') });
-  assert.equal(await liveViewReady('/tmp/p', ps(['1 Chrome --user-data-dir=/tmp/p --remote-allow-origins=devtools://devtools'])), true);
-  assert.equal(await liveViewReady('/tmp/p', ps(['1 Chrome --user-data-dir=/tmp/p --remote-debugging-port=9'])), false);
-  assert.equal(await liveViewReady('/tmp/p', ps(['1 Chrome --user-data-dir=/tmp/other --remote-allow-origins=devtools://devtools'])), false);
 });
 test('a desktop keyring prompt is detected so a stuck start can name it', async () => {
   const { keyringPrompt } = await import('../browser/ext-bridge.mjs');

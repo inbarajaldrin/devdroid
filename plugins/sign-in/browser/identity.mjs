@@ -1,38 +1,37 @@
 // Authentication checks only. No form interaction or site-task automation.
 import extension from '../extensions.mjs';
+import {authInput} from './auth-input.mjs';
 export {identityFields} from '../lib/identity-facts.mjs';
 export const kinds = new Set(['generic',...Object.keys(extension.identities)]);
 export const identityAssurance = i => i?.kind==='generic' ? {assurance:'generic-lower',personalIdentityVerified:false} : {};
-export const validMarker = value => typeof value==='string' && value===value.trim() && value.length>0 && value.length<=200 && !/[\x00-\x1f\x7f]/.test(value) && !/^(?:menu|settings|home|log ?out|sign out|log ?in|sign in|sign up)$/i.test(value);
+// Without expectedConfirmed, a checkUrl marks a review-enrolled label: only review enrollment records one.
+export const reviewedIdentity = i => i?.kind==='generic' && (i.expectedConfirmed ?? !!i.checkUrl);
+export const confirmedMarker = i => reviewedIdentity(i) ? i.expected?.marker : undefined;
+export const validMarker = value => typeof value==='string' && value===value.trim() && value.length>0 && value.length<=200 && !/[\x00-\x1f\x7f]/.test(value) && !/^(?:menu|settings|home|log ?out|sign out|log ?in|sign in|sign up(?: to .+)?|create account|join(?: now)?|register)$/i.test(value);
 
-// Fixed DOM observation only: no forms, storage, globals, requests or site selectors.
-function genericPage(origin, marker) {
+// Fixed page and navigation observations only: no forms, storage, requests or site selectors.
+function genericPage(origin, marker, authInput, confirmed=false, signInPath='', checkPath='') {
   const empty=(state,reason)=>({state,identity:{},...(reason?{reason}:{})}), normal=value=>(value||'').replace(/\s+/g,' ').trim();
   // Some pages hand out elements that throw when read (a sandboxed link); such an element is simply skipped.
   const attr=(el,name)=>{try{return el?el.getAttribute(name):null;}catch{return null;}};
   if(location.href==='about:blank'||document.readyState==='loading')return empty('loading');
-  if(location.origin!==origin)return empty('signed-out','left the site: '+location.origin);
-  const title=normal(document.title), text=(document.body?.innerText||'').slice(0,16000);
-  if(/verify (?:that )?you are human|unusual traffic|security check\b|access denied|checking your browser|challenge required|verify your identity|verification code|two.factor authentication/i.test(title+' '+text) || /\/(?:challenge|checkpoint|mfa|verify)(?:\/|$)/i.test(location.pathname))return empty('blocked','challenge wording or path');
-  // An address alone (/auth, /login) proves nothing: settings pages live there too. The page's own signs decide below.
+  if(confirmed&&!['https:','http:'].includes(location.protocol))return empty('unknown','browser error or unsupported page');
+  if(location.origin!==origin)return empty(confirmed?'signed-out':'unknown','left the site: '+location.origin);
+  if(confirmed){
+    const status=performance.getEntriesByType('navigation')[0]?.responseStatus;
+    if(!(status>=200&&status<300))return empty('unknown','check page did not return a successful response');
+    if(location.pathname!==checkPath&&((signInPath&&signInPath!=='/'&&location.pathname===signInPath)||/\/(?:log-?in|sign[-_]?in|auth|sso|saml|challenge|checkpoint|mfa|verify)(?:[/.]|$)/i.test(location.pathname)))return empty('signed-out','sign-in or challenge path');
+  }
+  const title=normal(document.title);
   const visible=el=>{
     if(el.closest('[hidden], [aria-hidden="true"], [inert]')||!el.getClientRects().length)return false;
     for(let node=el;node;node=node.parentElement){const style=getComputedStyle(node);if(['hidden','collapse'].includes(style.visibility)||style.display==='none'||style.opacity==='0')return false;}
     return true;
   };
+  if([...document.querySelectorAll('input')].some(el=>visible(el)&&authInput(el)))return empty(confirmed?'signed-out':'blocked','visible password or verification input');
+  if(!confirmed&&(/^(?:verify (?:that )?you are human|unusual traffic|security check|access denied|checking your browser|challenge required|verify your identity|two.factor authentication)[.!…]*$/i.test(title)||/^\/(?:challenge|checkpoint|mfa|verify)(?:\/|$)/i.test(location.pathname)))return empty('blocked','challenge title or path');
   const controls=[...document.querySelectorAll('button, a, [role="button"], [aria-label], img[alt]')].filter(el=>!['INPUT','TEXTAREA','SELECT'].includes(el.tagName)&&visible(el));
   const labels=el=>[attr(el,'aria-label'),attr(el,'title'),el.tagName==='IMG'?attr(el,'alt'):el.innerText].map(normal).filter(v=>v&&v.length<=200);
-  // Some sites keep a public "Log in" link in a cached header even for a signed-in person;
-  // a visible sign-out control is stronger evidence than any of the signed-out signals below.
-  const signedIn=controls.flatMap(labels).some(v=>/^(?:log ?out|sign ?out)$/i.test(v));
-  if(!signedIn){
-    if(/sign in|log in|login|sign up/i.test(title))return empty('signed-out','sign-in title "'+title.slice(0,80)+'"');
-    const outText=text.match(/you (?:are|have been) (?:signed|logged) out|(?:sign|log) in to (?:continue|access)|session (?:has )?expired/i);
-    if(outText)return empty('signed-out','page text "'+outText[0]+'"');
-    if([...document.querySelectorAll('input[type="password"], input[autocomplete="one-time-code"]')].some(visible))return empty('signed-out','visible password or code field');
-    const entry=controls.flatMap(labels).find(v=>/^(?:log ?in|sign in|sign up|register|join now)(?:\s+(?:to|with)\b.*)?$/i.test(v));
-    if(entry)return empty('signed-out','sign-in control "'+entry+'"');
-  }
   const accountLabel=/\b(?:account|profile|avatar|user)\b/i;
   // Account labels are short. A label with an email address is the strongest proof of whose account it is,
   // then a name; a generic "account" word comes last. Sentences (a banner, a notice) are never account labels.
@@ -50,8 +49,8 @@ function genericPage(origin, marker) {
   }
   return {state:'ready',identity:found?{marker}:{},page:{title:title.slice(0,200),candidates,path:location.pathname.slice(0,300)}};
 }
-export function expression(i) {
+export function expression(i, {confirmed=false,signInUrl=i.url}={}) {
   if(!kinds.has(i.kind))throw new Error('Unknown identity kind');
-  if(i.kind==='generic')return `(${genericPage.toString()})(${JSON.stringify(new URL(i.url).origin)},${JSON.stringify(i.expected?.marker||'')})`;
+  if(i.kind==='generic')return `(${genericPage.toString()})(${JSON.stringify(new URL(i.url).origin)},${JSON.stringify(i.expected?.marker||'')},${authInput.toString()},${confirmed},${JSON.stringify(new URL(signInUrl).pathname)},${JSON.stringify(new URL(i.checkUrl||i.url).pathname)})`;
   return extension.identities[i.kind].expression(i);
 }

@@ -4,11 +4,13 @@
 // In every mode, password and code fields are the person's: nothing types into or sets them, and while an
 // agent's script runs it cannot read them or the page's cookies. Between agent commands the guard is idle.
 
-function install() {
+import {authInput} from './auth-input.mjs';
+
+function install(secret) {
   const K = '__signInGuard', g = window[K] || (window[K] = { blocked: [], mode: 'idle' });
   if (g.installed) return;
   g.installed = true;
-  const secret = el => el && el.tagName === 'INPUT' && (el.type === 'password' || el.autocomplete === 'one-time-code');
+  g.secret = secret;
   const block = what => { g.blocked.push(what); };
   const stop = (e, what) => { e.preventDefault(); e.stopImmediatePropagation(); block(what); };
   document.addEventListener('click', e => { if (g.mode === 'read') stop(e, 'clicking (needs the person\'s grant for this part of the site)'); }, true);
@@ -47,7 +49,7 @@ function install() {
 // compared before and after, and any change is undone and reported.
 function snapshot() {
   const g = window.__signInGuard, value = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
-  g.watched = [...document.querySelectorAll('input')].filter(el => el.type === 'password' || el.autocomplete === 'one-time-code').map(el => ({ el, value: value.get.call(el) }));
+  g.watched = [...document.querySelectorAll('input')].filter(g.secret).map(el => ({ el, value: value.get.call(el) }));
 }
 function verify() {
   const g = window.__signInGuard; if (!g) return [];
@@ -61,7 +63,7 @@ function verify() {
   return g.blocked;
 }
 export function arm(mode) {
-  return `(()=>{(${install.toString()})();const g=window.__signInGuard;g.mode=${JSON.stringify(mode)};g.blocked=[];(${snapshot.toString()})();return true;})()`;
+  return `(()=>{(${install.toString()})(${authInput.toString()});const g=window.__signInGuard;g.mode=${JSON.stringify(mode)};g.blocked=[];(${snapshot.toString()})();return true;})()`;
 }
 export const report = `JSON.stringify((${verify.toString()})())`;
 export function runScript(code, mode) {

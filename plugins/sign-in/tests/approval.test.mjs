@@ -14,7 +14,7 @@ function screen(platform,answers=[],idle=[2000]){
     }
     const a=answers.shift()||{value:'proposal'};time+=a.ms??1600;
     if(a.proposed&&platform==='linux')throw {code:1,stdout:'Use proposed\n'};if(a.error)throw a.error;if(a.cancel&&platform==='linux')throw {code:1};
-    if(platform==='darwin'){const spec=JSON.parse(args.at(-1));return {stdout:JSON.stringify({status:a.cancel?'cancel':a.timeout?'timeout':a.tooFast||(a.ms??1600)<1500?'too-fast':'accepted',choice:a.proposed?'proposed':'allowed',values:spec.fields.map((f,i)=>a.values?.[i]??a.value??f.value)})};}
+    if(platform==='darwin'){const spec=JSON.parse(args.at(-1));return {stdout:JSON.stringify({status:a.timeout?'timeout':a.tooFast||(a.ms??1600)<1500?'too-fast':a.cancel?'cancel':'accepted',choice:a.proposed?'proposed':'allowed',values:spec.fields.map((f,i)=>a.values?.[i]??a.value??f.value)})};}
     return {stdout:a.tooFast?'too-fast\n':a.cancel?'timeout\n':a.proposed?(platform==='darwin'?'proposed\n':'Use proposed\n'):platform==='darwin'?`allowed${a.value===undefined?'':'\n'+a.value}\n`:a.value===undefined?'':a.value+'\n'};
   }};
 }
@@ -31,7 +31,7 @@ test('editable native windows use arguments and require a deliberate choice for 
 });
 test('native Cancel, timeout and missing display never authorize an action',async()=>{
   for(const platform of ['darwin','linux']){
-    const s=screen(platform,[{cancel:true,ms:1}]);assert.equal((await promptOnScreen('t','m',{...s,value:'proposal'})).allowed,false);assert.equal(windows(s).length,1);
+    const s=screen(platform,[{cancel:true}]);assert.equal((await promptOnScreen('t','m',{...s,value:'proposal'})).allowed,false);assert.equal(windows(s).length,1);
   }
   for(const code of [1,5]){const s=screen('linux',[{error:{code}}]);assert.equal((await promptOnScreen('t','m',s)).allowed,false);}
   await assert.rejects(promptOnScreen('t','m',{platform:'darwin',env:{SIGN_IN_NO_WINDOW:'1'},execute:()=>assert.fail()}),{code:'APPROVAL_WINDOW_UNAVAILABLE'});
@@ -40,7 +40,15 @@ test('editable windows wait for two idle seconds and continuous typing is bounde
   for(const platform of ['darwin','linux']){
     const s=screen(platform,[{value:'proposal'}],[0,1000,2000]);await promptOnScreen('t','m',{...s,value:'proposal'});
     assert.equal(s.calls[0].bin,platform==='darwin'?'ioreg':'xprintidle');assert.deepEqual(s.sleeps,[250,250]);assert.equal(windows(s).length,1);
-    const busy=screen(platform,[],[0]);await assert.rejects(promptOnScreen('t','m',{...busy,value:'proposal'}),{code:'APPROVAL_KEYBOARD_BUSY'});assert.equal(busy.clock.now(),15000);assert.equal(windows(busy).length,0);
+    const busy=screen(platform,[],[0]);await assert.rejects(promptOnScreen('t','m',{...busy,value:'proposal'}),{code:'APPROVAL_KEYBOARD_BUSY'});assert.equal(busy.clock.now(),600000);assert.equal(windows(busy).length,0);
+  }
+});
+test('continued typing waits, then opens using the remaining approval budget',async()=>{
+  for(const platform of ['darwin','linux']){
+    const s=screen(platform,[{value:'proposal'}],[...Array(80).fill(0),2000]);
+    assert.equal((await promptOnScreen('t','m',{...s,value:'proposal'})).allowed,true);
+    const w=windows(s);assert.equal(w.length,1);
+    assert.equal(platform==='darwin'?JSON.parse(w[0].args.at(-1)).seconds:Number(w[0].args[w[0].args.indexOf('--timeout')+1]),580);
   }
 });
 test('Linux without xprintidle shows the window, and field-less questions never query idle time',async()=>{
@@ -54,6 +62,8 @@ test('a fast answer restores the proposal and re-asks, without accepting the str
     const w=windows(s);assert.equal(w.length,2);assert.ok(JSON.stringify(w[1].args).includes('proposal'));assert.ok(w[1].args.some(a=>a.includes('too quick')));assert.ok(!w[1].args.includes('stray typing'));
     if(platform==='darwin'){const startup=screen(platform,[{tooFast:true,ms:5000},{value:'proposal'}]);assert.deepEqual(await promptOnScreen('t','m',{...startup,value:'proposal'}),{allowed:true,value:'proposal'});assert.equal(windows(startup).length,2);}
     const repeated=screen(platform,[{ms:10},{ms:10},{ms:10}]);await assert.rejects(promptOnScreen('t','m',repeated),{code:'APPROVAL_TOO_FAST'});assert.equal(windows(repeated).length,3);
+    // A quick no is as likely to be stray input as a quick yes: the window opens again instead of recording a decline.
+    const quickNo=screen(platform,[{cancel:true,ms:10},{}]);assert.equal(await approveOnScreen('t','m',quickNo),'allow');assert.equal(windows(quickNo).length,2);
   }
 });
 test('choosing the proposed value restores it, and cancelling the field-less choice approves nothing',async()=>{
@@ -85,6 +95,26 @@ test('ask, grant, Done and watch-only macOS alerts keep their button semantics a
  assert.equal(await doneOnScreen('t','m',{...screen('darwin',[{timeout:true}]),watching:true}),'no-answer');
  const signal=AbortSignal.abort();assert.equal(await doneOnScreen('t','m',{...screen('darwin',[{error:Error('aborted')}]),signal,watching:true}),'finished');
 });
+test('native windows open centered, or Done at the side, as panels that never take keyboard focus',{skip:process.platform!=='darwin'},async()=>{
+ const {MAC_ALERT}=await import('../lib/mac-alert.mjs'),{execFileSync}=await import('node:child_process');
+ const regular=screen('darwin',[{}]);await promptOnScreen('Review','Question',regular);
+ assert.equal(JSON.parse(windows(regular)[0].args.at(-1)).placement,'center');
+ const done=screen('darwin',[{}]);await doneOnScreen('Sign in','Sign in in Chrome, then click Done here',{...done,placement:'side',bounds:{x:10,y:25,width:800,height:600}});
+ const spec=JSON.parse(windows(done)[0].args.at(-1));assert.equal(spec.placement,'side');assert.equal(spec.seconds,1200);
+ const prefix=MAC_ALERT.slice(0,MAC_ALERT.indexOf('  -- Present the window only after construction.'));
+ for(const placement of [undefined,'center','side']){
+  const source=prefix+`  set {{wx, wy}, {ww, wh}} to displayWindow's frame()
+  set {{sx, sy}, {sw, sh}} to displayWindow's screen()'s visibleFrame()
+  return {((displayWindow's styleMask()) div (current application's NSWindowStyleMaskNonactivatingPanel as integer)) mod 2 = 1, displayWindow's isVisible(), displayWindow's isKeyWindow(), wx, wy, ww, wh, sx, sy, sw, sh} as list
+end run`;
+  const result=execFileSync('/usr/bin/osascript',['-e',source,'Sign in','Message',JSON.stringify({...spec,placement,bounds:placement==='side'?spec.bounds:undefined})],{encoding:'utf8',timeout:10000}).trim().split(', ').map(v=>v==='true'?true:v==='false'?false:Number(v));
+  assert.equal(result[0],true);assert.equal(result[1],false);assert.equal(result[2],false);
+  const [,,,x,y,w,h,sx,sy,sw,sh]=result;
+  if(placement==='side'){assert.equal(x,sx+16);assert.equal(y,sy+sh-h-16);}else assert.ok(Math.abs(x+w/2-(sx+sw/2))<=1);
+ }
+ const panelPath=MAC_ALERT.slice(MAC_ALERT.indexOf('on runPanel('),MAC_ALERT.indexOf('end runPanel'));
+ assert.doesNotMatch(panelPath,/activateIgnoringOtherApps|makeKey|runModal/);
+});
 test('every macOS form compiles as AppleScript without showing a window',{skip:process.platform!=='darwin'},async t=>{
  const {execFileSync}=await import('node:child_process'),fs=await import('node:fs'),path=await import('node:path'),{temp}=await import('./support.mjs'),dir=temp(t),scripts=[];
  for(const form of ['ask','grant','done','watch','fieldless','entry','fields','chooser']){
@@ -103,7 +133,7 @@ test('native failures and malformed replies refuse instead of becoming Cancel',a
 
 test('the native accessory constructs with links and fields without displaying a window',{skip:process.platform!=='darwin'},async()=>{
  const {MAC_ALERT}=await import('../lib/mac-alert.mjs'),{execFileSync}=await import('node:child_process');
- const end=MAC_ALERT.indexOf("  theApp's activateIgnoringOtherApps:");assert.ok(end>0);
+ const end=MAC_ALERT.indexOf("  -- Present the window only after construction.");assert.ok(end>0);
  const source=MAC_ALERT.slice(0,end)+"  return alert's |window|()'s isVisible() as boolean\nend run";
  assert.doesNotMatch(source,/activateIgnoringOtherApps|runModal\(\)/);
  const spec={fields:[{label:'Application type',value:'Desktop app'},{label:'Name',value:'my app'}],buttons:[{id:'allowed',label:'Create'},{id:'cancel',label:'Cancel'}],seconds:600,deliberate:true};
@@ -112,9 +142,9 @@ test('the native accessory constructs with links and fields without displaying a
 
 test('native reply encoding preserves values and distinguishes every outcome without displaying a window',{skip:process.platform!=='darwin'},async()=>{
  const {MAC_ALERT}=await import('../lib/mac-alert.mjs'),{execFileSync}=await import('node:child_process');
- const prefix=MAC_ALERT.slice(0,MAC_ALERT.indexOf("  theApp's activateIgnoringOtherApps:"));
+ const prefix=MAC_ALERT.slice(0,MAC_ALERT.indexOf("  -- Present the window only after construction."));
  const spec={fields:[{label:'Name',value:'quoted "value" | text'}],buttons:[{id:'allowed',label:'Allow'},{id:'proposed',label:'Use proposed'},{id:'cancel',label:'Cancel'}],seconds:600,deliberate:true};
- for(const [answer,age,expired,status,choice]of [[1000,2,false,'accepted','allowed'],[1001,2,false,'accepted','proposed'],[1002,2,false,'cancel'],[1000,0,false,'too-fast'],[-1001,2,true,'timeout']]){
+ for(const [answer,age,expired,status,choice]of [[1000,2,false,'accepted','allowed'],[1001,2,false,'accepted','proposed'],[1002,2,false,'cancel'],[1000,0,false,'too-fast'],[1002,0,false,'too-fast'],[-1001,2,true,'timeout']]){
   const source=prefix+`  return my replyFor(${answer}, buttons, fields, (current application's NSDate's timeIntervalSinceReferenceDate()) - ${age}, spec, ${expired})\nend run`;
   assert.doesNotMatch(source,/activateIgnoringOtherApps|runModal\(\)/);
   const reply=JSON.parse(execFileSync('/usr/bin/osascript',['-e',source,'Test','Text',JSON.stringify({...spec,...alertContent('Reading link\nhttps://example.invalid/policy')})],{encoding:'utf8',timeout:10000}));assert.equal(reply.status,status);if(choice){assert.equal(reply.choice,choice);assert.deepEqual(reply.values,[spec.fields[0].value]);}else assert.deepEqual(reply.values,[]);
@@ -129,7 +159,7 @@ test('native content keeps the question separate and replaces URL pairs with fri
 test('the native alert uses native question text, friendly and email links, small body type and a default blue action without showing a window',{skip:process.platform!=='darwin'},async()=>{
  const {MAC_ALERT}=await import('../lib/mac-alert.mjs'),{execFileSync}=await import('node:child_process');
  const message='Create a Desktop client?\n\nAccount: owner@example.invalid\n\nRead the policy\nhttps://example.invalid/policy',content=alertContent(message);
- const prefix=MAC_ALERT.slice(0,MAC_ALERT.indexOf("  theApp's activateIgnoringOtherApps:"));
+ const prefix=MAC_ALERT.slice(0,MAC_ALERT.indexOf("  -- Present the window only after construction."));
  const source=prefix+`  set checks to current application's NSMutableDictionary's dictionary()
   checks's setObject:(alert's informativeText()) forKey:"question"
   checks's setObject:(attributed's |string|()) forKey:"body"

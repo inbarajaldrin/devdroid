@@ -27,13 +27,33 @@ export function validateNotificationRequest(value){
   insist(recipient===null||record(recipient)&&Object.keys(recipient).length===2&&['claude','codex'].includes(recipient.kind)&&validId(recipient.id),'USAGE','Invalid notification recipient');
   return value;
 }
-const reasons=new Set(['IDENTITY_MISMATCH','IDENTITY_UNKNOWN','IDENTITY_UNSETTLED','SIGNED_OUT','BLOCKED','SENSITIVE_SESSION','KEEPER_STOPPED','KEEPER_START_FAILED','KEEPER_FAILED','BRIDGE_NOT_RUNNING','BRIDGE_UNVERIFIED','ACCOUNT_CHANGED','HANDOFF_OWNER','HANDOFF_CHANGED']);
+const reasons=new Set(['EXTENSION_NOT_RUNNING','LAUNCHER_FAILED','DAEMON_CONFLICT','BRIDGE_DISCONNECTED','BRIDGE_RUNNING','EXTERNAL_BRIDGE','CHECK_FAILED','PLAIN_CHROME_FAILED','PLAIN_CHROME_FORCED_CLOSE','PLAIN_CHROME_STILL_RUNNING','PLAIN_SIGN_IN_FAILED','SIGN_INS_PROTECTED','APPROVAL_WINDOW_FAILED','IDENTITY_MISMATCH','IDENTITY_UNKNOWN','IDENTITY_UNSETTLED','SIGNED_OUT','BLOCKED','SENSITIVE_SESSION','KEEPER_STOPPED','KEEPER_START_FAILED','KEEPER_FAILED','BRIDGE_NOT_RUNNING','BRIDGE_UNVERIFIED','ACCOUNT_CHANGED','HANDOFF_OWNER','HANDOFF_CHANGED']);
+const loginName=account=>/^[a-z][a-z0-9-]{0,62}$/.test(account)?account:'configured login';
+// What the agent does next about a sign-in that has ended or stopped, or null when nothing is left to do.
+export function nextStep(state,{stopped=false}={}){
+  const login=loginName(state.account),plain=state.method==='plain-chrome';
+  if(stopped)return plain?`Run cancel-sign-in ${login}: it closes the window left open, saving what the user did there; then run open ${login} again.`:`Run finish ${login} to check the sign-in tab, or cancel-sign-in ${login} to end it.`;
+  if(state.status==='needs-agent-review')return `Run finish ${login} and follow its review commands to confirm the sign-in.`;
+  if(state.status==='no-answer')return `Run open ${login} when the user is ready.`;
+  if(state.status!=='attention-required'||!plain||state.code==='IDENTITY_MISMATCH')return null;
+  return {
+    SIGNED_OUT:`Run open ${login} to sign in again.`,
+    BRIDGE_RUNNING:`The login browser was busy with other work; run open ${login} once that work ends.`,
+    EXTERNAL_BRIDGE:`Ask the user to quit the Chrome that has this login's profile open (from its Chrome menu), then run open ${login} again.`,
+    PLAIN_CHROME_STILL_RUNNING:`Ask the user to quit the sign-in Chrome from its Chrome menu, then run finish ${login}.`,
+    SIGN_INS_PROTECTED:'Follow the sign-in skill for SIGN_INS_PROTECTED: close Chrome, run carry with the previous store unlocked, then rerun setup.',
+    PLAIN_CHROME_FAILED:`Run open ${login} again.`,APPROVAL_WINDOW_FAILED:`Run open ${login} again.`,PLAIN_SIGN_IN_FAILED:`Run open ${login} again.`,KEEPER_START_FAILED:`Run open ${login} again.`,
+  }[state.code]||`Run finish ${login} to check the sign-in again.`;
+}
 export function notificationMessage(state){
-  const login=/^[a-z][a-z0-9-]{0,62}$/.test(state.account)?state.account:'configured login';
+  const login=loginName(state.account);
   let host='configured site';try{const u=new URL(state.origin);if(u.protocol==='https:')host=u.hostname;}catch{}
   if(state.status==='completed')return `Signed in: login ${login} (${host}). It is ready for drive.`;
   if(state.status==='cancelled')return `Sign-in cancelled: login ${login} (${host}).`;
-  return `Sign-in needs attention: login ${login} (${host}). Reason: ${reasons.has(state.code)?state.code:'SIGN_IN_FAILED'}.`;
+  const next=nextStep({...state,code:reasons.has(state.code)?state.code:'SIGN_IN_FAILED'});
+  if(state.status==='needs-agent-review')return `Sign-in window closed: login ${login} (${host}). ${next}`;
+  if(state.status==='no-answer')return `Sign-in window closed unanswered after 20 minutes: login ${login} (${host}). ${next}`;
+  return `Sign-in needs attention: login ${login} (${host}). Reason: ${reasons.has(state.code)?state.code:'SIGN_IN_FAILED'}.${next?' '+next:''}`;
 }
 export async function sendNotification(recipient,message,stateFile,{env=process.env,root=ROOT,execute=run,locate=locateAsk}={}){
   const script=locate(env,root),dir=fs.mkdtempSync(path.join(path.dirname(stateFile),'.notice-'));fs.chmodSync(dir,0o700);
@@ -49,11 +69,13 @@ export async function sendNotification(recipient,message,stateFile,{env=process.
     return {status:'failed',code:result?.version===1&&result.kind==='not-delivered'?'ASK_DELIVERY_FAILED':failed?'ASK_DELIVERY_FAILED':'ASK_ACCEPTANCE_UNKNOWN'};
   }finally{fs.rmSync(dir,{recursive:true,force:true});}
 }
+// A plain sign-in also ends when the agent must review it or nobody answered; a controlled one ends at these three.
+const ended=s=>['completed','cancelled','attention-required'].includes(s.status)||s.method==='plain-chrome'&&['needs-agent-review','no-answer'].includes(s.status);
 export async function notifyHandoff(stateFile,generation,{send=sendNotification,...dependencies}={}){
   try{
     const state=await stateLocked(stateFile,()=>{
       const s=read(stateFile);
-      if(s.generation!==generation||!['completed','cancelled','attention-required'].includes(s.status)||s.notification&&s.notification.status!=='pending')return null;
+      if(s.generation!==generation||!ended(s)||s.notification&&s.notification.status!=='pending')return null;
       s.notification=s.notify?{status:'sending',attemptedAt:new Date().toISOString(),pid:process.pid,start:processStart(process.pid)}:{status:'skipped',code:'NO_OPENER'};
       atomicJSON(stateFile,s);return s;
     });

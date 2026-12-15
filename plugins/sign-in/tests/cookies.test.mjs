@@ -1,10 +1,9 @@
 import './environment.mjs';
 import test from 'node:test';import assert from 'node:assert/strict';
 import { siteDomain, learn, verdict, validCookies } from '../lib/cookies.mjs';
-import { openPlain } from '../lib/plain.mjs';
 import { check } from '../lib/sign-in.mjs';
 import { atomicJSON, read, machineId } from '../lib/core.mjs';
-import { config } from './support.mjs';
+import { config, plainSignedIn } from './support.mjs';
 const DAY=86400000,now=Date.UTC(2026,10,27);
 
 test('a site\'s cookies are those of its own domain',()=>{
@@ -23,14 +22,11 @@ test('learned cookies all present and unexpired is signed in; any gone or expire
   assert.equal(verdict(learned,[],now),'missing');assert.equal(verdict([],[],now),null);
 });
 const origin='https://www.example.test';
-const login=learned=>({machine:{id:machineId(),exclusive:true,ssh:null},bridge:{profileDir:'/tmp/p',port:19399},primary:'tube',sites:{tube:{signInUrl:origin+'/',identity:{kind:'generic',url:origin+'/',expected:{},...(learned?{signInCookies:learned}:{})}}}});
-const deps=extra=>({sleep:async()=>{},binary:async()=>'/fake/chrome',pid:async()=>null,stop:async()=>{},launch:()=>999999,raise:async()=>{},check:async()=>({status:'signed-in'}),enroll:async()=>({}),...extra});
-test('the first plain sign-in learns the cookies that appeared; later ones finish by themselves when those arrive',async()=>{
-  let reads=0,recorded;
-  const first=await openPlain('accounts.json','t',login(),undefined,deps({ask:async()=>'done',readCookies:()=>reads++?[{host:'.example.test',name:'auth',expires:Date.now()+30*DAY,httpOnly:true}]:[],recordCookies:async list=>{recorded=list;}}));
-  assert.equal(first.status,'completed');assert.deepEqual(recorded,[{host:'example.test',name:'auth'}]);
-  let n=0;const later=await openPlain('accounts.json','t',login([{host:'example.test',name:'auth'}]),undefined,deps({ask:(t,m,{signal})=>new Promise(r=>signal.addEventListener('abort',()=>r('finished'))),readCookies:()=>n++<2?[]:[{host:'.example.test',name:'auth',expires:Date.now()+30*DAY}]}));
-  assert.equal(later.status,'completed','finished without Done once the learned cookies arrived');
+const login=learned=>({machine:{id:machineId(),ssh:null},bridge:{profileDir:'/tmp/p',port:19399},primary:'tube',sites:{tube:{signInUrl:origin+'/',identity:{kind:'generic',url:origin+'/',expected:{},...(learned?{signInCookies:learned}:{})}}}});
+const deps=extra=>({preflight:async()=>{},guard:{snapshot:()=>null,lost:()=>null,discard:()=>{}},window:async()=>null,sleep:async()=>{},binary:async()=>'/fake/chrome',pid:async()=>null,stop:async()=>{},launch:()=>999999,raise:async()=>{},check:async()=>({status:'signed-in'}),enroll:async()=>({}),...extra});
+test('an automatic handoff can finish when already confirmed cookie names arrive',async()=>{
+  let n=0;const later=await plainSignedIn('accounts.json','t',login([{host:'example.test',name:'auth'}]),undefined,deps({ask:(t,m,{signal})=>new Promise(r=>signal.addEventListener('abort',()=>r('finished'))),readCookies:()=>n++<2?[]:[{host:'.example.test',name:'auth',expires:Date.now()+30*DAY}]}));
+  assert.equal(later.status,'signed-in');
 });
 test('check: learned cookies gone is signed out with no page read; present outweighs a page that only looks signed out',async t=>{
   const f=config(t),d=read(f.file);d.accounts.work.sites.portal.identity={kind:'generic',url:d.accounts.work.sites.portal.signInUrl,expected:{},recordedAt:'2026-11-27T00:00:00.000Z',signInCookies:[{host:'example.invalid',name:'auth'}]};atomicJSON(f.file,d);const a=d.accounts.work;
@@ -63,6 +59,6 @@ test('before a login\'s browser closes, its own sites\' session cookies get an e
 });
 test('a watched plain sign-in gives its pop-up the stop signal, with nothing to confirm: it closes by itself',async()=>{
   let got,n=0;
-  const later=await openPlain('accounts.json','t',login([{host:'example.test',name:'auth'}]),undefined,deps({ask:(t,m,options)=>{got=options;return new Promise(r=>options.signal.addEventListener('abort',()=>r('finished')));},readCookies:()=>n++<2?[]:[{host:'.example.test',name:'auth',expires:Date.now()+30*DAY,httpOnly:true}]}));
-  assert.ok(got?.signal,'the pop-up is given the stop signal');assert.equal(got.watching,true,'it is the watch-only pop-up');assert.equal(later.status,'completed');
+  const later=await plainSignedIn('accounts.json','t',login([{host:'example.test',name:'auth'}]),undefined,deps({ask:(t,m,options)=>{got=options;return new Promise(r=>options.signal.addEventListener('abort',()=>r('finished')));},readCookies:()=>n++<2?[]:[{host:'.example.test',name:'auth',expires:Date.now()+30*DAY,httpOnly:true}]}));
+  assert.ok(got?.signal,'the pop-up is given the stop signal');assert.equal(got.watching,true,'it is the watch-only pop-up');assert.equal(later.status,'signed-in');
 });

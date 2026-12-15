@@ -11,7 +11,7 @@ the same throughout one task. `drive` uses the calling agent session, or its
 browser `--session TASK` when there is none. Working in the human's `signin` tab
 does not count. No task text, page content or credentials enter the task history.
 
-Use `site-skill LOGIN [--site SITE]` to ask in an existing sign-in approval window.
+Use `site-skill LOGIN [--site SITE] [--harness claude|codex]` to ask in an existing sign-in approval window.
 It saves yes or no as `site-skill.SITE`. A no suppresses offers across logins for
 that site. An unanswered window saves nothing. `ruling site-skill.SITE --value yes`
 or `--remove` lets the person change their choice in the usual approval window;
@@ -19,11 +19,15 @@ then run `site-skill LOGIN` to continue. Never set a ruling for the person or
 interpret a successful sign-in as permission to make a skill.
 
 On yes, the command reads OpenCLI's effective registry (built-ins, user overrides,
-then plugin overrides) and creates `~/.claude/skills/SITE/SKILL.md` plus
+then plugin overrides) and creates `SKILL.md` plus
 `references/commands.md` from [the generic template](site-skill-template.md). It
 includes only browser commands for the login's exact origin, with their current
 argument names and access labels. It preserves any existing skill or draft folder.
-A skill already in the person's `.claude/skills`, `.codex/skills` or `.agents/skills`
+The destination is the calling harness’s personal skills directory: `~/.codex/skills/SITE/`
+for Codex, `~/.claude/skills/SITE/` for Claude. Outside an agent session it defaults
+to Claude; use `--harness` to choose explicitly.
+
+A skill already in the intended harness’s personal skills directory or `.agents/skills`
 also suppresses the offer. Run this command on the login's holder.
 
 If the result says `adapterRequired`, the yes is saved but no skill is written yet.

@@ -27,10 +27,9 @@ test('one website creates one login; a second identity gets a distinct name, por
   assert.deepEqual(data.accounts.work,old);
   await assert.rejects(addSite(f.file,'music','music',origin),{code:'ACCOUNT_EXISTS'});
 });
-test('a first login needs private-machine ownership, and single-site upgrades preserve the profile and facts',async t=>{
+test('a first login is created directly, and single-site upgrades preserve the profile and facts',async t=>{
   const f=config(t),fresh=path.join(f.dir,'fresh.json');
-  await assert.rejects(addSite(fresh,undefined,'music',origin),{code:'PRIVATE_HOLDER_REQUIRED'});
-  await addSite(fresh,undefined,'music',origin,{exclusive:true});assert.ok(load(fresh).accounts.music);
+  await addSite(fresh,undefined,'music',origin);assert.ok(load(fresh).accounts.music);
   const before=read(f.file).accounts.work;
   const upgrade=await main(['--accounts',f.file,'accounts-upgrade']);assert.deepEqual(upgrade.needsSplit,[]);assert.equal(upgrade.profilesMoved,false);assert.deepEqual(read(f.file).accounts.work,before);
   assert.equal((await splitAccount(f.file,'work')).unchanged,true);
@@ -82,29 +81,29 @@ test('the watcher acknowledges without a lock race, then exits after idle shutdo
   const f=workFixture(t);await withBridge(f.file,'work',f.a,'check',async()=>{},f.deps);let acknowledged=false;
   await keepBridges(f.stateFile,{...f.deps,ready:()=>{acknowledged=true;},delay:async()=>f.clock.advance(IDLE_GRACE)});assert.equal(acknowledged,true);assert.equal(f.calls.at(-1),'bridge-down');
 });
-test('opening a generic login automatically records its visible name and later refuses a different identity',async t=>{
+test('automatic recording keeps a generic label unconfirmed until agent review',async t=>{
   const f=config(t),d=read(f.file);d.accounts.work.primary='music';d.accounts.work.sites={music:site()};atomicJSON(f.file,d);f.a=d.accounts.work;
   const stateFile=path.join(f.dir,'signin.json');atomicJSON(stateFile,{owner:handoffOwner(f.file,'work',f.a,'music'),generation:'auto-record',account:'work',site:'music',file:f.file,session:'login-human',contextId:'ctx',status:'waiting-for-user'});
-  let reads=0;await keepSignIn(stateFile,{execute:async()=>{reads++;return reads<=2?{state:reads===1?'signed-out':'private',identity:{}}:{state:'ready',identity:{},page:{title:'Music library',candidates:['Avery Example']}};},delay:async()=>{}});
+  let reads=0;await keepSignIn(stateFile,{evidence:async()=>true,execute:async()=>{reads++;return reads<=2?{state:reads===1?'signed-out':'private',identity:{}}:{state:'ready',identity:{},page:{title:'Music library',candidates:['Avery Example']}};},delay:async()=>{}});
   const identity=load(f.file).accounts.work.sites.music.identity;assert.equal(reads,4);assert.equal(read(stateFile).status,'completed');assert.deepEqual(identity.expected,{marker:'Avery Example'});assert.ok(identity.recordedAt);
-  assert.equal(judge(identity,{state:'ready',identity:{marker:'Avery Example'}}).status,'signed-in');assert.throws(()=>judge(identity,{state:'ready',identity:{marker:'Morgan Example'}}),{code:'IDENTITY_MISMATCH'});
-  assert.throws(()=>judge(identity,{state:'ready',identity:{},page:{title:'Music library',candidates:['Morgan Example']}}),{code:'IDENTITY_MISMATCH'});
+  assert.throws(()=>judge(identity,{state:'ready',identity:{marker:'Avery Example'}}),{code:'IDENTITY_ENROLLMENT_REQUIRED'});
+  assert.throws(()=>judge(identity,{state:'ready',identity:{},page:{title:'Music library',candidates:['Morgan Example']}}),{code:'IDENTITY_ENROLLMENT_REQUIRED'});
 });
 test('opening an upgraded login records fresh page evidence without any identity confirmation',async t=>{
   const f=config(t),d=read(f.file);d.accounts.work.sites.portal.identity={kind:'handshake',url:d.accounts.work.sites.portal.identity.url,expected:{name:'Old identity'},recordedAt:'2026-11-01T00:00:00Z'};atomicJSON(f.file,d);f.a=load(f.file).accounts.work;
   assert.deepEqual(f.a.sites.portal.identity.expected,{});assert.equal(f.a.sites.portal.identity.recordedAt,undefined);
   const stateFile=path.join(f.dir,'signin.json');atomicJSON(stateFile,{owner:handoffOwner(f.file,'work',f.a,'portal'),generation:'generic-record',account:'work',site:'portal',file:f.file,session:'login-human',contextId:'ctx',status:'waiting-for-user'});
-  await keepSignIn(stateFile,{execute:async()=>observed,delay:async()=>{}});
+  await keepSignIn(stateFile,{evidence:async()=>true,execute:async()=>observed,delay:async()=>{}});
   assert.deepEqual(load(f.file).accounts.work.sites.portal.identity.expected,observed.identity);assert.equal(read(stateFile).status,'completed');
 });
 test('an obsolete handoff cannot automatically record identity for its replacement',async t=>{
   const f=config(t),d=read(f.file);d.accounts.work.sites.portal.identity.expected={};atomicJSON(f.file,d);f.a=d.accounts.work;
   const stateFile=path.join(f.dir,'signin.json'),state={owner:handoffOwner(f.file,'work',f.a,'portal'),generation:'old',account:'work',site:'portal',file:f.file,session:'login-old',contextId:'ctx',status:'waiting-for-user'};atomicJSON(stateFile,state);
-  let reads=0;await keepSignIn(stateFile,{execute:async()=>{if(++reads===2)atomicJSON(stateFile,{...state,generation:'replacement',session:'login-new'});return observed;},delay:async()=>{}});
+  let reads=0;await keepSignIn(stateFile,{evidence:async()=>true,execute:async()=>{if(++reads===2)atomicJSON(stateFile,{...state,generation:'replacement',session:'login-new'});return observed;},delay:async()=>{}});
   assert.equal(read(stateFile).generation,'replacement');assert.deepEqual(load(f.file).accounts.work.sites.portal.identity.expected,{});
 });
 test('generic recording with no exposed identity stays lower assurance and never fabricates personal facts',async t=>{
   const f=config(t),d=read(f.file);d.accounts.work.primary='music';d.accounts.work.sites={music:site()};atomicJSON(f.file,d);f.a=d.accounts.work;let time=0;
-  const proof=await check(f.file,'work',f.a,'music',{record:true,guard:async()=>{},verify:async()=>({contextId:'ctx'}),now:()=>time,delay:async ms=>{time+=ms;},execute:async(a,args)=>args.includes('eval')?{state:'ready',identity:{},page:{title:'Music library',candidates:[]}}:{}});
+  const proof=await check(f.file,'work',f.a,'music',{record:true,whoami:async()=>({loggedIn:true}),guard:async()=>{},verify:async()=>({contextId:'ctx'}),now:()=>time,delay:async ms=>{time+=ms;},execute:async(a,args)=>args.includes('eval')?{state:'ready',identity:{},page:{title:'Music library',candidates:[]}}:{}});
   assert.equal(proof.personalIdentityVerified,false);assert.deepEqual(proof.identity,{});assert.ok(load(f.file).accounts.work.sites.music.identity.recordedAt);
 });

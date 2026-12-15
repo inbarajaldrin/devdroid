@@ -1,5 +1,5 @@
 // Page protections in headless Chrome with a disposable profile.
-import './environment.mjs';
+import {testProcesses} from './environment.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -8,6 +8,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { arm, report, runScript } from '../browser/guard.mjs';
 import {chromeDependency} from './chrome-dependency.mjs';
+import {devtoolsPipe} from '../browser/opencli-bridge.mjs';
 
 const PAGE = `<form id=f action="javascript:void(0)" onsubmit="window.sent=(window.sent||0)+1;return false">
 <input id=title aria-label=Title><input id=pw type=password aria-label=Password>
@@ -17,26 +18,19 @@ const PAGE = `<form id=f action="javascript:void(0)" onsubmit="window.sent=(wind
 <a id=del href="#deleted" onclick="window.deleted=1">Delete account</a><button id=more onclick="window.expanded=1">Show more</button>`;
 
 async function browser(t) {
+  testProcesses(t);
   const binary=chromeDependency(t);if(!binary)return null;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-'));
-  const chrome = spawn(binary, ['--headless=new', `--user-data-dir=${dir}`, '--remote-debugging-port=0', '--no-first-run', '--use-mock-keychain', '--password-store=basic', 'about:blank'], { stdio: 'ignore', detached: true });
+  const pipe=devtoolsPipe();
+  const chrome = spawn(binary, ['--headless=new', `--user-data-dir=${dir}`, '--remote-debugging-pipe', '--no-first-run', '--use-mock-keychain', '--password-store=basic', 'about:blank'], { stdio: ['ignore','ignore','ignore',...pipe.stdio], detached: true });
   // Chrome keeps writing to its profile while it shuts down, so remove the folder only after it exits.
   // Its helper processes share its process group and stop with it.
-  t.after(async () => { const exited = new Promise(r => chrome.exitCode !== null ? r() : chrome.once('exit', r)); try { process.kill(-chrome.pid); } catch { chrome.kill(); } await exited; fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); });
-  let page;
-  for (let i = 0; i < 150 && !page; i++) {
-    try {
-      const port = Number(fs.readFileSync(path.join(dir, 'DevToolsActivePort'), 'utf8').split('\n')[0]);
-      page = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(p => p.type === 'page');
-    } catch {}
-    if (!page) await new Promise(r => setTimeout(r, 200));
-  }
-  assert.ok(page, 'Owned Chrome fixture did not expose a page');
-  const ws = new WebSocket(page.webSocketDebuggerUrl); await new Promise(r => ws.onopen = r);
-  let id = 0; const waiting = new Map(); ws.onmessage = m => { const d = JSON.parse(m.data); waiting.get(d.id)?.(d); };
-  const send = (method, params = {}) => new Promise(r => { const n = ++id; waiting.set(n, r); ws.send(JSON.stringify({ id: n, method, params })); });
+  t.after(() => { pipe.close(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); });
+  const {targetInfos}=await pipe.send('Target.getTargets');
+  const page=targetInfos.find(p=>p.type==='page');assert.ok(page,'Owned Chrome fixture has no page');
+  const {sessionId}=await pipe.send('Target.attachToTarget',{targetId:page.targetId,flatten:true});
+  const send=async(method,params={})=>({result:await pipe.send(method,params,{sessionId})});
   const run = async js => { const r = (await send('Runtime.evaluate', { expression: js, awaitPromise: true, returnByValue: true })).result; if (r.exceptionDetails) throw new Error('page: ' + (r.exceptionDetails.exception?.description || r.exceptionDetails.text)); return r.result.value; };
-  t.after(() => ws.close());
   await send('Page.enable'); await send('Page.navigate', { url: 'data:text/html,' + encodeURIComponent(PAGE) });
   // Wait for the page itself, not a fixed time: a busy machine loads it later.
   for (let i = 0; i < 100 && !(await run(`document.readyState==='complete'&&!!document.getElementById('more')`).catch(() => false)); i++) await new Promise(r => setTimeout(r, 50));
@@ -88,6 +82,10 @@ test('with a grant, the page lets every action through except password and code 
   await b.run(`document.getElementById('pw').value='secret'`); assert.equal(await b.run(`document.getElementById('pw').value`), '');
   await b.run(`document.getElementById('pw').focus()`); await b.send('Input.insertText', { text: 'typed' });
   assert.equal(await b.run(`document.getElementById('pw').value`), '', 'typing into a password field is cleared');
+  await b.run(`const code=document.createElement('input');code.id='verify';code.setAttribute('aria-label','Verification code');document.body.appendChild(code)`);
+  await b.run(arm('fill'));
+  await b.run(`document.getElementById('verify').value='123456'`);
+  assert.equal(await b.run(`document.getElementById('verify').value`),'');
   const blocked = JSON.parse(await b.run(report));
   assert.ok(blocked.length && blocked.every(x => x.includes('password or code')), blocked.join(' | '));
 });
